@@ -1009,6 +1009,7 @@ function dataUrlToUint8(dataUrl: string): { bytes: Uint8Array; isPng: boolean } 
 export async function flattenAnnotationsToPdf(
   bytes: Uint8Array,
   annotations: PdfAnnotation[],
+  pageRotations?: Record<number, number>,
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.load(bytes);
   const pages = pdfDoc.getPages();
@@ -1347,6 +1348,40 @@ export async function flattenAnnotationsToPdf(
         font: fontCache.Helvetica.bold,
         color: col,
       });
+    } else if (ann.kind === 'note') {
+      const bg = hexToRgb01(ann.bgColor || '#FEF3C7');
+      const border = hexToRgb01(ann.color || '#D97706');
+      const p1 = mapPoint(ann.x, ann.y, crop, rot);
+      const p2 = mapPoint(ann.x + ann.width, ann.y + ann.height, crop, rot);
+      const rx = Math.min(p1.x, p2.x);
+      const ry = Math.min(p1.y, p2.y);
+      const rw = Math.max(24, Math.abs(p2.x - p1.x));
+      const rh = Math.max(20, Math.abs(p2.y - p1.y));
+      page.drawRectangle({
+        x: rx,
+        y: ry,
+        width: rw,
+        height: rh,
+        color: rgb(bg.r, bg.g, bg.b),
+        borderColor: rgb(border.r, border.g, border.b),
+        borderWidth: 1.4,
+      });
+      const noteText = sanitizeWinAnsiText((ann.text || '').trim() || 'Note');
+      const fontSize = Math.max(7.5, Math.min(11, ann.fontSize || 9.5));
+      const noteLines = noteText.split('\n').slice(0, 8);
+      noteLines.forEach((line, idx) => {
+        if (!line) return;
+        const ty = ry + rh - 12 - idx * (fontSize * 1.25);
+        if (ty < ry + 4) return;
+        page.drawText(line, {
+          x: rx + 6,
+          y: ty,
+          size: fontSize,
+          font: fontCache.Helvetica.normal,
+          color: rgb(0.18, 0.14, 0.05),
+          maxWidth: Math.max(20, rw - 12),
+        });
+      });
     } else if ((ann.kind === 'image' || ann.kind === 'signature') && ann.imageDataUrl) {
       const { bytes: imgBytes, isPng } = dataUrlToUint8(ann.imageDataUrl);
       const embedded = isPng
@@ -1358,6 +1393,17 @@ export async function flattenAnnotationsToPdf(
         width: w,
         height: h,
       });
+    }
+  }
+
+  if (pageRotations) {
+    for (const [pageKey, delta] of Object.entries(pageRotations)) {
+      const pageIdx = Number(pageKey) - 1;
+      const normDelta = ((Number(delta) % 360) + 360) % 360;
+      if (normDelta === 0 || pageIdx < 0 || pageIdx >= pages.length) continue;
+      const page = pages[pageIdx];
+      const existingRot = ((page.getRotation().angle % 360) + 360) % 360;
+      page.setRotation(degrees((existingRot + normDelta) % 360));
     }
   }
 

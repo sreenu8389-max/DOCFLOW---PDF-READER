@@ -3,8 +3,16 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 const path = require('path');
 const { listUsbTokenCertificates, signAttrsWithUsbToken } = require('./usbTokenNative.cjs');
+
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null;
+}
 
 const RENDERER_DIST_DIR = path.resolve(__dirname, 'renderer-dist');
 const ONLINE_STUDIO_URL = 'https://docflowpdf.online/';
@@ -33,6 +41,7 @@ let localServer = null;
 let localServerOrigin = '';
 let rendererReady = false;
 const pendingPdfPaths = [];
+const pendingPrintJobs = new Map();
 
 function extractPdfPathsFromArgv(argv) {
   if (!Array.isArray(argv)) return [];
@@ -127,6 +136,23 @@ function startLocalReaderServer() {
       try {
         const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
         let relPath = decodeURIComponent(reqUrl.pathname || '/');
+        if (relPath === '/__docflow_print__') {
+          const jobId = reqUrl.searchParams.get('id') || '';
+          const html = pendingPrintJobs.get(jobId);
+          if (!html) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Print job expired');
+            return;
+          }
+          const buf = Buffer.from(html, 'utf8');
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Length': buf.byteLength,
+            'Cache-Control': 'no-store',
+          });
+          res.end(buf);
+          return;
+        }
         if (relPath === '/' || relPath === '' || relPath === '/reader') {
           relPath = '/index.html';
         }
@@ -265,6 +291,11 @@ function buildNativeMenu() {
       label: 'Help',
       submenu: [
         {
+          label: 'Check for Updates...',
+          click: () => void checkForDesktopUpdates(true),
+        },
+        { type: 'separator' },
+        {
           label: 'Visit DocFlowpdf.online',
           click: () => void shell.openExternal(ONLINE_STUDIO_URL),
         },
@@ -272,6 +303,214 @@ function buildNativeMenu() {
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function readUpdateConfig() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'update-config.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.owner === 'string' && typeof parsed.repo === 'string') {
+      return { owner: parsed.owner.trim(), repo: parsed.repo.trim() };
+    }
+  } catch {
+    // ignore missing/invalid config
+  }
+  return { owner: '', repo: '' };
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+function fetchLatestGithubRelease(owner, repo) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      {
+        hostname: 'api.github.com',
+        path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
+        headers: {
+          'User-Agent': `DocFlow-PDF-Reader/${app.getVersion()}`,
+          Accept: 'application/vnd.github+json',
+        },
+        timeout: 8000,
+      },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              resolve(JSON.parse(body));
+            } catch (err) {
+              reject(err);
+            }
+          } else {
+            reject(new Error(`HTTP ${res.statusCode || 0}`));
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Update check timed out'));
+    });
+  });
+}
+
+let updaterInitialized = false;
+let manualUpdateCheck = false;
+
+function initAutoUpdater() {
+  if (updaterInitialized || !autoUpdater) return;
+  updaterInitialized = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('update-available', async (info) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const version = info?.version || 'latest';
+    const res = await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      buttons: ['Download Update', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      title: 'Update Available',
+      message: `DocFlow PDF Reader v${version} is available.`,
+      detail: `You are currently using v${app.getVersion()}. Download and install the update in the background?`,
+    });
+    if (res.response === 0) {
+      void autoUpdater.downloadUpdate();
+    }
+    manualUpdateCheck = false;
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    if (manualUpdateCheck && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Up to Date',
+        message: `DocFlow PDF Reader v${app.getVersion()} is already the latest version.`,
+      });
+    }
+    manualUpdateCheck = false;
+  });
+
+  autoUpdater.on('update-downloaded', async (info) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const version = info?.version || 'latest';
+    const res = await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      buttons: ['Restart & Install Now', 'Install on Exit'],
+      defaultId: 0,
+      cancelId: 1,
+      title: 'Update Ready to Install',
+      message: `DocFlow PDF Reader v${version} has been downloaded.`,
+      detail: 'Restart the app now to apply the update.',
+    });
+    if (res.response === 0) {
+      autoUpdater.quitAndInstall(false, true);
+    }
+  });
+
+  autoUpdater.on('error', () => {
+    if (manualUpdateCheck && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Update Check',
+        message: 'Could not reach the update server.',
+        detail: 'You may be offline, or no published GitHub Release is available yet.',
+      });
+    }
+    manualUpdateCheck = false;
+  });
+}
+
+async function checkForDesktopUpdates(isManual = false) {
+  if (!app.isPackaged) {
+    if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Check for Updates',
+        message: `Running development build v${app.getVersion()}.`,
+      });
+    }
+    return;
+  }
+
+  // Windows NSIS (.exe) & Linux AppImage support native silent/1-click electron-updater
+  const supportsNativeAutoUpdate =
+    Boolean(autoUpdater) &&
+    (process.platform === 'win32' || (process.platform === 'linux' && Boolean(process.env.APPIMAGE)));
+
+  if (supportsNativeAutoUpdate) {
+    initAutoUpdater();
+    manualUpdateCheck = isManual;
+    try {
+      await autoUpdater.checkForUpdates();
+    } catch {
+      manualUpdateCheck = false;
+    }
+    return;
+  }
+
+  // Linux .deb fallback: check GitHub Releases and offer direct .deb download link
+  const { owner, repo } = readUpdateConfig();
+  if (!owner || !repo) {
+    if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Check for Updates',
+        message: `DocFlow PDF Reader v${app.getVersion()}`,
+        detail: 'Visit DocFlowpdf.online or your GitHub Releases page to check for newer .deb packages.',
+      });
+    }
+    return;
+  }
+
+  try {
+    const release = await fetchLatestGithubRelease(owner, repo);
+    const latestVer = String(release.tag_name || '').replace(/^v/i, '');
+    if (latestVer && compareSemver(latestVer, app.getVersion()) > 0) {
+      const assets = Array.isArray(release.assets) ? release.assets : [];
+      const debAsset = assets.find((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.deb'));
+      const downloadUrl = debAsset?.browser_download_url || release.html_url;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const res = await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          buttons: ['Download Latest .deb', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+          title: 'Update Available',
+          message: `DocFlow PDF Reader v${latestVer} is available.`,
+          detail: `You are running v${app.getVersion()}. Download the updated .deb package to upgrade.`,
+        });
+        if (res.response === 0 && downloadUrl) {
+          void shell.openExternal(downloadUrl);
+        }
+      }
+    } else if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Up to Date',
+        message: `DocFlow PDF Reader v${app.getVersion()} is already the latest version.`,
+      });
+    }
+  } catch {
+    if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Update Check',
+        message: 'Unable to check for updates while offline.',
+      });
+    }
+  }
 }
 
 function createMainWindow() {
@@ -392,6 +631,86 @@ function registerIpcHandlers() {
     return false;
   });
 
+  ipcMain.handle('docflow:printHtml', async (_event, html) => {
+    if (typeof html !== 'string' || !html.trim() || !localServerOrigin) {
+      return false;
+    }
+    const jobId = `print_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    pendingPrintJobs.set(jobId, html);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const printWin = new BrowserWindow({
+        show: false,
+        width: 900,
+        height: 1100,
+        backgroundColor: '#FFFFFF',
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        pendingPrintJobs.delete(jobId);
+        try {
+          if (!printWin.isDestroyed()) printWin.close();
+        } catch {
+          // ignore close error
+        }
+        resolve(ok);
+      };
+
+      const safetyTimer = setTimeout(() => finish(false), 120000);
+
+      printWin.webContents.once('did-finish-load', async () => {
+        try {
+          await printWin.webContents.executeJavaScript(`
+            Promise.all(Array.from(document.images).map((img) => {
+              if (img.complete) return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
+              return new Promise((r) => {
+                img.onload = () => (img.decode ? img.decode().catch(() => {}).finally(r) : r());
+                img.onerror = r;
+              });
+            }))
+          `);
+        } catch {
+          // continue to print even if image decode check fails
+        }
+        setTimeout(() => {
+          if (printWin.isDestroyed()) {
+            clearTimeout(safetyTimer);
+            finish(false);
+            return;
+          }
+          printWin.webContents.print(
+            {
+              silent: false,
+              printBackground: true,
+            },
+            (success) => {
+              clearTimeout(safetyTimer);
+              finish(Boolean(success));
+            },
+          );
+        }, 120);
+      });
+
+      printWin.webContents.once('did-fail-load', () => {
+        clearTimeout(safetyTimer);
+        finish(false);
+      });
+
+      void printWin.loadURL(`${localServerOrigin}/__docflow_print__?id=${encodeURIComponent(jobId)}`);
+    });
+  });
+
+  ipcMain.handle('docflow:checkForUpdates', async () => {
+    await checkForDesktopUpdates(true);
+  });
+
   ipcMain.handle('docflow:usbList', async () => {
     return listUsbTokenCertificates();
   });
@@ -409,6 +728,11 @@ app.whenReady().then(async () => {
   registerIpcHandlers();
   buildNativeMenu();
   createMainWindow();
+
+  // Silently check for pushed Windows/Linux updates 6 seconds after launch (no-op when offline)
+  setTimeout(() => {
+    void checkForDesktopUpdates(false);
+  }, 6000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

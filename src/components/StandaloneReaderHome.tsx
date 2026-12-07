@@ -14,6 +14,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { DocFlowDocument } from '../types/docflow';
+import { getDocFlowNative } from '../types/docflowNative';
 import { useUsbTokenAutoDetect } from '../lib/usbTokenBridge';
 
 interface StandaloneReaderHomeProps {
@@ -41,6 +42,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
 }) => {
   const [dragging, setDragging] = useState(false);
   const usbTokens = useUsbTokenAutoDetect(true);
+  const isNativeDesktop = Boolean(getDocFlowNative()?.isNativeDesktop);
 
   const offlineDocs = documents.filter((d) => d.cachedOffline).slice(0, 8);
   const hardwareCerts = usbTokens.certificates.filter((c) => c.isHardwareToken);
@@ -121,12 +123,6 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
             <span>Drop any .pdf file here or press Ctrl+O</span>
-            {usbTokens.bridgeConnected && tokenCertCount === 0 && (
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                <Usb className="w-3.5 h-3.5" />
-                USB Token Auto-Detect Active — plug in DSC token anytime
-              </span>
-            )}
             {!isOnline && (
               <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
                 <WifiOff className="w-3.5 h-3.5" />
@@ -160,8 +156,10 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
             {
               icon: CloudUpload,
               iconClass: 'bg-emerald-100 text-emerald-700',
-              title: 'Upload to Drive',
-              desc: '1-click upload to Google Drive and open in DocFlowpdf.online for OCR, Edit & Convert.',
+              title: isNativeDesktop ? 'Open in Online Studio' : 'Upload to Drive',
+              desc: isNativeDesktop
+                ? 'Launch DocFlowpdf.online in your browser anytime for Google Drive sync, OCR, Merge & Office Convert.'
+                : '1-click upload to Google Drive and open in DocFlowpdf.online for OCR, Edit & Convert.',
             },
           ].map((card) => {
             const Icon = card.icon;

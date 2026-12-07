@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('docflowNative', {
   isNativeDesktop: true,
   platform: process.platform,
-  appVersion: '1.0.0',
+  appVersion: '1.1.0',
 
   /** Retrieve any .pdf files passed via OS double-click / command line at startup */
   getPendingPdfs: () => ipcRenderer.invoke('docflow:getPendingPdfs'),
@@ -34,6 +34,12 @@ contextBridge.exposeInMainWorld('docflowNative', {
 
   /** Open external URL (e.g. https://docflowpdf.online/) in the user's system browser */
   openExternal: (url) => ipcRenderer.invoke('docflow:openExternal', url),
+
+  /** Print rendered PDF HTML document via native OS print dialog */
+  printHtml: (html) => ipcRenderer.invoke('docflow:printHtml', html),
+
+  /** Manually check for Windows/Linux desktop reader updates */
+  checkForUpdates: () => ipcRenderer.invoke('docflow:checkForUpdates'),
 
   /** Native in-process USB DSC Token auto-detect and hardware signing (no localhost server required) */
   usbTokens: {

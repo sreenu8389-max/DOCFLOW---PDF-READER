@@ -3,7 +3,9 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   Award,
   Bold,
+  Bookmark,
   BookOpen,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,21 +15,28 @@ import {
   Edit3,
   Eraser,
   ExternalLink,
+  EyeOff,
   FolderOpen,
   Highlighter,
   ImagePlus,
+  Info,
   Italic,
   Lock,
+  Maximize2,
+  MessageSquarePlus,
   Minus,
   MousePointer,
   Move,
-  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Printer,
   Redo2,
   RotateCcw,
+  RotateCw,
   Save,
+  Search,
   Shapes,
   ShieldCheck,
   Sparkles,
@@ -37,6 +46,9 @@ import {
   Undo2,
   Unlock,
   Usb,
+  Volume2,
+  VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -50,6 +62,7 @@ import type {
   ShapeType,
   StampLabel,
 } from '../types/docflow';
+import { getDocFlowNative } from '../types/docflowNative';
 import {
   computeDifferentialEdit,
   destroyPdfProxy,
@@ -87,6 +100,31 @@ import {
 import { AiScannerToggle } from './AiScannerToggle';
 import { SignatureModal, type SigMode } from './SignatureModal';
 import { LockPdfModal } from './LockPdfModal';
+
+type ResizeHandle = 'nw' | 'sw' | 'se' | 'e' | 's';
+
+interface OutlineItemFlat {
+  id: string;
+  title: string;
+  pageNumber: number | null;
+  level: number;
+}
+
+interface SearchMatch {
+  pageNumber: number;
+  snippet: string;
+}
+
+interface PdfMetadataSummary {
+  title: string;
+  author: string;
+  subject: string;
+  creator: string;
+  producer: string;
+  pdfVersion: string;
+  pageWidthPt: number;
+  pageHeightPt: number;
+}
 
 const HIGHLIGHT_SWATCHES: Array<{ hex: string; label: string }> = [
   { hex: '#FACC15', label: 'Yellow' },
@@ -208,6 +246,7 @@ interface PageCanvasProps {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
   zoomPct: number;
+  rotationDelta: number;
   containerWidth: number;
   twoPageSpread: boolean;
   tint: ReadingTint;
@@ -225,6 +264,7 @@ interface PageCanvasProps {
   activeBold: boolean;
   activeItalic: boolean;
   pendingImageUrl: string | null;
+  pendingImageAspect: number | null;
   pendingIsCertSeal: boolean;
   onPlacedCertSignature?: (pageNumber: number) => void;
   onSelectAnn: (id: string | null) => void;
@@ -243,6 +283,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   pdfDoc,
   pageNumber,
   zoomPct,
+  rotationDelta,
   containerWidth,
   twoPageSpread,
   tint,
@@ -260,6 +301,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   activeBold,
   activeItalic,
   pendingImageUrl,
+  pendingImageAspect,
   pendingIsCertSeal,
   onPlacedCertSignature,
   onSelectAnn,
@@ -299,6 +341,19 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     origX: number;
     origY: number;
     moved: boolean;
+  } | null>(null);
+  const resizingRef = useRef<{
+    id: string;
+    handle: ResizeHandle;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    keepAspect: boolean;
+    aspectRatio: number;
+    resized: boolean;
   } | null>(null);
   const justMovedRef = useRef(false);
   const sampledOnceRef = useRef<string>('');
@@ -369,7 +424,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       try {
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
-        const vp1 = page.getViewport({ scale: 1.0 });
+        const effectiveRot = (((page.rotate || 0) + rotationDelta) % 360 + 360) % 360;
+        const vp1 = page.getViewport({ scale: 1.0, rotation: effectiveRot });
         setPdfPageSizePt({ w: vp1.width, h: vp1.height });
 
         const usableWidth =
@@ -380,7 +436,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             : 720;
         const baseFitScale = Math.min(1.15, usableWidth / Math.max(1, vp1.width));
         const scale = baseFitScale * (zoomPct / 100);
-        const vp = page.getViewport({ scale });
+        const vp = page.getViewport({ scale, rotation: effectiveRot });
         if (cancelled) return;
         setPageSize({ w: Math.floor(vp.width), h: Math.floor(vp.height) });
 
@@ -444,6 +500,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     pdfDoc,
     pageNumber,
     zoomPct,
+    rotationDelta,
     containerWidth,
     twoPageSpread,
     onPageRegionsExtracted,
@@ -597,11 +654,40 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       return;
     }
 
+    if (activeTool === 'note') {
+      const id = makeId();
+      const boxW = 0.24;
+      const boxH = 0.12;
+      onCreateAnnotation({
+        id,
+        docId,
+        pageNumber,
+        kind: 'note',
+        x: Math.max(0, Math.min(1 - boxW, pt.x - boxW / 2)),
+        y: Math.max(0, Math.min(1 - boxH, pt.y - boxH / 2)),
+        width: boxW,
+        height: boxH,
+        text: '',
+        fontSize: 10,
+        color: '#D97706',
+        bgColor: '#FEF3C7',
+        updatedAtMs: Date.now(),
+      });
+      onSelectAnn(id);
+      onStartEditAnn(id);
+      return;
+    }
+
     if ((activeTool === 'image' || activeTool === 'signature') && pendingImageUrl) {
       const id = makeId();
       const isCert = activeTool === 'signature' && pendingIsCertSeal;
-      const boxW = isCert ? 0.36 : 0.24;
-      const boxH = isCert ? 0.105 : 0.09;
+      let boxW = isCert ? 0.36 : 0.24;
+      let boxH = isCert ? 0.105 : 0.09;
+      if (pendingImageAspect && pendingImageAspect > 0.1 && pageSize.w > 0 && pageSize.h > 0) {
+        const targetPxW = boxW * pageSize.w;
+        const targetPxH = targetPxW / pendingImageAspect;
+        boxH = Math.max(0.035, Math.min(0.45, targetPxH / pageSize.h));
+      }
       onCreateAnnotation({
         id,
         docId,
@@ -627,7 +713,12 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       return;
     }
 
-    if (activeTool === 'whiteout' || activeTool === 'highlight' || activeTool === 'shape') {
+    if (
+      activeTool === 'whiteout' ||
+      activeTool === 'redact' ||
+      activeTool === 'highlight' ||
+      activeTool === 'shape'
+    ) {
       overlayRef.current?.setPointerCapture(e.pointerId);
       dragStartRef.current = pt;
       setDragBox({ x: pt.x, y: pt.y, w: 0, h: 0 });
@@ -635,6 +726,80 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   };
 
   const handleOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (resizingRef.current) {
+      const r = resizingRef.current;
+      const pt = toNorm(e.clientX, e.clientY);
+      const dx = pt.x - r.startX;
+      const dy = pt.y - r.startY;
+      const minW = 0.03;
+      const minH = 0.024;
+      let nx = r.origX;
+      let ny = r.origY;
+      let nw = r.origW;
+      let nh = r.origH;
+
+      const lockRatio = r.keepAspect && !e.shiftKey && r.aspectRatio > 0.05 && pageSize.w > 0 && pageSize.h > 0;
+      const pageAspect = pageSize.w / Math.max(1, pageSize.h);
+
+      if (r.handle === 'se') {
+        nw = Math.max(minW, Math.min(1 - r.origX, r.origW + dx));
+        nh = lockRatio
+          ? Math.max(minH, (nw * pageAspect) / r.aspectRatio)
+          : Math.max(minH, Math.min(1 - r.origY, r.origH + dy));
+        if (lockRatio && ny + nh > 1) {
+          nh = 1 - ny;
+          nw = Math.max(minW, (nh * r.aspectRatio) / pageAspect);
+        }
+      } else if (r.handle === 'sw') {
+        const rightEdge = r.origX + r.origW;
+        nx = Math.max(0, Math.min(rightEdge - minW, r.origX + dx));
+        nw = rightEdge - nx;
+        nh = lockRatio
+          ? Math.max(minH, (nw * pageAspect) / r.aspectRatio)
+          : Math.max(minH, Math.min(1 - r.origY, r.origH + dy));
+        if (lockRatio && ny + nh > 1) {
+          nh = 1 - ny;
+          nw = Math.max(minW, (nh * r.aspectRatio) / pageAspect);
+          nx = Math.max(0, rightEdge - nw);
+        }
+      } else if (r.handle === 'nw') {
+        const rightEdge = r.origX + r.origW;
+        const bottomEdge = r.origY + r.origH;
+        nx = Math.max(0, Math.min(rightEdge - minW, r.origX + dx));
+        nw = rightEdge - nx;
+        if (lockRatio) {
+          nh = Math.max(minH, (nw * pageAspect) / r.aspectRatio);
+          ny = bottomEdge - nh;
+          if (ny < 0) {
+            ny = 0;
+            nh = bottomEdge;
+            nw = Math.max(minW, (nh * r.aspectRatio) / pageAspect);
+            nx = Math.max(0, rightEdge - nw);
+          }
+        } else {
+          ny = Math.max(0, Math.min(bottomEdge - minH, r.origY + dy));
+          nh = bottomEdge - ny;
+        }
+      } else if (r.handle === 'e') {
+        nw = Math.max(minW, Math.min(1 - r.origX, r.origW + dx));
+      } else if (r.handle === 's') {
+        nh = Math.max(minH, Math.min(1 - r.origY, r.origH + dy));
+      }
+
+      r.resized = true;
+      onUpdateAnnotation(
+        r.id,
+        {
+          x: Math.max(0, Math.min(1 - minW, nx)),
+          y: Math.max(0, Math.min(1 - minH, ny)),
+          width: Math.max(minW, Math.min(1, nw)),
+          height: Math.max(minH, Math.min(1, nh)),
+        },
+        false,
+      );
+      return;
+    }
+
     if (movingRef.current) {
       const pt = toNorm(e.clientX, e.clientY);
       const dx = pt.x - movingRef.current.startX;
@@ -672,6 +837,19 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   };
 
   const handleOverlayPointerUp = () => {
+    if (resizingRef.current) {
+      const { id, resized } = resizingRef.current;
+      resizingRef.current = null;
+      if (resized) {
+        justMovedRef.current = true;
+        setTimeout(() => {
+          justMovedRef.current = false;
+        }, 120);
+        onUpdateAnnotation(id, {}, true);
+      }
+      return;
+    }
+
     if (movingRef.current) {
       const { id, moved } = movingRef.current;
       movingRef.current = null;
@@ -716,7 +894,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       const h = Math.max(dragBox.h, 0.02);
       if (dragBox.w > 0.012 || dragBox.h > 0.012) {
         const id = makeId();
-        if (activeTool === 'whiteout') {
+        if (activeTool === 'whiteout' || activeTool === 'redact') {
           onCreateAnnotation({
             id,
             docId,
@@ -726,7 +904,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             y: dragBox.y,
             width: w,
             height: h,
-            bgColor: '#FFFFFF',
+            bgColor: activeTool === 'redact' ? '#000000' : '#FFFFFF',
             updatedAtMs: Date.now(),
           });
           onSelectAnn(id);
@@ -788,7 +966,11 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   );
 
   const touchActionClass =
-    activeTool === 'draw' || activeTool === 'whiteout' || activeTool === 'highlight' || activeTool === 'shape'
+    activeTool === 'draw' ||
+    activeTool === 'whiteout' ||
+    activeTool === 'redact' ||
+    activeTool === 'highlight' ||
+    activeTool === 'shape'
       ? 'touch-none'
       : 'touch-auto';
 
@@ -859,27 +1041,55 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 100} ${p.y * 100}`)
               .join(' ');
             return (
-              <svg
-                key={ann.id}
-                viewBox="0 0 100 100"
-                preserveAspectRatio="none"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectAnn(ann.id);
-                }}
-                className={`absolute inset-0 w-full h-full pointer-events-auto cursor-pointer ${
-                  isSelected ? 'ring-1 ring-blue-600' : ''
-                }`}
-              >
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke={ann.color || '#1D4ED8'}
-                  strokeWidth="0.45"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <React.Fragment key={ann.id}>
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSelectAnn(ann.id);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectAnn(ann.id);
+                  }}
+                  className={`absolute inset-0 w-full h-full pointer-events-auto cursor-pointer ${
+                    isSelected ? 'ring-1 ring-blue-600' : ''
+                  }`}
+                >
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={ann.color || '#1D4ED8'}
+                    strokeWidth="0.45"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {isSelected && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                    }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteAnnotation(ann.id);
+                    }}
+                    title="Delete drawing"
+                    aria-label="Delete drawing"
+                    style={{
+                      left: `calc(${Math.min(0.96, ann.x + ann.width) * 100}% - 10px)`,
+                      top: `calc(${Math.max(0.02, ann.y) * 100}% - 12px)`,
+                    }}
+                    className="absolute z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </React.Fragment>
             );
           }
 
@@ -1043,17 +1253,36 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   }}
                 >
                   {(isSelected || isEditing) && (
-                    <button
-                      type="button"
-                      onPointerDown={startDragEditText}
-                      onClick={(e) => e.stopPropagation()}
-                      title="Drag to move this text block"
-                      aria-label="Move text block"
-                      className="absolute -top-6 left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
-                    >
-                      <Move className="w-3 h-3" />
-                      Move
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onPointerDown={startDragEditText}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Drag to move this text block"
+                        aria-label="Move text block"
+                        className="absolute -top-6 left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
+                      >
+                        <Move className="w-3 h-3" />
+                        Move
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteAnnotation(ann.id);
+                        }}
+                        title="Delete / revert this text edit"
+                        aria-label="Delete text edit"
+                        className="absolute -top-3 -right-3 z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </>
                   )}
                 </div>
 
@@ -1188,7 +1417,14 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       <div className="ml-auto flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => onDeleteAnnotation(ann.id)}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteAnnotation(ann.id);
+                          }}
                           title="Revert to original PDF text"
                           className="p-1 hover:bg-slate-700 rounded text-slate-300 hover:text-white"
                         >
@@ -1196,7 +1432,12 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
                             onUpdateAnnotation(ann.id, { text: '' });
                             onStartEditAnn(null);
                           }}
@@ -1213,7 +1454,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             );
           }
 
-          // Freeform Added Text, Whiteout, Highlight, Shapes, Stamps, Images, Signatures
+          // Freeform Added Text, Sticky Note, Whiteout/Redact, Highlight, Shapes, Stamps, Images, Signatures/Certificates
           const freeformFontPx = Math.max(8, (ann.fontSize || 12) * liveScale);
           const startDragFreeform = (e: React.PointerEvent) => {
             e.stopPropagation();
@@ -1226,6 +1467,31 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               origX: ann.x,
               origY: ann.y,
               moved: false,
+            };
+            overlayRef.current?.setPointerCapture(e.pointerId);
+          };
+
+          const startResizeFreeform = (e: React.PointerEvent, handle: ResizeHandle) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onSelectAnn(ann.id);
+            const pt = toNorm(e.clientX, e.clientY);
+            const pxW = ann.width * Math.max(1, pageSize.w);
+            const pxH = ann.height * Math.max(1, pageSize.h);
+            const isCorner = handle === 'nw' || handle === 'sw' || handle === 'se';
+            const keepAspect = isCorner && (ann.kind === 'image' || ann.kind === 'signature');
+            resizingRef.current = {
+              id: ann.id,
+              handle,
+              startX: pt.x,
+              startY: pt.y,
+              origX: ann.x,
+              origY: ann.y,
+              origW: ann.width,
+              origH: ann.height,
+              keepAspect,
+              aspectRatio: pxW / Math.max(1, pxH),
+              resized: false,
             };
             overlayRef.current?.setPointerCapture(e.pointerId);
           };
@@ -1243,13 +1509,13 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               onClick={(e) => {
                 e.stopPropagation();
                 if (justMovedRef.current) return;
-                if (ann.kind === 'text' && isSelected && !isEditing) {
+                if ((ann.kind === 'text' || ann.kind === 'note') && isSelected && !isEditing) {
                   onStartEditAnn(ann.id);
                 }
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                if (ann.kind === 'text') {
+                if (ann.kind === 'text' || ann.kind === 'note') {
                   onStartEditAnn(ann.id);
                 }
               }}
@@ -1266,7 +1532,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     ? ann.bgColor || '#FFFFFF'
                     : ann.kind === 'highlight'
                       ? hexToRgba(ann.color || '#FACC15', 0.36)
-                      : 'transparent',
+                      : ann.kind === 'note'
+                        ? ann.bgColor || '#FEF3C7'
+                        : 'transparent',
               }}
             >
               {isSelected && (
@@ -1282,6 +1550,32 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   Move
                 </button>
               )}
+
+              {ann.kind === 'note' && (
+                <div
+                  className="w-full h-full flex flex-col rounded-sm border shadow-xs overflow-hidden"
+                  style={{ borderColor: ann.color || '#D97706' }}
+                >
+                  <div className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-amber-300/80 text-amber-950 shrink-0">
+                    Sticky Note
+                  </div>
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      value={ann.text || ''}
+                      onChange={(e) => onUpdateAnnotation(ann.id, { text: e.target.value }, false)}
+                      onBlur={() => onStartEditAnn(null)}
+                      placeholder="Write comment..."
+                      className="flex-1 w-full bg-amber-50/90 text-amber-950 resize-none outline-none p-1 text-[11px] leading-snug"
+                    />
+                  ) : (
+                    <div className="flex-1 w-full p-1 text-[11px] leading-snug text-amber-950 whitespace-pre-wrap break-words overflow-hidden">
+                      {ann.text || 'Click to write note...'}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {ann.kind === 'text' &&
                 (isEditing ? (
                   <textarea
@@ -1289,7 +1583,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     value={ann.text || ''}
                     onChange={(e) => onUpdateAnnotation(ann.id, { text: e.target.value }, false)}
                     onBlur={() => onStartEditAnn(null)}
-                    className="w-full h-full bg-white/90 resize outline-none border border-blue-500 p-0.5 leading-tight"
+                    className="w-full h-full bg-white/90 resize-none outline-none border border-blue-500 p-0.5 leading-tight"
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
@@ -1371,22 +1665,71 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 <img
                   src={ann.imageDataUrl}
                   alt={ann.kind}
-                  className="w-full h-full object-contain pointer-events-none"
+                  draggable={false}
+                  className="w-full h-full object-fill pointer-events-none select-none"
                 />
               )}
 
+              {/* Working Corner Delete Button (stops pointerDown so parent drag capture never blocks click) */}
               {isSelected && (
                 <button
                   type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onDeleteAnnotation(ann.id);
                   }}
-                  title="Delete annotation"
-                  className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow hover:bg-red-700"
+                  title="Delete annotation (Del)"
+                  aria-label="Delete annotation"
+                  className="absolute -top-3 -right-3 z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
+              )}
+
+              {/* Drag-to-Resize Handles (corners lock aspect ratio on images/signatures/certificates; edges resize freely) */}
+              {isSelected && (
+                <>
+                  <div
+                    role="presentation"
+                    onPointerDown={(e) => startResizeFreeform(e, 'nw')}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Drag corner to resize"
+                    className="absolute -top-1.5 -left-1.5 z-35 w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize touch-none"
+                  />
+                  <div
+                    role="presentation"
+                    onPointerDown={(e) => startResizeFreeform(e, 'sw')}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Drag corner to resize"
+                    className="absolute -bottom-1.5 -left-1.5 z-35 w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-nesw-resize touch-none"
+                  />
+                  <div
+                    role="presentation"
+                    onPointerDown={(e) => startResizeFreeform(e, 'se')}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Drag corner to resize (hold Shift for free resize)"
+                    className="absolute -bottom-2 -right-2 z-35 w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md cursor-nwse-resize touch-none"
+                  />
+                  <div
+                    role="presentation"
+                    onPointerDown={(e) => startResizeFreeform(e, 'e')}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Drag edge to adjust width"
+                    className="absolute top-1/2 -right-1.5 -translate-y-1/2 z-35 w-2.5 h-5 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize touch-none"
+                  />
+                  <div
+                    role="presentation"
+                    onPointerDown={(e) => startResizeFreeform(e, 's')}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Drag edge to adjust height"
+                    className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-35 w-5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-ns-resize touch-none"
+                  />
+                </>
               )}
             </div>
           );
@@ -1444,6 +1787,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   uploadingToDrive = false,
 }) => {
   const isReader = mode === 'reader';
+  const isNativeDesktop = Boolean(getDocFlowNative()?.isNativeDesktop);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
@@ -1453,7 +1797,25 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [showThumbs, setShowThumbs] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   );
+  const [sidebarTab, setSidebarTab] = useState<'pages' | 'outline' | 'notes'>('pages');
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  const [pageRotations, setPageRotations] = useState<Record<number, number>>({});
+  const [outlineItems, setOutlineItems] = useState<OutlineItemFlat[]>([]);
+  const [docMeta, setDocMeta] = useState<PdfMetadataSummary | null>(null);
+  const [showDocInfo, setShowDocInfo] = useState(false);
+
+  // Full-text Search (Ctrl+F) state
+  const [showSearchBar, setShowSearchBar] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchingDoc, setSearchingDoc] = useState(false);
+  const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([]);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pageTextCacheRef = useRef<Record<number, string>>({});
+
+  // Offline Read Aloud (Web Speech API TTS) state
+  const [isReadingAloud, setIsReadingAloud] = useState(false);
+
   const [containerWidth, setContainerWidth] = useState(800);
 
   // Password-protected PDF unlock state
@@ -1479,6 +1841,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [activeShape, setActiveShape] = useState<ShapeType>('box');
   const [activeStamp, setActiveStamp] = useState<StampLabel>('APPROVED');
   const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null);
+  const [pendingImageAspect, setPendingImageAspect] = useState<number | null>(null);
   const [showSigModal, setShowSigModal] = useState(false);
   const [sigModalInitialMode, setSigModalInitialMode] = useState<SigMode>('draw');
   const [showLockModal, setShowLockModal] = useState(false);
@@ -1503,11 +1866,39 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const usbHardwareCertCount = usbTokens.certificates.filter((c) => c.isHardwareToken).length;
   const hasDetectedUsbToken = usbHardwareCertCount > 0 || usbTokens.usbDevices.length > 0;
 
+  // Measure natural aspect ratio whenever a pending image/signature/certificate seal is selected
+  useEffect(() => {
+    if (!pendingImageUrl) {
+      setPendingImageAspect(null);
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (active && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setPendingImageAspect(img.naturalWidth / img.naturalHeight);
+      }
+    };
+    img.src = pendingImageUrl;
+    return () => {
+      active = false;
+    };
+  }, [pendingImageUrl]);
+
   // Keep tool sensible when toggling between Reader and Full Studio modes
   useEffect(() => {
     if (isReader) {
       setActiveTool((prev) =>
-        prev === 'select' || prev === 'highlight' || prev === 'signature' ? prev : 'select',
+        prev === 'select' ||
+        prev === 'highlight' ||
+        prev === 'note' ||
+        prev === 'addText' ||
+        prev === 'draw' ||
+        prev === 'redact' ||
+        prev === 'image' ||
+        prev === 'signature'
+          ? prev
+          : 'select',
       );
     }
   }, [isReader]);
@@ -1555,6 +1946,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     setCertPlacedPage(null);
     setPendingImageUrl(null);
     setShowSigDetails(false);
+    setPageRotations({});
+    setOutlineItems([]);
+    setDocMeta(null);
+    setShowDocInfo(false);
+    setShowSearchBar(false);
+    setSearchQuery('');
+    setSearchMatches([]);
+    setActiveMatchIdx(0);
+    pageTextCacheRef.current = {};
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsReadingAloud(false);
   }, [docItem?.id]);
 
   useEffect(() => {
@@ -1590,6 +1994,73 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setNeedsPassword(false);
         setPasswordError('');
         setPdfLoadError('');
+
+        // Lazily load PDF bookmarks / outline & document metadata for Acrobat-style navigation & properties
+        void (async () => {
+          try {
+            const [metaResult, rawOutline, firstPage] = await Promise.all([
+              proxy.getMetadata().catch(() => null),
+              proxy.getOutline().catch(() => null),
+              proxy.getPage(1).catch(() => null),
+            ]);
+            if (!active) return;
+            const info = (metaResult?.info || {}) as Record<string, unknown>;
+            const vp1 = firstPage ? firstPage.getViewport({ scale: 1.0 }) : { width: 595.28, height: 841.89 };
+            setDocMeta({
+              title: String(info.Title || '').trim(),
+              author: String(info.Author || '').trim(),
+              subject: String(info.Subject || '').trim(),
+              creator: String(info.Creator || '').trim(),
+              producer: String(info.Producer || '').trim(),
+              pdfVersion: String(info.PDFFormatVersion || '').trim(),
+              pageWidthPt: vp1.width,
+              pageHeightPt: vp1.height,
+            });
+
+            if (Array.isArray(rawOutline) && rawOutline.length > 0) {
+              const flattened: OutlineItemFlat[] = [];
+              let seq = 0;
+              type RawOutlineNode = {
+                title?: string;
+                dest?: string | unknown[] | null;
+                items?: RawOutlineNode[];
+              };
+              const walk = async (nodes: RawOutlineNode[], level: number) => {
+                for (const node of nodes) {
+                  if (!active || flattened.length >= 250) return;
+                  let pageNum: number | null = null;
+                  try {
+                    let dest = node.dest;
+                    if (typeof dest === 'string') {
+                      dest = await proxy.getDestination(dest);
+                    }
+                    if (Array.isArray(dest) && dest[0]) {
+                      const idx = await proxy.getPageIndex(dest[0] as Parameters<PDFDocumentProxy['getPageIndex']>[0]);
+                      pageNum = idx + 1;
+                    }
+                  } catch {
+                    pageNum = null;
+                  }
+                  flattened.push({
+                    id: `bm_${seq++}`,
+                    title: (node.title || 'Untitled Bookmark').trim(),
+                    pageNumber: pageNum,
+                    level,
+                  });
+                  if (Array.isArray(node.items) && node.items.length > 0) {
+                    await walk(node.items, Math.min(3, level + 1));
+                  }
+                }
+              };
+              await walk(rawOutline as RawOutlineNode[], 0);
+              if (active) setOutlineItems(flattened);
+            } else if (active) {
+              setOutlineItems([]);
+            }
+          } catch {
+            // ignore optional metadata/outline errors
+          }
+        })();
       } catch (err) {
         if (!active) return;
         const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name: string }).name) : '';
@@ -1846,11 +2317,197 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     setEditingAnnId(null);
   }, [redoStack, annotations]);
 
-  // Ctrl+Z / Ctrl+Y and Arrow-key positioning inside viewer
+  // Full-text Search across all pages (100% offline via PDF.js getTextContent)
+  const runDocumentSearch = useCallback(
+    async (rawQuery: string) => {
+      const q = rawQuery.trim().toLowerCase();
+      if (!pdfDoc || !q) {
+        setSearchMatches([]);
+        setActiveMatchIdx(0);
+        return;
+      }
+      setSearchingDoc(true);
+      try {
+        const matches: SearchMatch[] = [];
+        const total = pdfDoc.numPages;
+        for (let p = 1; p <= total; p++) {
+          let pageText = pageTextCacheRef.current[p];
+          if (pageText === undefined) {
+            const page = await pdfDoc.getPage(p);
+            const tc = await page.getTextContent();
+            pageText = tc.items
+              .map((it) => ('str' in it ? it.str : ''))
+              .join(' ')
+              .replace(/\s+/g, ' ')
+              .trim();
+            pageTextCacheRef.current[p] = pageText;
+          }
+          const lower = pageText.toLowerCase();
+          let from = 0;
+          while (from < lower.length && matches.length < 300) {
+            const idx = lower.indexOf(q, from);
+            if (idx === -1) break;
+            const start = Math.max(0, idx - 28);
+            const end = Math.min(pageText.length, idx + q.length + 36);
+            const snippet = `${start > 0 ? '…' : ''}${pageText.slice(start, end)}${end < pageText.length ? '…' : ''}`;
+            matches.push({ pageNumber: p, snippet });
+            from = idx + Math.max(1, q.length);
+          }
+        }
+        setSearchMatches(matches);
+        setActiveMatchIdx(0);
+        if (matches.length > 0) {
+          scrollToPage(matches[0].pageNumber);
+        }
+      } finally {
+        setSearchingDoc(false);
+      }
+    },
+    [pdfDoc, scrollToPage],
+  );
+
+  const jumpSearchMatch = useCallback(
+    (delta: number) => {
+      if (searchMatches.length === 0) return;
+      const next = (activeMatchIdx + delta + searchMatches.length) % searchMatches.length;
+      setActiveMatchIdx(next);
+      scrollToPage(searchMatches[next].pageNumber);
+    },
+    [searchMatches, activeMatchIdx, scrollToPage],
+  );
+
+  // Rotate current page 90° clockwise (updates canvas live & persists when saved/exported/printed)
+  const handleRotateCurrentPage = useCallback(() => {
+    setPageRotations((prev) => ({
+      ...prev,
+      [currentPage]: ((prev[currentPage] || 0) + 90) % 360,
+    }));
+  }, [currentPage]);
+
+  // Offline Read Aloud (Web Speech API) for the current page
+  const handleToggleReadAloud = useCallback(async () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setSavingStatus('Read Aloud is not supported on this device.');
+      setTimeout(() => setSavingStatus(''), 2500);
+      return;
+    }
+    if (isReadingAloud) {
+      window.speechSynthesis.cancel();
+      setIsReadingAloud(false);
+      return;
+    }
+    if (!pdfDoc) return;
+    try {
+      let text = pageTextCacheRef.current[currentPage];
+      if (text === undefined) {
+        const page = await pdfDoc.getPage(currentPage);
+        const tc = await page.getTextContent();
+        text = tc.items
+          .map((it) => ('str' in it ? it.str : ''))
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        pageTextCacheRef.current[currentPage] = text;
+      }
+      if (!text) {
+        setSavingStatus('No readable text found on this page.');
+        setTimeout(() => setSavingStatus(''), 2500);
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.0;
+      utter.onend = () => setIsReadingAloud(false);
+      utter.onerror = () => setIsReadingAloud(false);
+      setIsReadingAloud(true);
+      window.speechSynthesis.speak(utter);
+    } catch {
+      setIsReadingAloud(false);
+    }
+  }, [isReadingAloud, pdfDoc, currentPage]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  // Export current page as crisp high-DPI PNG image
+  const handleExportCurrentPagePng = useCallback(async () => {
+    if (!pdfDoc || !docItem) return;
+    setSavingStatus(`Exporting Page ${currentPage} as PNG...`);
+    try {
+      const page = await pdfDoc.getPage(currentPage);
+      const rotDelta = pageRotations[currentPage] || 0;
+      const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
+      const vp = page.getViewport({ scale: 2.0, rotation: effRot });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(vp.width));
+      canvas.height = Math.max(1, Math.floor(vp.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+      const dataUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `${docItem.title.replace(/\.pdf$/i, '')}_page_${currentPage}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setSavingStatus(`Exported Page ${currentPage} PNG`);
+      setTimeout(() => setSavingStatus(''), 2400);
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'PNG export failed.');
+    }
+  }, [pdfDoc, docItem, currentPage, pageRotations]);
+
+  // Ctrl+Z / Ctrl+Y / Ctrl+F / Ctrl+P / Delete / Escape / Arrow-key positioning inside viewer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
-      if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+      const isTyping = tag === 'TEXTAREA' || tag === 'INPUT';
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setShowSearchBar(true);
+        setTimeout(() => searchInputRef.current?.focus(), 40);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        void handlePrintPdfRef.current?.();
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (showSearchBar) {
+          setShowSearchBar(false);
+          return;
+        }
+        if (showDocInfo) {
+          setShowDocInfo(false);
+          return;
+        }
+        if (!isTyping && selectedAnnId) {
+          setSelectedAnnId(null);
+          setEditingAnnId(null);
+        }
+        return;
+      }
+
+      if (isTyping) return;
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId) {
+        e.preventDefault();
+        handleDeleteAnnotation(selectedAnnId);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -1883,7 +2540,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, handleUpdateAnnotation, selectedAnnId]);
+  }, [
+    handleUndo,
+    handleRedo,
+    handleUpdateAnnotation,
+    handleDeleteAnnotation,
+    selectedAnnId,
+    showSearchBar,
+    showDocInfo,
+  ]);
 
   const handleDetectTextWithAi = async () => {
     if (!pdfDoc) return;
@@ -1961,9 +2626,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       throw new Error('No PDF document loaded.');
     }
     const hydrated = getHydratedAnnotations();
+    const hasRotations = Object.values(pageRotations).some((deg) => ((deg % 360) + 360) % 360 !== 0);
     let result: Uint8Array = pdfBytes;
-    if (hydrated.length > 0) {
-      result = await flattenAnnotationsToPdf(result, hydrated);
+    if (hydrated.length > 0 || hasRotations) {
+      result = await flattenAnnotationsToPdf(result, hydrated, hasRotations ? pageRotations : undefined);
     }
     if (pendingCertRequest && certPlacedPage !== null) {
       if (pendingCertRequest.usbTokenMeta) {
@@ -1982,7 +2648,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       }
     }
     return result;
-  }, [pdfBytes, getHydratedAnnotations, pendingCertRequest, certPlacedPage]);
+  }, [pdfBytes, getHydratedAnnotations, pageRotations, pendingCertRequest, certPlacedPage]);
 
   const handleSaveDraft = async () => {
     if (!docItem) return;
@@ -2032,6 +2698,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setAnnotations([]);
       setUndoStack([]);
       setRedoStack([]);
+      setPageRotations({});
       setPendingCertRequest(null);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
@@ -2042,39 +2709,108 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }
   };
 
-  const handlePrintPdf = async () => {
+  const handlePrintPdf = useCallback(async () => {
     if (!pdfBytes) return;
-    setSavingStatus('Preparing print view...');
+    setSavingStatus('Preparing pages for print...');
     try {
       const finalBytes = await buildFinalPdfBytes();
-      const safe = new Uint8Array(finalBytes.byteLength);
-      safe.set(finalBytes);
-      const blob = new Blob([safe.buffer], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
+      const printDoc = await loadPdfJsDocument(finalBytes, pdfPassword || undefined);
+      const pageImgs: string[] = [];
+      try {
+        for (let p = 1; p <= printDoc.numPages; p++) {
+          const page = await printDoc.getPage(p);
+          const vp = page.getViewport({ scale: 1.8 });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(vp.width));
+          canvas.height = Math.max(1, Math.floor(vp.height));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+            pageImgs.push(canvas.toDataURL('image/jpeg', 0.92));
+          }
+        }
+      } finally {
+        await destroyPdfProxy(printDoc);
+      }
+
+      if (pageImgs.length === 0) {
+        setSavingStatus('No printable pages found.');
+        setTimeout(() => setSavingStatus(''), 2500);
+        return;
+      }
+
+      const safeTitle = (docItem?.title || 'Document').replace(/[<>&"]/g, '');
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${safeTitle}</title><style>@page{margin:0;}html,body{margin:0;padding:0;background:#fff;}img{display:block;width:100%;height:auto;page-break-after:always;break-after:page;}img:last-child{page-break-after:auto;break-after:auto;}</style></head><body>${pageImgs
+        .map((src, i) => `<img src="${src}" alt="Page ${i + 1}" />`)
+        .join('')}</body></html>`;
+
+      const native = getDocFlowNative();
+      if (native?.printHtml) {
+        setSavingStatus('Opening system print dialog...');
+        await native.printHtml(html);
+        setSavingStatus('');
+        return;
+      }
+
+      // Online browser print via HTML srcdoc iframe (reliable across Chrome, Edge, Firefox, Safari)
       const iframe = document.createElement('iframe');
       iframe.style.position = 'fixed';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '1px';
+      iframe.style.height = '1px';
+      iframe.style.opacity = '0';
       iframe.style.border = '0';
-      iframe.src = url;
-      iframe.onload = () => {
+      iframe.srcdoc = html;
+
+      const cleanup = () => {
         try {
-          iframe.contentWindow?.focus();
-          iframe.contentWindow?.print();
-        } catch {
-          // fallback ignored
-        }
-        setTimeout(() => {
-          URL.revokeObjectURL(url);
           iframe.remove();
-        }, 60_000);
+        } catch {
+          // ignore
+        }
       };
+
+      iframe.onload = () => {
+        const win = iframe.contentWindow;
+        if (!win) {
+          cleanup();
+          return;
+        }
+        const imgs = Array.from(win.document.images);
+        Promise.all(
+          imgs.map((img) =>
+            img.complete
+              ? img.decode?.().catch(() => {}) ?? Promise.resolve()
+              : new Promise<void>((resolve) => {
+                  img.onload = () => resolve();
+                  img.onerror = () => resolve();
+                }),
+          ),
+        ).finally(() => {
+          setTimeout(() => {
+            try {
+              win.focus();
+              win.print();
+            } catch {
+              // ignore print fallback error
+            }
+            setTimeout(cleanup, 60_000);
+          }, 100);
+        });
+      };
+
       document.body.appendChild(iframe);
       setSavingStatus('');
     } catch (err) {
       setSavingStatus(err instanceof Error ? err.message : 'Print failed.');
     }
-  };
+  }, [pdfBytes, buildFinalPdfBytes, pdfPassword, docItem?.title]);
+
+  const handlePrintPdfRef = useRef<(() => Promise<void>) | null>(null);
+  handlePrintPdfRef.current = handlePrintPdf;
 
   const handleUploadToDriveClick = async () => {
     if (!docItem || !pdfBytes || !onUploadToDriveAndOpenOnline) return;
@@ -2089,6 +2825,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setPendingCertRequest(null);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
+      setPageRotations({});
       setSavingStatus('');
     } catch (err) {
       setSavingStatus(err instanceof Error ? err.message : 'Upload to Drive failed.');
@@ -2107,6 +2844,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   // Password Unlock Screen for encrypted PDFs
@@ -2292,12 +3030,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           <button
             type="button"
             onClick={() => setShowThumbs((v) => !v)}
-            title="Toggle page thumbnails"
-            className={`p-1.5 rounded-lg border ${
-              showThumbs ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+            title={showThumbs ? 'Hide side panel (Pages, Outline & Notes)' : 'Show side panel (Pages, Outline & Notes)'}
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+              showThumbs
+                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <PanelLeft className="w-4 h-4" />
+            {showThumbs ? (
+              <PanelLeftClose className="w-4 h-4" />
+            ) : (
+              <PanelLeftOpen className="w-4 h-4" />
+            )}
+            <span className="hidden md:inline">{showThumbs ? 'Hide Panel' : 'Show Panel'}</span>
           </button>
           <span className="text-sm font-semibold text-slate-900 truncate max-w-[140px] sm:max-w-xs">
             {docItem.title}
@@ -2324,7 +3069,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           )}
         </div>
 
-        {/* Navigation, Zoom (50%-300%), 2-Page Spread, Reading Tint, Print */}
+        {/* Navigation, Zoom, Fit, Rotate, Find, Read Aloud, PNG Export, Properties, Print */}
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50">
             <button
@@ -2370,7 +3115,40 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             >
               <ZoomIn className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => setZoomPct(100)}
+              title="Reset zoom / Fit to page width"
+              className="p-1.5 text-slate-600 hover:text-slate-900 border-l border-slate-200"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowSearchBar((v) => !v);
+              setTimeout(() => searchInputRef.current?.focus(), 40);
+            }}
+            title="Find text in document (Ctrl+F)"
+            className={`p-1.5 rounded-lg border ${
+              showSearchBar
+                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRotateCurrentPage}
+            title="Rotate current page 90° clockwise (saved on export)"
+            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+          >
+            <RotateCw className="w-4 h-4" />
+          </button>
 
           <button
             type="button"
@@ -2401,11 +3179,43 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
           <button
             type="button"
-            onClick={handlePrintPdf}
-            title="Print PDF"
+            onClick={() => void handleToggleReadAloud()}
+            title={isReadingAloud ? 'Stop reading aloud' : 'Read current page aloud (offline speech)'}
+            className={`p-1.5 rounded-lg border ${
+              isReadingAloud
+                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            {isReadingAloud ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportCurrentPagePng()}
+            title="Export current page as high-res PNG image"
+            className="hidden md:inline-flex p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowDocInfo(true)}
+            title="Document Properties & Metadata"
             className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50"
           >
+            <Info className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handlePrintPdf()}
+            title="Print PDF (Ctrl+P)"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50"
+          >
             <Printer className="w-4 h-4" />
+            <span className="hidden lg:inline">Print</span>
           </button>
         </div>
 
@@ -2444,14 +3254,95 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       </div>
 
-      {/* Tool Strip: Standalone Offline Reader Mode vs Full Sejda Studio Mode */}
+      {/* Shared Hidden Image Picker Input (works in both Offline Reader and Studio modes) */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handlePickInsertImage}
+        className="hidden"
+      />
+
+      {/* Full-Text Search Bar (Ctrl+F) */}
+      {showSearchBar && (
+        <div className="bg-slate-50 border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center gap-2 text-xs">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runDocumentSearch(searchQuery);
+            }}
+            className="flex items-center gap-1.5 flex-1 min-w-[220px] max-w-md"
+          >
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Find text in this PDF..."
+                className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 outline-none focus:border-blue-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={searchingDoc}
+              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
+            >
+              {searchingDoc ? 'Searching...' : 'Find'}
+            </button>
+          </form>
+
+          {searchMatches.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono tabular-nums text-slate-700 bg-white border border-slate-200 px-2 py-1 rounded-md">
+                {activeMatchIdx + 1} / {searchMatches.length} (Page {searchMatches[activeMatchIdx]?.pageNumber})
+              </span>
+              <button
+                type="button"
+                onClick={() => jumpSearchMatch(-1)}
+                title="Previous match"
+                className="p-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpSearchMatch(1)}
+                title="Next match"
+                className="p-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <span className="hidden lg:inline text-slate-500 truncate max-w-xs">
+                {searchMatches[activeMatchIdx]?.snippet}
+              </span>
+            </div>
+          )}
+
+          {searchQuery.trim() && !searchingDoc && searchMatches.length === 0 && (
+            <span className="text-slate-500">No matches found</span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowSearchBar(false)}
+            title="Close search (Esc)"
+            className="ml-auto p-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Tool Strip: Standalone Offline Reader Mode (Acrobat Pro Open-Source Feature Set) vs Full Sejda Studio Mode */}
       {isReader ? (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto">
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTool('select')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 activeTool === 'select' ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
@@ -2462,7 +3353,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             <button
               type="button"
               onClick={() => setActiveTool('highlight')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 activeTool === 'highlight'
                   ? 'bg-amber-500 text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100'
@@ -2491,17 +3382,87 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setSigModalInitialMode('draw');
-                setShowSigModal(true);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                activeTool === 'signature' && !pendingCertRequest
+              onClick={() => setActiveTool('note')}
+              title="Click on any page to attach a sticky comment note"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'note'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5" />
+              Note
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('addText')}
+              title="Typewriter — click anywhere to add text"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'addText'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              Text
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('draw')}
+              title="Freehand pen drawing & markup"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'draw'
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
               <Pencil className="w-3.5 h-3.5" />
+              Draw
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('redact')}
+              title="Blackout redact sensitive text or numbers permanently on export"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'redact'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              Redact
+            </button>
+
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              title="Insert image or stamp onto PDF page (drag corners to resize)"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'image'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              Image
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSigModalInitialMode('draw');
+                setShowSigModal(true);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'signature' && !pendingCertRequest
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
               eSign
             </button>
 
@@ -2511,7 +3472,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 setSigModalInitialMode('certificate');
                 setShowSigModal(true);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 activeTool === 'signature' && pendingCertRequest
                   ? 'bg-indigo-600 text-white'
                   : hasDetectedUsbToken
@@ -2534,7 +3495,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             <button
               type="button"
               onClick={() => setShowLockModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors whitespace-nowrap"
             >
               <Lock className="w-3.5 h-3.5" />
               Lock PDF
@@ -2564,20 +3525,32 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             </button>
           </div>
 
-          {onUploadToDriveAndOpenOnline && (
+          {isNativeDesktop ? (
             <button
               type="button"
-              onClick={handleUploadToDriveClick}
-              disabled={uploadingToDrive}
-              title="Upload this PDF to Google Drive and open with DocFlowpdf.online for OCR, Editing, Organizing & Office Conversion"
-              className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0 disabled:opacity-60"
+              onClick={() => void getDocFlowNative()?.openExternal('https://docflowpdf.online/')}
+              title="Open DocFlowpdf.online in your web browser for Google Drive sync, OCR, Merge, Split & Office Conversion"
+              className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0"
             >
-              <CloudUpload className="w-3.5 h-3.5" />
-              {uploadingToDrive
-                ? 'Uploading to Drive...'
-                : 'Upload to Drive · Open with DocFlowpdf.online'}
-              <ExternalLink className="w-3 h-3 opacity-90" />
+              <ExternalLink className="w-3.5 h-3.5" />
+              Open Online Studio · DocFlowpdf.online
             </button>
+          ) : (
+            onUploadToDriveAndOpenOnline && (
+              <button
+                type="button"
+                onClick={handleUploadToDriveClick}
+                disabled={uploadingToDrive}
+                title="Upload this PDF to Google Drive and open with DocFlowpdf.online for OCR, Editing, Organizing & Office Conversion"
+                className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                {uploadingToDrive
+                  ? 'Uploading to Drive...'
+                  : 'Upload to Drive · Open with DocFlowpdf.online'}
+                <ExternalLink className="w-3 h-3 opacity-90" />
+              </button>
+            )
           )}
         </div>
       ) : (
@@ -2588,7 +3561,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               { id: 'addText' as EditorTool, label: 'Add Text', icon: Type },
               { id: 'select' as EditorTool, label: 'Select', icon: MousePointer },
               { id: 'whiteout' as EditorTool, label: 'Whiteout', icon: Eraser },
+              { id: 'redact' as EditorTool, label: 'Redact', icon: EyeOff },
               { id: 'highlight' as EditorTool, label: 'Highlight', icon: Highlighter },
+              { id: 'note' as EditorTool, label: 'Note', icon: MessageSquarePlus },
               { id: 'draw' as EditorTool, label: 'Draw', icon: Pencil },
               { id: 'shape' as EditorTool, label: 'Shapes', icon: Shapes },
               { id: 'stamp' as EditorTool, label: 'Stamp', icon: Stamp },
@@ -2611,13 +3586,6 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               );
             })}
 
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handlePickInsertImage}
-              className="hidden"
-            />
             <button
               type="button"
               onClick={() => imageInputRef.current?.click()}
@@ -3027,33 +3995,177 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Main Viewport: Thumbnail Rail + Continuous Scrolling Canvas */}
+      {/* Main Viewport: Collapsible Multi-Tab Side Panel + Continuous Scrolling Canvas */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {showThumbs && (
-          <aside className="w-32 sm:w-44 bg-white border-r border-slate-200 overflow-y-auto p-3 space-y-3 shrink-0">
-            {Array.from({ length: numPages }, (_, i) => i + 1).map((p) => (
+          <aside className="w-48 sm:w-56 bg-white border-r border-slate-200 flex flex-col shrink-0">
+            {/* Side Panel Header with Tabs + Hide Button */}
+            <div className="px-2 py-2 border-b border-slate-200 flex items-center justify-between gap-1 bg-slate-50/80 shrink-0">
+              <div className="flex items-center gap-0.5 bg-slate-200/70 p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('pages')}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                    sidebarTab === 'pages' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Pages
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('outline')}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                    sidebarTab === 'outline' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Outline
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('notes')}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                    sidebarTab === 'notes' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Notes{annotations.length > 0 ? ` (${annotations.length})` : ''}
+                </button>
+              </div>
               <button
-                key={p}
                 type="button"
-                onClick={() => scrollToPage(p)}
-                className={`w-full rounded-lg p-1.5 border text-left transition-colors ${
-                  currentPage === p
-                    ? 'border-blue-600 bg-blue-50/70'
-                    : 'border-slate-200 hover:border-slate-300 bg-slate-50'
-                }`}
+                onClick={() => setShowThumbs(false)}
+                title="Hide side panel"
+                aria-label="Hide side panel"
+                className="p-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200 shrink-0"
               >
-                <div className="aspect-[3/4] bg-white rounded overflow-hidden flex items-center justify-center mb-1 border border-slate-100">
-                  {thumbs[p] ? (
-                    <img src={thumbs[p]} alt={`Page ${p}`} className="w-full h-full object-contain" />
-                  ) : (
-                    <span className="text-xs text-slate-400 font-mono">{p}</span>
-                  )}
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-center text-slate-600">
-                  Page {p}
-                </div>
+                <X className="w-3.5 h-3.5" />
               </button>
-            ))}
+            </div>
+
+            {/* Tab 1: Page Thumbnails */}
+            {sidebarTab === 'pages' && (
+              <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                {Array.from({ length: numPages }, (_, i) => i + 1).map((p) => {
+                  const rotDeg = pageRotations[p] || 0;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => scrollToPage(p)}
+                      className={`w-full rounded-lg p-1.5 border text-left transition-colors ${
+                        currentPage === p
+                          ? 'border-blue-600 bg-blue-50/70'
+                          : 'border-slate-200 hover:border-slate-300 bg-slate-50'
+                      }`}
+                    >
+                      <div className="aspect-[3/4] bg-white rounded overflow-hidden flex items-center justify-center mb-1 border border-slate-100">
+                        {thumbs[p] ? (
+                          <img
+                            src={thumbs[p]}
+                            alt={`Page ${p}`}
+                            style={rotDeg ? { transform: `rotate(${rotDeg}deg)` } : undefined}
+                            className="w-full h-full object-contain transition-transform"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-400 font-mono">{p}</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-center text-slate-600 flex items-center justify-center gap-1">
+                        <span>Page {p}</span>
+                        {rotDeg !== 0 && (
+                          <span className="text-[10px] px-1 rounded bg-blue-100 text-blue-700">{rotDeg}°</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Tab 2: PDF Bookmarks / Table of Contents */}
+            {sidebarTab === 'outline' && (
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+                {outlineItems.length === 0 ? (
+                  <div className="text-center py-8 px-3 text-xs text-slate-500 space-y-2">
+                    <Bookmark className="w-5 h-5 mx-auto text-slate-300" />
+                    <p>This PDF does not contain embedded bookmarks.</p>
+                  </div>
+                ) : (
+                  outlineItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={!item.pageNumber}
+                      onClick={() => {
+                        if (item.pageNumber) scrollToPage(item.pageNumber);
+                      }}
+                      style={{ paddingLeft: `${8 + item.level * 12}px` }}
+                      className="w-full pr-2 py-1.5 rounded-lg text-left text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-between gap-2 disabled:opacity-50"
+                    >
+                      <span className="truncate">{item.title}</span>
+                      {item.pageNumber && (
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          p.{item.pageNumber}
+                        </span>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Tab 3: Annotations, Sticky Notes, Highlights & Signatures List */}
+            {sidebarTab === 'notes' && (
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                {annotations.length === 0 ? (
+                  <div className="text-center py-8 px-3 text-xs text-slate-500 space-y-2">
+                    <MessageSquarePlus className="w-5 h-5 mx-auto text-slate-300" />
+                    <p>No highlights, notes, or signatures added yet.</p>
+                  </div>
+                ) : (
+                  annotations.map((ann) => (
+                    <div
+                      key={ann.id}
+                      onClick={() => {
+                        scrollToPage(ann.pageNumber);
+                        setSelectedAnnId(ann.id);
+                      }}
+                      className={`p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                        selectedAnnId === ann.id
+                          ? 'border-blue-600 bg-blue-50/70'
+                          : 'border-slate-200 hover:border-slate-300 bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 mb-0.5">
+                        <span className="font-semibold capitalize text-slate-800">
+                          {ann.kind === 'whiteout' && ann.bgColor === '#000000'
+                            ? 'Redaction'
+                            : ann.kind === 'note'
+                              ? 'Sticky Note'
+                              : ann.kind}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] font-mono text-slate-500">p.{ann.pageNumber}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteAnnotation(ann.id);
+                            }}
+                            title="Delete item"
+                            className="p-0.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      {ann.text && (
+                        <p className="text-[11px] text-slate-600 line-clamp-2 break-words">{ann.text}</p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </aside>
         )}
 
@@ -3088,6 +4200,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   pdfDoc={pdfDoc}
                   pageNumber={pageNum}
                   zoomPct={zoomPct}
+                  rotationDelta={pageRotations[pageNum] || 0}
                   containerWidth={containerWidth}
                   twoPageSpread={twoPageSpread}
                   tint={tint}
@@ -3105,6 +4218,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   activeBold={activeBold}
                   activeItalic={activeItalic}
                   pendingImageUrl={pendingImageUrl}
+                  pendingImageAspect={pendingImageAspect}
                   pendingIsCertSeal={Boolean(pendingCertRequest)}
                   onPlacedCertSignature={(pg) => {
                     setCertPlacedPage(pg);
@@ -3126,6 +4240,113 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Document Properties / Metadata Inspector Modal */}
+      {showDocInfo && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShowDocInfo(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full overflow-hidden"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Info className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Document Properties</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDocInfo(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 text-xs space-y-2.5 text-slate-700">
+              <div className="grid grid-cols-[110px_1fr] gap-2">
+                <span className="font-semibold text-slate-500">File Name</span>
+                <span className="font-medium text-slate-900 break-all">{docItem.title}</span>
+              </div>
+              <div className="grid grid-cols-[110px_1fr] gap-2">
+                <span className="font-semibold text-slate-500">File Size</span>
+                <span className="font-mono">
+                  {pdfBytes.byteLength < 1024 * 1024
+                    ? `${(pdfBytes.byteLength / 1024).toFixed(1)} KB`
+                    : `${(pdfBytes.byteLength / (1024 * 1024)).toFixed(2)} MB`}
+                </span>
+              </div>
+              <div className="grid grid-cols-[110px_1fr] gap-2">
+                <span className="font-semibold text-slate-500">Pages</span>
+                <span className="font-mono">{numPages}</span>
+              </div>
+              {docMeta && (
+                <>
+                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                    <span className="font-semibold text-slate-500">Page Size</span>
+                    <span className="font-mono">
+                      {(docMeta.pageWidthPt * 0.352778).toFixed(0)} × {(docMeta.pageHeightPt * 0.352778).toFixed(0)} mm (
+                      {(docMeta.pageWidthPt / 72).toFixed(2)} × {(docMeta.pageHeightPt / 72).toFixed(2)} in)
+                    </span>
+                  </div>
+                  {docMeta.pdfVersion && (
+                    <div className="grid grid-cols-[110px_1fr] gap-2">
+                      <span className="font-semibold text-slate-500">PDF Version</span>
+                      <span className="font-mono">{docMeta.pdfVersion}</span>
+                    </div>
+                  )}
+                  {docMeta.title && (
+                    <div className="grid grid-cols-[110px_1fr] gap-2">
+                      <span className="font-semibold text-slate-500">Title</span>
+                      <span>{docMeta.title}</span>
+                    </div>
+                  )}
+                  {docMeta.author && (
+                    <div className="grid grid-cols-[110px_1fr] gap-2">
+                      <span className="font-semibold text-slate-500">Author</span>
+                      <span>{docMeta.author}</span>
+                    </div>
+                  )}
+                  {docMeta.creator && (
+                    <div className="grid grid-cols-[110px_1fr] gap-2">
+                      <span className="font-semibold text-slate-500">Creator</span>
+                      <span>{docMeta.creator}</span>
+                    </div>
+                  )}
+                  {docMeta.producer && (
+                    <div className="grid grid-cols-[110px_1fr] gap-2">
+                      <span className="font-semibold text-slate-500">Producer</span>
+                      <span>{docMeta.producer}</span>
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="grid grid-cols-[110px_1fr] gap-2">
+                <span className="font-semibold text-slate-500">Security</span>
+                <span>{isEncryptedDoc ? 'Password Protected (128-bit)' : 'Unencrypted'}</span>
+              </div>
+              <div className="grid grid-cols-[110px_1fr] gap-2">
+                <span className="font-semibold text-slate-500">Digital Sigs</span>
+                <span>
+                  {detectedSignatures.length > 0
+                    ? `${detectedSignatures.length} embedded signature(s)`
+                    : 'None'}
+                </span>
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowDocInfo(false)}
+                className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <SignatureModal
         open={showSigModal}
@@ -3157,6 +4378,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setAnnotations([]);
           setUndoStack([]);
           setRedoStack([]);
+          setPageRotations({});
           setPendingCertRequest(null);
           setCertPlacedPage(null);
           setSavingStatus('PDF locked with 128-bit password');

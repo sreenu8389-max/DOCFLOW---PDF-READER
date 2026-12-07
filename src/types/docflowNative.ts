@@ -18,6 +18,8 @@ export interface DocFlowNativeBridge {
     bytes: Uint8Array,
   ) => Promise<{ saved: boolean; filePath?: string }>;
   openExternal: (url: string) => Promise<boolean>;
+  printHtml: (html: string) => Promise<boolean>;
+  checkForUpdates?: () => Promise<void>;
   usbTokens: {
     listCertificates: () => Promise<{
       ok: boolean;

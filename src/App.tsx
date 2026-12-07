@@ -1347,29 +1347,30 @@ function DocFlowShell() {
               <span className="md:hidden">Full Studio</span>
             </button>
 
-            {driveConnected && user ? (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                title={`Signed in as ${user.email || user.displayName} (Click to sign out)`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap"
-              >
-                <LogOut className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden lg:inline max-w-[110px] truncate">
-                  {user.displayName || user.email}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={signingIn || !isOnline}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap disabled:opacity-50"
-              >
-                <CloudUpload className="w-3.5 h-3.5 text-emerald-400" />
-                {signingIn ? 'Connecting...' : 'Connect Drive'}
-              </button>
-            )}
+            {!getDocFlowNative()?.isNativeDesktop &&
+              (driveConnected && user ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  title={`Signed in as ${user.email || user.displayName} (Click to sign out)`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="hidden lg:inline max-w-[110px] truncate">
+                    {user.displayName || user.email}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={signingIn || !isOnline}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap disabled:opacity-50"
+                >
+                  <CloudUpload className="w-3.5 h-3.5 text-emerald-400" />
+                  {signingIn ? 'Connecting...' : 'Connect Drive'}
+                </button>
+              ))}
           </div>
         </header>
 

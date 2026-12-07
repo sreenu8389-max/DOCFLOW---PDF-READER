@@ -1,7 +1,7 @@
 {
   "name": "docflow-pdf-reader-desktop",
   "productName": "DocFlow PDF Reader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to DocFlowpdf.online.",
   "author": "DocFlow PDF <sreenu8389@gmail.com>",
   "homepage": "https://docflowpdf.online",
@@ -13,6 +13,9 @@
     "dist:win": "npm run build:renderer && electron-builder --win nsis --x64",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage deb --x64",
     "dist:all": "npm run build:renderer && electron-builder -wl"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^35.2.0",
@@ -31,6 +34,7 @@
       "main.cjs",
       "preload.cjs",
       "usbTokenNative.cjs",
+      "update-config.json",
       "renderer-dist/**/*",
       "package.json"
     ],

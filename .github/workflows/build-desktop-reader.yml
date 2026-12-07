@@ -2,6 +2,12 @@ name: Build Native DocFlow PDF Reader (.exe, .AppImage, .deb)
 
 on:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.0). Leave empty for artifacts only.'
+        required: false
+        default: '1.1.0'
+        type: string
   push:
     tags:
       - 'v*'
@@ -22,6 +28,28 @@ jobs:
         with:
           node-version: 22
 
+      - name: Configure release version & OTA auto-update repo metadata
+        shell: pwsh
+        run: |
+          $ver = ""
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $ver = "${{ github.ref_name }}".TrimStart("v")
+          } elseif ("${{ inputs.release_version }}".Trim() -ne "") {
+            $ver = "${{ inputs.release_version }}".Trim().TrimStart("v")
+          }
+          node -e "
+            const fs = require('fs');
+            const pkgPath = 'desktop-reader/package.json';
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+            const ver = process.argv[1];
+            if (ver) pkg.version = ver;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+            fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({
+              owner: process.argv[2],
+              repo: process.argv[3]
+            }, null, 2) + '\n');
+          " "$ver" "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
+
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
 
@@ -32,18 +60,19 @@ jobs:
         working-directory: desktop-reader
         run: npm install --no-audit --no-fund
 
-      - name: Build Windows NSIS .exe Installer
+      - name: Build Windows NSIS .exe Installer + OTA Update Manifest
         working-directory: desktop-reader
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win nsis --x64 --publish never
+        run: npx electron-builder --win nsis --x64 --publish never --config.publish.provider=github --config.publish.owner=${{ github.repository_owner }} --config.publish.repo=${{ github.event.repository.name }}
 
-      - name: Upload Windows .exe installer
+      - name: Upload Windows .exe installer & latest.yml
         uses: actions/upload-artifact@v4
         with:
           name: DocFlow-PDF-Reader-Windows-exe
           path: |
             desktop-reader/release/*.exe
+            desktop-reader/release/*.blockmap
             desktop-reader/release/latest.yml
 
   build-linux:
@@ -58,6 +87,29 @@ jobs:
         with:
           node-version: 22
 
+      - name: Configure release version & OTA auto-update repo metadata
+        shell: bash
+        run: |
+          VER=""
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.release_version }}" ]]; then
+            VER="${{ inputs.release_version }}"
+            VER="${VER#v}"
+          fi
+          node -e "
+            const fs = require('fs');
+            const pkgPath = 'desktop-reader/package.json';
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+            const ver = process.argv[1];
+            if (ver) pkg.version = ver;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+            fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({
+              owner: process.argv[2],
+              repo: process.argv[3]
+            }, null, 2) + '\n');
+          " "$VER" "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
+
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
 
@@ -68,13 +120,13 @@ jobs:
         working-directory: desktop-reader
         run: npm install --no-audit --no-fund
 
-      - name: Build Linux .AppImage and .deb packages
+      - name: Build Linux .AppImage & .deb Packages + OTA Update Manifest
         working-directory: desktop-reader
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --linux AppImage deb --x64 --publish never
+        run: npx electron-builder --linux AppImage deb --x64 --publish never --config.publish.provider=github --config.publish.owner=${{ github.repository_owner }} --config.publish.repo=${{ github.event.repository.name }}
 
-      - name: Upload Linux .AppImage and .deb installers
+      - name: Upload Linux .AppImage, .deb & latest-linux.yml
         uses: actions/upload-artifact@v4
         with:
           name: DocFlow-PDF-Reader-Linux-AppImage-deb
@@ -84,22 +136,39 @@ jobs:
             desktop-reader/release/latest-linux.yml
 
   publish-release:
-    name: Publish GitHub Release Assets
+    name: Publish GitHub Release & Push OTA Updates
     needs: [build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_version != ''
     runs-on: ubuntu-latest
     steps:
-      - name: Download all built desktop installers
+      - name: Download all built desktop installers & update manifests
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           merge-multiple: true
 
-      - name: Publish Release with .exe, .AppImage, and .deb
+      - name: Resolve release tag
+        id: rel
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            CLEAN="${{ inputs.release_version }}"
+            CLEAN="${CLEAN#v}"
+            echo "tag=v${CLEAN}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Release with .exe, .AppImage, .deb, and OTA update manifests
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: DocFlow PDF Reader ${{ steps.rel.outputs.tag }}
           generate_release_notes: true
           files: |
             release-artifacts/*.exe
+            release-artifacts/*.blockmap
             release-artifacts/*.AppImage
             release-artifacts/*.deb
+            release-artifacts/latest.yml
+            release-artifacts/latest-linux.yml
