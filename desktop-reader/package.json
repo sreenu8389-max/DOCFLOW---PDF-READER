@@ -81,7 +81,6 @@
       "shortcutName": "DocFlow PDF Reader",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "include": "build/installer.nsh",
       "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
     },
     "portable": {
