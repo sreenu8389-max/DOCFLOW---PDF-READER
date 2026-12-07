@@ -8,39 +8,79 @@ import { defineConfig } from 'vite';
  * Lightweight standalone Reader renderer build for the native Electron desktop app
  * (.exe on Windows, .AppImage and .deb on Linux).
  *
- * Excludes heavy online-only OCR language packs (/ocr/*.traineddata.gz) and
- * studio-only bundles (PhotoScanner, AiStudio, PdfOrganizer, docx, xlsx) so the
- * compiled native desktop PDF Reader stays lean, fast, and 100% offline.
+ * Uses build-time module stubbing (never post-build JS deletion) so heavy online-only
+ * studio features (PhotoScanner, AiStudio, PdfOrganizer, docx, xlsx, pptxgenjs, AdSense)
+ * are cleanly excluded from the module graph while guaranteeing every emitted JS/CSS
+ * import resolves 100% offline inside the packaged Electron app.
  */
 export default defineConfig(() => {
   const rootDir = import.meta.dirname;
+
+  const STUBBED_MODULES: Record<string, string> = {
+    'virtual:pwa-register': 'export function registerSW() { return () => Promise.resolve(); }\n',
+    'src/components/PhotoScanner.tsx': 'export function PhotoScanner() { return null; }\n',
+    'src/components/AiStudio.tsx': 'export function AiStudio() { return null; }\n',
+    'src/components/PdfOrganizer.tsx': 'export function PdfOrganizer() { return null; }\n',
+    'src/components/GoogleAdSlot.tsx': 'export function GoogleAdSlot() { return null; }\n',
+    'src/lib/adsense.ts': 'export function ensureAdSenseScriptLoaded() {}\n',
+  };
+
   return {
     base: './',
     plugins: [
       react(),
       tailwindcss(),
       {
-        name: 'stub-pwa-register-for-native-desktop',
-        resolveId(id) {
-          if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+        name: 'native-reader-module-stubs',
+        enforce: 'pre',
+        resolveId(source, importer) {
+          if (source === 'virtual:pwa-register') {
+            return '\0stub:virtual:pwa-register';
+          }
+          if (importer && source.startsWith('.')) {
+            const resolved = path.resolve(path.dirname(importer), source);
+            for (const ext of ['', '.tsx', '.ts']) {
+              const rel = path.relative(rootDir, resolved + ext).replace(/\\/g, '/');
+              if (rel in STUBBED_MODULES) {
+                return `\0stub:${rel}`;
+              }
+            }
+          }
           return null;
         },
         load(id) {
-          if (id === '\0virtual:pwa-register') {
-            return 'export function registerSW() { return () => Promise.resolve(); }\n';
+          if (id.startsWith('\0stub:')) {
+            const key = id.slice('\0stub:'.length);
+            return STUBBED_MODULES[key] ?? null;
           }
           return null;
         },
       },
       {
-        name: 'prune-online-only-studio-assets',
+        name: 'clean-native-reader-html',
+        transformIndexHtml(html) {
+          return html
+            // Update window title for native desktop app
+            .replace(/<title>[\s\S]*?<\/title>/i, '<title>DocFlow PDF Reader</title>')
+            // Remove online Google AdSense script from native offline desktop reader
+            .replace(
+              /<script[^>]*googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[\s\S]*?<\/script>/gi,
+              '',
+            )
+            // Remove static web SEO fallback inside #root so the desktop window launches cleanly
+            .replace(/<div id="root">[\s\S]*?<\/div>/i, '<div id="root"></div>');
+        },
+      },
+      {
+        name: 'prune-non-reader-static-public-files',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) return;
           const outDir = path.resolve(rootDir, 'desktop-reader/renderer-dist');
           if (!fs.existsSync(outDir)) return;
 
-          // Remove heavy OCR traineddata packs and web-only social/ad files from native reader bundle
+          // Only remove unreferenced static public files (OCR traineddata packs & web-only assets).
+          // NEVER delete any JS/CSS chunk emitted by Vite in assets/.
           for (const rel of [
             'ocr',
             'og-card.jpg',
@@ -54,21 +94,6 @@ export default defineConfig(() => {
               fs.rmSync(target, { recursive: true, force: true });
             }
           }
-
-          // Remove online-only studio JS chunks (they are only lazy-loaded in online Studio mode)
-          const assetsDir = path.join(outDir, 'assets');
-          if (fs.existsSync(assetsDir)) {
-            for (const entry of fs.readdirSync(assetsDir)) {
-              if (
-                entry.startsWith('studio-online-') ||
-                entry.startsWith('PhotoScanner-') ||
-                entry.startsWith('AiStudio-') ||
-                entry.startsWith('PdfOrganizer-')
-              ) {
-                fs.rmSync(path.join(assetsDir, entry), { force: true });
-              }
-            }
-          }
         },
       },
     ],
@@ -78,16 +103,6 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (
-              id.includes('/src/components/PhotoScanner') ||
-              id.includes('/src/components/AiStudio') ||
-              id.includes('/src/components/PdfOrganizer') ||
-              id.includes('/src/lib/officeExport') ||
-              id.includes('/node_modules/docx/') ||
-              id.includes('/node_modules/xlsx/')
-            ) {
-              return 'studio-online';
-            }
             if (!id.includes('/node_modules/')) return undefined;
             if (
               id.includes('/node_modules/firebase/') ||

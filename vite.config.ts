@@ -126,7 +126,6 @@ export default defineConfig(() => {
             '**/og-banner.png',
             '**/assets/aistudio/**',
             '**/ocr/**',
-            '**/assets/studio-*.js',
             '**/assets/PhotoScanner-*.js',
             '**/assets/AiStudio-*.js',
             '**/assets/PdfOrganizer-*.js',
@@ -201,18 +200,6 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
-            // Isolate heavy online-only studio features so the lightweight
-            // standalone offline PDF Reader does not precache them.
-            if (
-              id.includes('/src/components/PhotoScanner') ||
-              id.includes('/src/components/AiStudio') ||
-              id.includes('/src/components/PdfOrganizer') ||
-              id.includes('/src/lib/officeExport') ||
-              id.includes('/node_modules/docx/') ||
-              id.includes('/node_modules/xlsx/')
-            ) {
-              return 'studio-online';
-            }
             if (!id.includes('/node_modules/')) return undefined;
             if (id.includes('/node_modules/firebase/') || id.includes('/node_modules/@firebase/')) {
               return 'vendor-firebase';

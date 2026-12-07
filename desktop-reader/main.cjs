@@ -50,7 +50,17 @@ function extractPdfPathsFromArgv(argv) {
   const results = [];
   for (const arg of argv.slice(1)) {
     if (!arg || arg.startsWith('-')) continue;
-    const cleaned = arg.replace(/^"(.*)"$/, '$1');
+    let cleaned = arg.replace(/^"(.*)"$/, '$1');
+    if (/^file:\/\//i.test(cleaned)) {
+      try {
+        cleaned = decodeURIComponent(new URL(cleaned).pathname);
+        if (process.platform === 'win32' && /^\/[a-zA-Z]:/.test(cleaned)) {
+          cleaned = cleaned.slice(1);
+        }
+      } catch {
+        // ignore malformed file URI
+      }
+    }
     if (cleaned.toLowerCase().endsWith('.pdf') && fs.existsSync(cleaned)) {
       results.push(path.resolve(cleaned));
     }
@@ -135,6 +145,11 @@ function registerReaderProtocol() {
         return new Response('Forbidden', { status: 403 });
       }
       if (!fs.existsSync(fileToServe) || fs.statSync(fileToServe).isDirectory()) {
+        // Never serve index.html for missing JS/CSS/media assets; only fallback for SPA routes
+        const requestedExt = path.extname(relPath).toLowerCase();
+        if (requestedExt && requestedExt !== '.html') {
+          return new Response('Not Found', { status: 404 });
+        }
         fileToServe = path.join(RENDERER_DIST_DIR, 'index.html');
       }
 
