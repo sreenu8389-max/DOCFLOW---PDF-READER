@@ -1,0 +1,1964 @@
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  BookOpen,
+  Camera,
+  CloudUpload,
+  ExternalLink,
+  FileCheck2,
+  FolderOpen,
+  Layers,
+  LayoutGrid,
+  LogOut,
+  Smartphone,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  getDriveAccessToken,
+  initAuth,
+  signInWithGoogleDrive,
+  signOutGoogle,
+} from './lib/firebase';
+import {
+  DriveAuthError,
+  downloadPdfFromGoogleDrive,
+  ensureDocFlowFolder,
+  getCachedDocFlowFolderId,
+  getDriveFileMeta,
+  getDriveFolderUrl,
+  resetDriveSessionCache,
+  uploadNewPdfToGoogleDrive,
+} from './lib/googleDrive';
+import { resetGoogleAiScannerCache } from './lib/userAiScanner';
+import {
+  idbDeleteDocument,
+  idbDeleteFolder,
+  idbGetAllDocuments,
+  idbGetAllFolders,
+  idbGetAnnotationsForDoc,
+  idbGetPdfBytes,
+  idbPutDocument,
+  idbPutFolder,
+  idbReplaceAnnotationsForDoc,
+  idbSavePdfBytes,
+} from './lib/indexedDb';
+import {
+  backfillLocalPdfsToDrive,
+  deleteDocumentFromDrive,
+  downloadDocumentBlobFromDrive,
+  getWebDeviceId,
+  MAX_CLOUD_PDF_BYTES,
+  overwriteDocumentInDrive,
+  pullDriveWorkspace,
+  saveWorkspaceIndexToDrive,
+  uploadNewDocumentToDrive,
+} from './lib/cloudSync';
+import type {
+  ConnectedDevice,
+  DocFlowDocument,
+  DocFlowFolder,
+  PdfAnnotation,
+  SourceType,
+  WorkspaceSection,
+} from './types/docflow';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LibraryWorkspace } from './components/LibraryWorkspace';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { ConfirmActionModal, type ConfirmModalRequest } from './components/ConfirmActionModal';
+import type { LegalPageKind } from './components/LegalPages';
+import { ensureAdSenseScriptLoaded } from './lib/adsense';
+import { GoogleAdSlot } from './components/GoogleAdSlot';
+import { DocFlowLogo } from './components/DocFlowLogo';
+import { StandaloneReaderHome } from './components/StandaloneReaderHome';
+import { parseSectionRoute, sectionToPath, usePageSeo } from './hooks/usePageSeo';
+import { getDocFlowNative, type NativePdfFilePayload } from './types/docflowNative';
+
+const PdfViewerEditor = lazy(() =>
+  import('./components/PdfViewerEditor').then((m) => ({ default: m.PdfViewerEditor })),
+);
+const PhotoScanner = lazy(() =>
+  import('./components/PhotoScanner').then((m) => ({ default: m.PhotoScanner })),
+);
+const PdfOrganizer = lazy(() =>
+  import('./components/PdfOrganizer').then((m) => ({ default: m.PdfOrganizer })),
+);
+const AiStudio = lazy(() =>
+  import('./components/AiStudio').then((m) => ({ default: m.AiStudio })),
+);
+const DeviceSyncModal = lazy(() =>
+  import('./components/DeviceSyncModal').then((m) => ({ default: m.DeviceSyncModal })),
+);
+const LegalPage = lazy(() =>
+  import('./components/LegalPages').then((m) => ({ default: m.LegalPage })),
+);
+
+const ToolFallback = () => (
+  <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 bg-slate-50">
+    <div className="w-9 h-9 rounded-full border-2 border-blue-200 border-t-blue-600 animate-spin" />
+    <span className="text-xs font-medium text-slate-600">
+      Loading PDF workspace tool...
+    </span>
+  </div>
+);
+
+const OWNER_EMAIL = 'sreenu8389@gmail.com';
+
+function makeSafeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+interface PendingConfirm {
+  request: ConfirmModalRequest;
+  resolve: (confirmed: boolean) => void;
+}
+
+function parseLegalRoute(pathname: string): LegalPageKind | null {
+  const p = pathname.replace(/\/+$/, '');
+  if (p === '/privacy-policy' || p === '/privacy') return 'privacy-policy';
+  if (p === '/terms-and-conditions' || p === '/terms') return 'terms-and-conditions';
+  return null;
+}
+
+function isReaderUrl(loc: Location): boolean {
+  const p = loc.pathname.replace(/\/+$/, '');
+  if (p === '/reader') return true;
+  const params = new URLSearchParams(loc.search);
+  return params.get('mode') === 'reader';
+}
+
+function parseDriveFileIdFromUrl(loc: Location): string | null {
+  const params = new URLSearchParams(loc.search);
+  const id = params.get('driveFileId')?.trim();
+  return id || null;
+}
+
+interface DriveHandoffInfo {
+  driveFileId: string;
+  title: string;
+  webViewLink?: string;
+  docId: string;
+}
+
+function DocFlowShell() {
+  const [legalPage, setLegalPage] = useState<LegalPageKind | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return parseLegalRoute(window.location.pathname);
+  });
+  const [readerMode, setReaderMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (getDocFlowNative()?.isNativeDesktop) return true;
+    return isReaderUrl(window.location);
+  });
+  const [pendingDriveFileId, setPendingDriveFileId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return parseDriveFileIdFromUrl(window.location);
+  });
+  const [uploadingReaderToDrive, setUploadingReaderToDrive] = useState(false);
+  const [driveHandoffInfo, setDriveHandoffInfo] = useState<DriveHandoffInfo | null>(null);
+  const [section, setSection] = useState<WorkspaceSection>(() => {
+    if (typeof window === 'undefined') return 'library';
+    return parseSectionRoute(window.location.pathname);
+  });
+  const [user, setUser] = useState<User | null>(null);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [syncing, setSyncing] = useState(false);
+  const [hasPendingMetadataSync, setHasPendingMetadataSync] = useState(false);
+  const [driveFolderId, setDriveFolderId] = useState<string | null>(null);
+  const [workspaceFileId, setWorkspaceFileId] = useState<string | null>(null);
+
+  const [documents, setDocuments] = useState<DocFlowDocument[]>([]);
+  const [folders, setFolders] = useState<DocFlowFolder[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [activeDoc, setActiveDoc] = useState<DocFlowDocument | null>(null);
+  const [activeBytes, setActiveBytes] = useState<Uint8Array | null>(null);
+  const [activeAnnotations, setActiveAnnotations] = useState<PdfAnnotation[]>([]);
+  const [pendingScanFiles, setPendingScanFiles] = useState<File[] | undefined>(undefined);
+  const [devices, setDevices] = useState<ConnectedDevice[]>([]);
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [toast, setToast] = useState('');
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const currentDeviceId = getWebDeviceId();
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const globalOpenInputRef = useRef<HTMLInputElement | null>(null);
+
+  const driveConnected = Boolean(user && driveAccessToken);
+  const driveFolderUrl = driveConnected ? getDriveFolderUrl(driveFolderId) : null;
+  const isOwner = Boolean(user?.email && user.email.toLowerCase() === OWNER_EMAIL);
+
+  useEffect(() => {
+    if (isOnline) {
+      void ensureAdSenseScriptLoaded();
+    }
+  }, [isOnline]);
+
+  usePageSeo(section, legalPage);
+
+  const navigateSection = useCallback((nextSection: WorkspaceSection) => {
+    setLegalPage(null);
+    setReaderMode(false);
+    setSection(nextSection);
+    if (typeof window !== 'undefined') {
+      const nextPath = sectionToPath(nextSection);
+      if (window.location.pathname !== nextPath || window.location.search) {
+        window.history.pushState({}, '', nextPath);
+      }
+    }
+  }, []);
+
+  const enterReaderMode = useCallback(() => {
+    setLegalPage(null);
+    setReaderMode(true);
+    if (typeof window !== 'undefined') {
+      const target = '/?mode=reader';
+      if (`${window.location.pathname}${window.location.search}` !== target) {
+        window.history.pushState({}, '', target);
+      }
+    }
+  }, []);
+
+  const exitReaderModeToStudio = useCallback(
+    (targetSection?: WorkspaceSection) => {
+      const native = getDocFlowNative();
+      if (native) {
+        void native.openExternal('https://docflowpdf.online/');
+        return;
+      }
+      setReaderMode(false);
+      navigateSection(targetSection || (activeDoc ? 'viewer' : 'library'));
+    },
+    [activeDoc, navigateSection],
+  );
+
+  const navigateLegal = useCallback((target: LegalPageKind | null) => {
+    setLegalPage(target);
+    if (typeof window !== 'undefined') {
+      const nextUrl =
+        target === 'privacy-policy'
+          ? '/privacy'
+          : target === 'terms-and-conditions'
+            ? '/terms'
+            : sectionToPath(section);
+      if (window.location.pathname !== nextUrl) {
+        window.history.pushState({}, '', nextUrl);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [section]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const nextLegal = parseLegalRoute(window.location.pathname);
+      setLegalPage(nextLegal);
+      setReaderMode(isReaderUrl(window.location));
+      if (!nextLegal) {
+        setSection(parseSectionRoute(window.location.pathname));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3500);
+  }, []);
+
+  const requestConfirmation = useCallback((request: ConfirmModalRequest): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      setPendingConfirm({ request, resolve });
+    });
+  }, []);
+
+  const resolveConfirmation = (confirmed: boolean) => {
+    setPendingConfirm((prev) => {
+      if (prev) prev.resolve(confirmed);
+      return null;
+    });
+  };
+
+  const handleDriveError = useCallback(
+    (err: unknown, fallbackMsg: string) => {
+      if (err instanceof DriveAuthError) {
+        setDriveAccessToken(null);
+        showToast(err.message);
+        return;
+      }
+      console.error(fallbackMsg, err);
+      showToast(err instanceof Error ? err.message : fallbackMsg);
+    },
+    [showToast],
+  );
+
+  const refreshLocalLibrary = useCallback(async () => {
+    const [docs, flds] = await Promise.all([idbGetAllDocuments(), idbGetAllFolders()]);
+    setDocuments(docs);
+    setFolders(flds);
+  }, []);
+
+  const runReadAndBackfillDriveSync = useCallback(
+    async (activeUser: User, token: string, silent = false) => {
+      if (!navigator.onLine) return;
+      setSyncing(true);
+      try {
+        // 1. Pull all PDFs & workspace metadata from My Drive / DocFlow (read-only)
+        const pulled = await pullDriveWorkspace(activeUser, token);
+        setDevices(pulled.devices);
+        setDriveFolderId(pulled.driveFolderId);
+        setWorkspaceFileId(pulled.workspaceFileId);
+
+        // 2. Upload any local-only PDFs that aren't in Google Drive yet (non-destructive POST)
+        let uploadedNewCount = 0;
+        if (pulled.hasUnuploadedLocalPdfs) {
+          uploadedNewCount = await backfillLocalPdfsToDrive(token);
+        }
+
+        // 3. Create initial docflow-workspace.json only if one does not exist yet (non-destructive POST)
+        if (!pulled.workspaceFileId) {
+          const createdIndex = await saveWorkspaceIndexToDrive(activeUser, token, {
+            allowOverwriteExisting: false,
+            devices: pulled.devices,
+            workspaceFileId: null,
+          });
+          if (createdIndex.workspaceFileId) {
+            setWorkspaceFileId(createdIndex.workspaceFileId);
+            setHasPendingMetadataSync(false);
+          }
+        }
+
+        await refreshLocalLibrary();
+        if (!silent) {
+          if (uploadedNewCount > 0) {
+            showToast(`Synced Google Drive · Uploaded ${uploadedNewCount} PDF${uploadedNewCount > 1 ? 's' : ''}`);
+          } else {
+            showToast('Google Drive workspace synced');
+          }
+        }
+      } catch (err) {
+        handleDriveError(err, 'Google Drive sync failed');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [handleDriveError, refreshLocalLibrary, showToast],
+  );
+
+  // Load IndexedDB immediately on mount (offline-first)
+  useEffect(() => {
+    refreshLocalLibrary();
+  }, [refreshLocalLibrary]);
+
+  // Monitor online/offline status & refresh from Google Drive on reconnect
+  useEffect(() => {
+    const onOnline = async () => {
+      setIsOnline(true);
+      const token = getDriveAccessToken();
+      if (user && token) {
+        await runReadAndBackfillDriveSync(user, token, true);
+      }
+    };
+    const onOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [user, runReadAndBackfillDriveSync]);
+
+  // Firebase Auth listener with strictly in-memory Google Drive access token management
+  useEffect(() => {
+    return initAuth({
+      onAuthSuccess: (nextUser, token) => {
+        setUser(nextUser);
+        setDriveAccessToken(token);
+        setAuthReady(true);
+        void runReadAndBackfillDriveSync(nextUser, token, true);
+      },
+      onNeedsDriveAuth: (nextUser) => {
+        setUser(nextUser);
+        setDriveAccessToken(null);
+        setAuthReady(true);
+      },
+      onSignedOut: () => {
+        setUser(null);
+        setDriveAccessToken(null);
+        setDevices([]);
+        setDriveFolderId(null);
+        setWorkspaceFileId(null);
+        setHasPendingMetadataSync(false);
+        resetDriveSessionCache();
+        resetGoogleAiScannerCache();
+        setAuthReady(true);
+      },
+    });
+  }, [runReadAndBackfillDriveSync]);
+
+  // Global keyboard shortcuts: Ctrl+F (Search), Ctrl+O (Open file)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        navigateSection('library');
+        setTimeout(() => searchInputRef.current?.focus(), 50);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        globalOpenInputRef.current?.click();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigateSection]);
+
+  const handleSignIn = async () => {
+    setSigningIn(true);
+    try {
+      const result = await signInWithGoogleDrive();
+      setUser(result.user);
+      setDriveAccessToken(result.accessToken);
+      await runReadAndBackfillDriveSync(result.user, result.accessToken, false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutGoogle();
+    resetDriveSessionCache();
+    resetGoogleAiScannerCache();
+    setDriveAccessToken(null);
+    setDevices([]);
+    setDriveFolderId(null);
+    setWorkspaceFileId(null);
+    setHasPendingMetadataSync(false);
+    showToast('Signed out · Local offline cache retained');
+  };
+
+  const handleSyncNow = async () => {
+    if (!user || !driveAccessToken || !isOnline) {
+      if (isOnline && !driveAccessToken) {
+        await handleSignIn();
+      }
+      return;
+    }
+
+    // If the user has local metadata/folder/annotation edits and docflow-workspace.json exists,
+    // require explicit user confirmation before overwriting the existing Drive file.
+    if (hasPendingMetadataSync && workspaceFileId) {
+      const confirmed = await requestConfirmation({
+        title: 'Update workspace metadata in Google Drive?',
+        description:
+          'This will overwrite docflow-workspace.json in your Google Drive "DocFlow" folder with your latest folders, stars, OCR text, summaries, and draft annotations.',
+        items: ['My Drive / DocFlow / docflow-workspace.json'],
+        confirmLabel: 'Update in Google Drive',
+      });
+      if (confirmed) {
+        setSyncing(true);
+        try {
+          const saved = await saveWorkspaceIndexToDrive(user, driveAccessToken, {
+            allowOverwriteExisting: true,
+            devices,
+            workspaceFileId,
+          });
+          setWorkspaceFileId(saved.workspaceFileId);
+          setHasPendingMetadataSync(false);
+        } catch (err) {
+          handleDriveError(err, 'Unable to update workspace metadata in Google Drive');
+          setSyncing(false);
+          return;
+        }
+        setSyncing(false);
+      }
+    }
+
+    await runReadAndBackfillDriveSync(user, driveAccessToken, false);
+  };
+
+  const createAndStorePdfDocument = useCallback(
+    async (bytes: Uint8Array, title: string, sourceType: SourceType): Promise<DocFlowDocument> => {
+      const id = makeSafeId('doc');
+      const { inspectPdfQuick } = await import('./lib/pdfEngine');
+      const inspected = await inspectPdfQuick(bytes);
+      await idbSavePdfBytes(id, bytes);
+
+      const token = getDriveAccessToken();
+      const canUploadNow = Boolean(user && token && isOnline);
+      const now = Date.now();
+      const docRecord: DocFlowDocument = {
+        id,
+        title: title.slice(0, 200),
+        folderId: '',
+        starred: false,
+        pageCount: inspected.pageCount,
+        fileSize: bytes.byteLength,
+        ocrText: inspected.extractedText.slice(0, 120000),
+        summary: '',
+        sourceType,
+        lastPlatform: 'web',
+        thumbnailDataUrl: inspected.thumbnailDataUrl,
+        hasCloudBlob: false,
+        chunkCount: 0,
+        cachedOffline: true,
+        syncState: canUploadNow ? 'syncing' : user ? 'pending' : 'local-only',
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+
+      await idbPutDocument(docRecord);
+      await refreshLocalLibrary();
+
+      // Upload brand-new PDF file directly to user's Google Drive "DocFlow" folder in background
+      if (canUploadNow && token) {
+        if (bytes.byteLength > MAX_CLOUD_PDF_BYTES) {
+          showToast('Saved offline · PDF exceeds 100 MB Google Drive upload limit');
+        } else {
+          setSyncing(true);
+          void uploadNewDocumentToDrive(token, docRecord, bytes)
+            .then(async (synced) => {
+              setDriveFolderId((prev) => prev || getCachedDocFlowFolderId());
+              setActiveDoc((curr) => (curr?.id === synced.id ? synced : curr));
+              await refreshLocalLibrary();
+              showToast(`Saved "${synced.title}.pdf" to Google Drive`);
+            })
+            .catch((err) => handleDriveError(err, 'Google Drive upload failed'))
+            .finally(() => setSyncing(false));
+        }
+      }
+
+      return docRecord;
+    },
+    [user, isOnline, refreshLocalLibrary, showToast, handleDriveError],
+  );
+
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    const pdfFiles = files.filter(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+    );
+
+    if (pdfFiles.length > 0) {
+      for (const f of pdfFiles) {
+        const buf = await f.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const created = await createAndStorePdfDocument(bytes, f.name.replace(/\.pdf$/i, ''), 'upload');
+        setActiveDoc(created);
+        setActiveBytes(bytes);
+        setActiveAnnotations([]);
+      }
+      showToast(`Imported ${pdfFiles.length} PDF${pdfFiles.length > 1 ? 's' : ''}`);
+    }
+
+    if (imageFiles.length > 0 && pdfFiles.length === 0) {
+      setPendingScanFiles(imageFiles);
+      navigateSection('scanner');
+    } else if (imageFiles.length > 0) {
+      const dataUrls: string[] = [];
+      for (const imgFile of imageFiles) {
+        const url = await new Promise<string>((resolve) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ''));
+          r.readAsDataURL(imgFile);
+        });
+        dataUrls.push(url);
+      }
+      const { createPdfFromScannedCanvases } = await import('./lib/pdfEngine');
+      const bytes = await createPdfFromScannedCanvases(dataUrls);
+      await createAndStorePdfDocument(bytes, imageFiles[0].name.replace(/\.[^.]+$/, ''), 'scan');
+      showToast('Converted images to A4 PDF');
+    }
+  };
+
+  // Support Windows & Linux desktop "Open with DocFlow" PWA file_handlers API (works 100% offline)
+  const uploadHandlerRef = useRef(handleUploadFiles);
+  uploadHandlerRef.current = handleUploadFiles;
+  const readerModeRef = useRef(readerMode);
+  readerModeRef.current = readerMode;
+
+  useEffect(() => {
+    const win = window as unknown as {
+      launchQueue?: {
+        setConsumer: (
+          cb: (launchParams: {
+            files?: Array<{ getFile: () => Promise<File> }>;
+          }) => void | Promise<void>,
+        ) => void;
+      };
+    };
+    if (!win.launchQueue?.setConsumer) return;
+    win.launchQueue.setConsumer(async (launchParams) => {
+      if (!launchParams?.files?.length) return;
+      const loadedFiles: File[] = [];
+      for (const handle of launchParams.files) {
+        try {
+          loadedFiles.push(await handle.getFile());
+        } catch {
+          // ignore unreadable handles
+        }
+      }
+      if (loadedFiles.length > 0) {
+        await uploadHandlerRef.current(loadedFiles);
+        if (!readerModeRef.current) {
+          navigateSection('viewer');
+        }
+      }
+    });
+  }, [navigateSection]);
+
+  // Support native Windows (.exe) & Linux (.AppImage / .deb) double-clicked .pdf files via Electron IPC
+  useEffect(() => {
+    const native = getDocFlowNative();
+    if (!native) return;
+
+    const toFile = (payload: NativePdfFilePayload): File => {
+      const bytes = payload.bytes instanceof Uint8Array ? payload.bytes : new Uint8Array(payload.bytes);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      return new File([copy.buffer], payload.fileName || 'document.pdf', {
+        type: 'application/pdf',
+      });
+    };
+
+    const openNativePayloads = async (payloads: NativePdfFilePayload[]) => {
+      if (!payloads?.length) return;
+      const files = payloads.map(toFile);
+      await uploadHandlerRef.current(files);
+    };
+
+    void native.getPendingPdfs().then(openNativePayloads).catch(() => {});
+    const unsubscribe = native.onOpenPdf((payload) => {
+      void openNativePayloads([payload]);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  // Auto-open PDF handed off via ?driveFileId=... from DocFlow Offline Reader into Full Studio
+  useEffect(() => {
+    if (!pendingDriveFileId || !driveAccessToken || !isOnline) return;
+    let cancelled = false;
+
+    const loadFromDriveHandoff = async () => {
+      showToast('Loading PDF from Google Drive into DocFlow Studio...');
+      try {
+        const [meta, bytes] = await Promise.all([
+          getDriveFileMeta(driveAccessToken, pendingDriveFileId),
+          downloadPdfFromGoogleDrive(driveAccessToken, pendingDriveFileId),
+        ]);
+        if (cancelled) return;
+        const { inspectPdfQuick } = await import('./lib/pdfEngine');
+        const inspected = await inspectPdfQuick(bytes);
+        const docId = meta.appProperties?.docflowId || makeSafeId('doc');
+        const cleanTitle = (meta.name || 'Drive Document').replace(/\.pdf$/i, '');
+        const now = Date.now();
+        const docRecord: DocFlowDocument = {
+          id: docId,
+          title: cleanTitle.slice(0, 200),
+          folderId: meta.appProperties?.folderId || '',
+          starred: meta.appProperties?.starred === '1',
+          pageCount: inspected.pageCount || 1,
+          fileSize: bytes.byteLength,
+          ocrText: inspected.extractedText.slice(0, 120000),
+          summary: '',
+          sourceType: 'upload',
+          lastPlatform: 'web',
+          thumbnailDataUrl: inspected.thumbnailDataUrl,
+          driveFileId: meta.id,
+          driveWebViewLink: meta.webViewLink,
+          hasCloudBlob: true,
+          chunkCount: 0,
+          cachedOffline: true,
+          syncState: 'synced',
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        await idbSavePdfBytes(docId, bytes);
+        await idbPutDocument(docRecord);
+        await refreshLocalLibrary();
+        if (cancelled) return;
+
+        setActiveDoc(docRecord);
+        setActiveBytes(bytes);
+        setActiveAnnotations([]);
+        setPendingDriveFileId(null);
+        setReaderMode(false);
+        setSection('viewer');
+        window.history.replaceState({}, '', '/viewer');
+        showToast(`Opened "${docRecord.title}" from Google Drive in DocFlow Studio`);
+      } catch (err) {
+        if (!cancelled) {
+          handleDriveError(err, 'Unable to open PDF from Google Drive');
+          setPendingDriveFileId(null);
+        }
+      }
+    };
+
+    void loadFromDriveHandoff();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingDriveFileId, driveAccessToken, isOnline, refreshLocalLibrary, handleDriveError, showToast]);
+
+  // Reader -> Google Drive non-destructive upload + "Open with DocFlowpdf.online" handoff
+  const handleUploadReaderPdfToDrive = async (bytes: Uint8Array, title: string) => {
+    if (!isOnline) {
+      showToast('You are offline. Reconnect to upload to Google Drive and open in DocFlowpdf.online.');
+      return;
+    }
+
+    let token = getDriveAccessToken();
+    if (!token) {
+      setSigningIn(true);
+      try {
+        const result = await signInWithGoogleDrive();
+        setUser(result.user);
+        setDriveAccessToken(result.accessToken);
+        token = result.accessToken;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Sign in with Google to upload to Drive.');
+        return;
+      } finally {
+        setSigningIn(false);
+      }
+    }
+
+    setUploadingReaderToDrive(true);
+    try {
+      const { inspectPdfQuick } = await import('./lib/pdfEngine');
+      const inspected = await inspectPdfQuick(bytes);
+      const now = Date.now();
+      const docId = activeDoc?.id || makeSafeId('doc');
+      const cleanTitle = (title || activeDoc?.title || 'Document').replace(/\.pdf$/i, '');
+
+      const baseDoc: DocFlowDocument = {
+        id: docId,
+        title: cleanTitle.slice(0, 200),
+        folderId: activeDoc?.folderId || '',
+        starred: activeDoc?.starred || false,
+        pageCount: inspected.pageCount || activeDoc?.pageCount || 1,
+        fileSize: bytes.byteLength,
+        ocrText: inspected.extractedText || activeDoc?.ocrText || '',
+        summary: activeDoc?.summary || '',
+        sourceType: activeDoc?.sourceType || 'upload',
+        lastPlatform: 'web',
+        thumbnailDataUrl: inspected.thumbnailDataUrl || activeDoc?.thumbnailDataUrl || '',
+        hasCloudBlob: true,
+        chunkCount: 0,
+        cachedOffline: true,
+        syncState: 'synced',
+        createdAtMs: activeDoc?.createdAtMs || now,
+        updatedAtMs: now,
+      };
+
+      const folderId = await ensureDocFlowFolder(token);
+      setDriveFolderId(folderId);
+      const uploadedMeta = await uploadNewPdfToGoogleDrive(token, folderId, baseDoc, bytes);
+
+      const syncedDoc: DocFlowDocument = {
+        ...baseDoc,
+        driveFileId: uploadedMeta.id,
+        driveWebViewLink: uploadedMeta.webViewLink,
+      };
+
+      await idbSavePdfBytes(docId, bytes);
+      await idbReplaceAnnotationsForDoc(docId, []);
+      await idbPutDocument(syncedDoc);
+      setActiveDoc(syncedDoc);
+      setActiveBytes(bytes);
+      setActiveAnnotations([]);
+      await refreshLocalLibrary();
+
+      setDriveHandoffInfo({
+        driveFileId: uploadedMeta.id,
+        title: syncedDoc.title,
+        webViewLink: uploadedMeta.webViewLink,
+        docId: syncedDoc.id,
+      });
+      showToast(`Uploaded "${syncedDoc.title}.pdf" to Google Drive`);
+    } catch (err) {
+      handleDriveError(err, 'Failed to upload PDF to Google Drive');
+    } finally {
+      setUploadingReaderToDrive(false);
+    }
+  };
+
+  const handleImportUrl = async (url: string, customTitle?: string) => {
+    const resp = await fetch('/api/proxy-pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({ error: 'Failed to fetch URL' }));
+      throw new Error(errJson.error || 'Failed to import PDF from URL.');
+    }
+    const buf = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const derivedName =
+      customTitle ||
+      decodeURIComponent(url.split('/').pop()?.split('?')[0] || 'Imported PDF').replace(/\.pdf$/i, '') ||
+      'Imported PDF';
+    const created = await createAndStorePdfDocument(bytes, derivedName, 'url');
+    setActiveDoc(created);
+    setActiveBytes(bytes);
+    setActiveAnnotations([]);
+    showToast(`Imported "${created.title}"`);
+  };
+
+  const handleCreateBlankPdf = async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const pdf = await PDFDocument.create();
+    pdf.addPage([595.28, 841.89]);
+    const bytes = await pdf.save();
+    const created = await createAndStorePdfDocument(bytes, `Untitled Document ${documents.length + 1}`, 'upload');
+    setActiveDoc(created);
+    setActiveBytes(bytes);
+    setActiveAnnotations([]);
+    navigateSection('viewer');
+  };
+
+  const loadDocumentAndOpen = async (
+    docItem: DocFlowDocument,
+    targetSection: WorkspaceSection = 'viewer',
+  ) => {
+    let bytes = await idbGetPdfBytes(docItem.id);
+    let resolvedDoc = docItem;
+    const token = getDriveAccessToken();
+
+    if (!bytes && token && isOnline) {
+      showToast('Downloading PDF from Google Drive...');
+      try {
+        const downloaded = await downloadDocumentBlobFromDrive(token, docItem);
+        if (downloaded) {
+          bytes = downloaded.bytes;
+          const { inspectPdfQuick } = await import('./lib/pdfEngine');
+          const inspected = await inspectPdfQuick(bytes);
+          resolvedDoc = {
+            ...docItem,
+            driveFileId: downloaded.driveFileId,
+            driveWebViewLink: downloaded.driveWebViewLink || docItem.driveWebViewLink,
+            pageCount: inspected.pageCount || docItem.pageCount,
+            fileSize: bytes.byteLength,
+            thumbnailDataUrl: inspected.thumbnailDataUrl || docItem.thumbnailDataUrl,
+            cachedOffline: true,
+            hasCloudBlob: true,
+            syncState: 'synced',
+          };
+          await idbPutDocument(resolvedDoc);
+          await refreshLocalLibrary();
+        }
+      } catch (err) {
+        handleDriveError(err, 'Failed to download PDF from Google Drive');
+        return;
+      }
+    }
+
+    if (!bytes) {
+      if (!isOnline) {
+        showToast('You are offline and this PDF is not cached on this device yet.');
+      } else if (!token) {
+        showToast('Sign in with Google to download this PDF from your Google Drive.');
+      } else {
+        showToast('This PDF could not be found in your Google Drive "DocFlow" folder.');
+      }
+      return;
+    }
+
+    const anns = await idbGetAnnotationsForDoc(docItem.id);
+    setActiveDoc(resolvedDoc);
+    setActiveBytes(bytes);
+    setActiveAnnotations(anns);
+    navigateSection(targetSection);
+  };
+
+  const handleToggleStar = async (docItem: DocFlowDocument) => {
+    const updated: DocFlowDocument = {
+      ...docItem,
+      starred: !docItem.starred,
+      updatedAtMs: Date.now(),
+    };
+    await idbPutDocument(updated);
+    if (driveConnected) setHasPendingMetadataSync(true);
+    await refreshLocalLibrary();
+  };
+
+  const handleMoveToFolder = async (docItem: DocFlowDocument, folderId: string) => {
+    const updated: DocFlowDocument = {
+      ...docItem,
+      folderId,
+      updatedAtMs: Date.now(),
+    };
+    await idbPutDocument(updated);
+    if (driveConnected) setHasPendingMetadataSync(true);
+    await refreshLocalLibrary();
+  };
+
+  // MANDATORY explicit confirmation before deleting a PDF from Google Drive
+  const handleDeleteDoc = async (docItem: DocFlowDocument) => {
+    const token = getDriveAccessToken();
+    const willDeleteInDrive = Boolean(token && isOnline && docItem.driveFileId);
+    const confirmed = await requestConfirmation({
+      title: willDeleteInDrive ? 'Delete PDF from Google Drive?' : 'Delete PDF from this device?',
+      description: willDeleteInDrive
+        ? `Are you sure you want to permanently delete "${docItem.title}.pdf" from your Google Drive "DocFlow" folder and this device? This action cannot be undone.`
+        : `Are you sure you want to remove "${docItem.title}" from this device's offline library?`,
+      items: [willDeleteInDrive ? `My Drive / DocFlow / ${docItem.title}.pdf` : docItem.title],
+      confirmLabel: willDeleteInDrive ? 'Delete from Google Drive' : 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) return;
+
+    try {
+      if (willDeleteInDrive && token) {
+        setSyncing(true);
+        await deleteDocumentFromDrive(token, docItem);
+        if (user) {
+          const saved = await saveWorkspaceIndexToDrive(user, token, {
+            allowOverwriteExisting: true,
+            devices,
+            workspaceFileId,
+          });
+          setWorkspaceFileId(saved.workspaceFileId);
+          setHasPendingMetadataSync(false);
+        }
+      } else {
+        await idbDeleteDocument(docItem.id);
+      }
+
+      if (activeDoc?.id === docItem.id) {
+        setActiveDoc(null);
+        setActiveBytes(null);
+        setActiveAnnotations([]);
+      }
+      await refreshLocalLibrary();
+      showToast(
+        willDeleteInDrive
+          ? `Deleted "${docItem.title}" from Google Drive`
+          : `Deleted "${docItem.title}"`,
+      );
+    } catch (err) {
+      handleDriveError(err, 'Failed to delete PDF from Google Drive');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDownloadDoc = async (docItem: DocFlowDocument) => {
+    let bytes = await idbGetPdfBytes(docItem.id);
+    const token = getDriveAccessToken();
+    if (!bytes && token && isOnline) {
+      showToast('Downloading PDF from Google Drive...');
+      try {
+        const downloaded = await downloadDocumentBlobFromDrive(token, docItem);
+        if (downloaded) {
+          bytes = downloaded.bytes;
+          await idbPutDocument({
+            ...docItem,
+            driveFileId: downloaded.driveFileId,
+            driveWebViewLink: downloaded.driveWebViewLink || docItem.driveWebViewLink,
+            cachedOffline: true,
+            hasCloudBlob: true,
+            syncState: 'synced',
+          });
+          await refreshLocalLibrary();
+        }
+      } catch (err) {
+        handleDriveError(err, 'Failed to download PDF from Google Drive');
+        return;
+      }
+    }
+    if (!bytes) {
+      showToast(
+        !token
+          ? 'Sign in with Google to download this PDF from your Google Drive.'
+          : 'PDF file is not available offline yet.',
+      );
+      return;
+    }
+    const name = docItem.title.toLowerCase().endsWith('.pdf') ? docItem.title : `${docItem.title}.pdf`;
+    const { triggerDownload } = await import('./lib/pdfEngine');
+    triggerDownload(bytes, name);
+  };
+
+  const handleCreateFolder = async (name: string, color: string) => {
+    const now = Date.now();
+    const folder: DocFlowFolder = {
+      id: makeSafeId('fld'),
+      name: name.slice(0, 80),
+      color,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    await idbPutFolder(folder);
+    if (driveConnected) setHasPendingMetadataSync(true);
+    await refreshLocalLibrary();
+  };
+
+  // MANDATORY explicit confirmation before deleting a folder in Google Drive workspace
+  const handleDeleteFolder = async (folder: DocFlowFolder) => {
+    const token = getDriveAccessToken();
+    const willUpdateDrive = Boolean(user && token && isOnline);
+    const confirmed = await requestConfirmation({
+      title: willUpdateDrive ? 'Delete folder from Google Drive workspace?' : 'Delete folder?',
+      description: willUpdateDrive
+        ? `Delete the "${folder.name}" folder and update docflow-workspace.json in your Google Drive? Documents inside will remain in your library.`
+        : `Delete the "${folder.name}" folder? Documents inside will remain in your library.`,
+      items: [folder.name],
+      confirmLabel: 'Delete Folder',
+      destructive: true,
+    });
+    if (!confirmed) return;
+
+    await idbDeleteFolder(folder.id);
+    for (const d of documents.filter((doc) => doc.folderId === folder.id)) {
+      await idbPutDocument({ ...d, folderId: '', updatedAtMs: Date.now() });
+    }
+    await refreshLocalLibrary();
+
+    if (willUpdateDrive && user && token) {
+      setSyncing(true);
+      try {
+        const saved = await saveWorkspaceIndexToDrive(user, token, {
+          allowOverwriteExisting: true,
+          devices,
+          workspaceFileId,
+        });
+        setWorkspaceFileId(saved.workspaceFileId);
+        setHasPendingMetadataSync(false);
+        showToast(`Deleted folder "${folder.name}"`);
+      } catch (err) {
+        handleDriveError(err, 'Failed to update folders in Google Drive');
+      } finally {
+        setSyncing(false);
+      }
+    }
+  };
+
+  const handleSaveDraftAnnotations = async (docId: string, annotations: PdfAnnotation[]) => {
+    setActiveAnnotations(annotations);
+    await idbReplaceAnnotationsForDoc(docId, annotations);
+    if (driveConnected) setHasPendingMetadataSync(true);
+  };
+
+  // MANDATORY explicit confirmation before overwriting an existing PDF file in Google Drive
+  const handleUpdateExistingPdfBytes = async (docId: string, newBytes: Uint8Array) => {
+    const target = documents.find((d) => d.id === docId) || activeDoc;
+    if (!target) return;
+
+    const { inspectPdfQuick } = await import('./lib/pdfEngine');
+    const inspected = await inspectPdfQuick(newBytes);
+    await idbSavePdfBytes(docId, newBytes);
+    await idbReplaceAnnotationsForDoc(docId, []);
+    setActiveBytes(newBytes);
+    setActiveAnnotations([]);
+
+    const updated: DocFlowDocument = {
+      ...target,
+      pageCount: inspected.pageCount,
+      fileSize: newBytes.byteLength,
+      thumbnailDataUrl: inspected.thumbnailDataUrl,
+      ocrText: inspected.extractedText || target.ocrText,
+      lastPlatform: 'web',
+      syncState: driveConnected ? 'pending' : 'local-only',
+      updatedAtMs: Date.now(),
+    };
+    setActiveDoc(updated);
+    await idbPutDocument(updated);
+    await refreshLocalLibrary();
+
+    const token = getDriveAccessToken();
+    if (!token || !isOnline) return;
+
+    if (target.driveFileId) {
+      const confirmed = await requestConfirmation({
+        title: 'Update PDF in Google Drive?',
+        description: `Overwrite "${target.title}.pdf" in your Google Drive "DocFlow" folder with these saved changes? Click Cancel to keep the changes locally on this device only.`,
+        items: [`My Drive / DocFlow / ${target.title}.pdf`],
+        confirmLabel: 'Update in Google Drive',
+      });
+      if (!confirmed) {
+        showToast('Saved locally on this device (Google Drive file unchanged)');
+        return;
+      }
+
+      setSyncing(true);
+      try {
+        const synced = await overwriteDocumentInDrive(token, updated, newBytes);
+        setActiveDoc(synced);
+        if (user) {
+          const saved = await saveWorkspaceIndexToDrive(user, token, {
+            allowOverwriteExisting: true,
+            devices,
+            workspaceFileId,
+          });
+          setWorkspaceFileId(saved.workspaceFileId);
+          setHasPendingMetadataSync(false);
+        }
+        await refreshLocalLibrary();
+        showToast(`Updated "${synced.title}.pdf" in Google Drive`);
+      } catch (err) {
+        handleDriveError(err, 'Failed to update PDF in Google Drive');
+      } finally {
+        setSyncing(false);
+      }
+    } else {
+      // File did not exist in Google Drive yet -> non-destructive create (POST)
+      setSyncing(true);
+      try {
+        const synced = await uploadNewDocumentToDrive(token, updated, newBytes);
+        setActiveDoc(synced);
+        await refreshLocalLibrary();
+        showToast(`Saved "${synced.title}.pdf" to Google Drive`);
+      } catch (err) {
+        handleDriveError(err, 'Failed to upload PDF to Google Drive');
+      } finally {
+        setSyncing(false);
+      }
+    }
+  };
+
+  const handleUpdateOcrAndSummary = async (docId: string, ocrText: string, summary: string) => {
+    const target = documents.find((d) => d.id === docId) || activeDoc;
+    if (!target) return;
+    const updated: DocFlowDocument = {
+      ...target,
+      ocrText: ocrText.slice(0, 120000),
+      summary: summary.slice(0, 12000),
+      updatedAtMs: Date.now(),
+    };
+    if (activeDoc?.id === docId) setActiveDoc(updated);
+    await idbPutDocument(updated);
+    if (driveConnected) setHasPendingMetadataSync(true);
+    await refreshLocalLibrary();
+  };
+
+  const handleRemoveDevice = async (deviceId: string) => {
+    const target = devices.find((d) => d.id === deviceId);
+    const token = getDriveAccessToken();
+    const confirmed = await requestConfirmation({
+      title: 'Disconnect device from Google Drive sync?',
+      description: `Remove "${target?.deviceName || deviceId}" from your synced devices list in Google Drive?`,
+      items: [target?.deviceName || deviceId],
+      confirmLabel: 'Remove Device',
+      destructive: true,
+    });
+    if (!confirmed) return;
+
+    const nextDevices = devices.filter((d) => d.id !== deviceId);
+    setDevices(nextDevices);
+
+    if (user && token && isOnline) {
+      setSyncing(true);
+      try {
+        const saved = await saveWorkspaceIndexToDrive(user, token, {
+          allowOverwriteExisting: true,
+          devices: nextDevices,
+          workspaceFileId,
+        });
+        setWorkspaceFileId(saved.workspaceFileId);
+        showToast('Device removed from Google Drive sync');
+      } catch (err) {
+        handleDriveError(err, 'Failed to update devices in Google Drive');
+      } finally {
+        setSyncing(false);
+      }
+    }
+  };
+
+  const navItems: Array<{
+    id: WorkspaceSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    iconBg: string;
+    iconColor: string;
+    activeClass: string;
+  }> = [
+    {
+      id: 'library',
+      label: 'Library',
+      icon: FolderOpen,
+      iconBg: 'bg-blue-100 text-blue-600',
+      iconColor: 'text-blue-600',
+      activeClass: 'bg-blue-50 text-blue-700 border-blue-200 shadow-xs',
+    },
+    {
+      id: 'viewer',
+      label: 'Viewer & Editor',
+      icon: BookOpen,
+      iconBg: 'bg-indigo-100 text-indigo-600',
+      iconColor: 'text-indigo-600',
+      activeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 shadow-xs',
+    },
+    {
+      id: 'scanner',
+      label: 'Scanner',
+      icon: Camera,
+      iconBg: 'bg-emerald-100 text-emerald-600',
+      iconColor: 'text-emerald-600',
+      activeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs',
+    },
+    {
+      id: 'organizer',
+      label: 'Organize',
+      icon: Layers,
+      iconBg: 'bg-rose-100 text-rose-600',
+      iconColor: 'text-rose-600',
+      activeClass: 'bg-rose-50 text-rose-700 border-rose-200 shadow-xs',
+    },
+    {
+      id: 'ai-studio',
+      label: 'OCR & Convert',
+      icon: Sparkles,
+      iconBg: 'bg-amber-100 text-amber-600',
+      iconColor: 'text-amber-600',
+      activeClass: 'bg-amber-50 text-amber-800 border-amber-200 shadow-xs',
+    },
+  ];
+
+  if (legalPage) {
+    return (
+      <Suspense fallback={<ToolFallback />}>
+        <LegalPage page={legalPage} onNavigate={navigateLegal} />
+      </Suspense>
+    );
+  }
+
+  // Standalone Offline PDF Reader Shell (Adobe Acrobat Reader-style local desktop/PWA experience)
+  if (readerMode) {
+    const openOnlineUrl = driveHandoffInfo
+      ? `https://docflowpdf.online/?driveFileId=${encodeURIComponent(driveHandoffInfo.driveFileId)}`
+      : 'https://docflowpdf.online/';
+
+    return (
+      <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-900">
+        <input
+          ref={globalOpenInputRef}
+          type="file"
+          multiple
+          accept="application/pdf"
+          aria-label="Open local PDF files"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void handleUploadFiles(e.target.files);
+              e.target.value = '';
+            }
+          }}
+          className="hidden"
+        />
+
+        {/* Standalone Reader Dark Header */}
+        <header className="h-14 bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDoc(null);
+                setActiveBytes(null);
+              }}
+              className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 shrink-0"
+              title="DocFlow Offline PDF Reader Home"
+            >
+              <DocFlowLogo size="sm" tone="dark" />
+            </button>
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/30 text-blue-200 text-[11px] font-semibold whitespace-nowrap">
+              Offline Reader
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const native = getDocFlowNative();
+                if (native) {
+                  void native.pickPdfFiles().then((payloads) => {
+                    if (!payloads?.length) return;
+                    const files = payloads.map((p) => {
+                      const b = p.bytes instanceof Uint8Array ? p.bytes : new Uint8Array(p.bytes);
+                      const copy = new Uint8Array(b.byteLength);
+                      copy.set(b);
+                      return new File([copy.buffer], p.fileName || 'document.pdf', {
+                        type: 'application/pdf',
+                      });
+                    });
+                    void handleUploadFiles(files);
+                  });
+                  return;
+                }
+                globalOpenInputRef.current?.click();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
+              <span className="hidden sm:inline">Open PDF</span>
+            </button>
+
+            <PWAInstallButton variant="header" />
+
+            <button
+              type="button"
+              onClick={() => exitReaderModeToStudio()}
+              title="Switch to full DocFlowpdf.online Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">DocFlowpdf.online Studio</span>
+              <span className="md:hidden">Full Studio</span>
+            </button>
+
+            {driveConnected && user ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={`Signed in as ${user.email || user.displayName} (Click to sign out)`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5 text-slate-400" />
+                <span className="hidden lg:inline max-w-[110px] truncate">
+                  {user.displayName || user.email}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSignIn}
+                disabled={signingIn || !isOnline}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap disabled:opacity-50"
+              >
+                <CloudUpload className="w-3.5 h-3.5 text-emerald-400" />
+                {signingIn ? 'Connecting...' : 'Connect Drive'}
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Reader Main Viewport */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {activeDoc && activeBytes ? (
+            <Suspense fallback={<ToolFallback />}>
+              <PdfViewerEditor
+                mode="reader"
+                docItem={activeDoc}
+                pdfBytes={activeBytes}
+                initialAnnotations={activeAnnotations}
+                onSaveDraftAnnotations={handleSaveDraftAnnotations}
+                onSaveFlattenedPdf={handleUpdateExistingPdfBytes}
+                onBackToLibrary={() => {
+                  setActiveDoc(null);
+                  setActiveBytes(null);
+                }}
+                onOpenLocalFile={() => {
+                  const native = getDocFlowNative();
+                  if (native) {
+                    void native.pickPdfFiles().then((payloads) => {
+                      if (!payloads?.length) return;
+                      const files = payloads.map((p) => {
+                        const b = p.bytes instanceof Uint8Array ? p.bytes : new Uint8Array(p.bytes);
+                        const copy = new Uint8Array(b.byteLength);
+                        copy.set(b);
+                        return new File([copy.buffer], p.fileName || 'document.pdf', {
+                          type: 'application/pdf',
+                        });
+                      });
+                      void handleUploadFiles(files);
+                    });
+                    return;
+                  }
+                  globalOpenInputRef.current?.click();
+                }}
+                onUploadToDriveAndOpenOnline={handleUploadReaderPdfToDrive}
+                uploadingToDrive={uploadingReaderToDrive}
+                userEmail={user?.email || null}
+                userDisplayName={user?.displayName || null}
+                googleConnected={driveConnected}
+                isOnline={isOnline}
+                onConnectGoogle={handleSignIn}
+              />
+            </Suspense>
+          ) : (
+            <StandaloneReaderHome
+              documents={documents}
+              isOnline={isOnline}
+              onOpenLocalFiles={(files) => void handleUploadFiles(files)}
+              onTriggerOpenPicker={() => {
+                const native = getDocFlowNative();
+                if (native) {
+                  void native.pickPdfFiles().then((payloads) => {
+                    if (!payloads?.length) return;
+                    const files = payloads.map((p) => {
+                      const b = p.bytes instanceof Uint8Array ? p.bytes : new Uint8Array(p.bytes);
+                      const copy = new Uint8Array(b.byteLength);
+                      copy.set(b);
+                      return new File([copy.buffer], p.fileName || 'document.pdf', {
+                        type: 'application/pdf',
+                      });
+                    });
+                    void handleUploadFiles(files);
+                  });
+                  return;
+                }
+                globalOpenInputRef.current?.click();
+              }}
+              onOpenRecentDoc={(doc) => {
+                void (async () => {
+                  const bytes = await idbGetPdfBytes(doc.id);
+                  if (!bytes) {
+                    showToast('This PDF is not cached locally yet.');
+                    return;
+                  }
+                  const anns = await idbGetAnnotationsForDoc(doc.id);
+                  setActiveDoc(doc);
+                  setActiveBytes(bytes);
+                  setActiveAnnotations(anns);
+                })();
+              }}
+              onSwitchToFullStudio={() => exitReaderModeToStudio()}
+            />
+          )}
+        </main>
+
+        {/* Drive Upload & "Open with DocFlowpdf.online" Handoff Modal */}
+        {driveHandoffInfo && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-emerald-50/70">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <FileCheck2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-slate-900 truncate">
+                      Uploaded to Google Drive
+                    </h3>
+                    <p className="text-xs text-slate-600 truncate">
+                      My Drive / DocFlow / {driveHandoffInfo.title}.pdf
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDriveHandoffInfo(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70"
+                  aria-label="Close Drive handoff dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Your PDF (with all highlights, signatures, or lock applied) is safely uploaded to your Google Drive. Open it in <strong>DocFlowpdf.online</strong> for full Sejda text editing, multi-language OCR, page organizer, compression, and Office conversion.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDriveHandoffInfo(null);
+                    exitReaderModeToStudio('viewer');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs"
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                  Continue in DocFlow Full Studio Now
+                </button>
+
+                <a
+                  href={openOnlineUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setDriveHandoffInfo(null)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Open with DocFlowpdf.online in Browser
+                </a>
+
+                {driveHandoffInfo.webViewLink && (
+                  <a
+                    href={driveHandoffInfo.webViewLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    View File in Google Drive
+                  </a>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <OfflineIndicator />
+
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg border border-slate-700">
+            {toast}
+          </div>
+        )}
+
+        <ConfirmActionModal
+          request={pendingConfirm?.request || null}
+          busy={syncing}
+          onConfirm={() => resolveConfirmation(true)}
+          onCancel={() => resolveConfirmation(false)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900">
+      {/* Hidden global Ctrl+O file picker */}
+      <input
+        ref={globalOpenInputRef}
+        type="file"
+        multiple
+        accept="application/pdf,image/*"
+        aria-label="Open PDF or image files"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            handleUploadFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+        className="hidden"
+      />
+
+      {/* Top Header */}
+      <header className="h-[68px] bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0 z-30 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => navigateSection('library')}
+          className="flex items-center whitespace-nowrap shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          <DocFlowLogo size="md" />
+        </button>
+
+        <nav aria-label="Primary PDF Tools" className="hidden md:flex items-center gap-1.5 lg:gap-2">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateSection(item.id)}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
+                  active
+                    ? item.activeClass
+                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={enterReaderMode}
+            title="Switch to Standalone Offline PDF Reader mode (View, Highlight, Lock, eSign & Certificate Sign)"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+            Reader
+          </button>
+          <PWAInstallButton variant="header" />
+          {!authReady ? (
+            <span className="text-xs font-medium text-slate-500">Loading...</span>
+          ) : user && driveConnected ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSyncModal(true)}
+                title="Google Drive & Android Sync"
+                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 transition-colors"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'User'}
+                    width={24}
+                    height={24}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full border border-slate-200 object-cover"
+                  />
+                ) : (
+                  <Smartphone className="w-4 h-4 text-blue-600" />
+                )}
+                <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[140px] truncate">
+                  {user.displayName || user.email}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 text-slate-500" />
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <GoogleSignInButton
+                onClick={handleSignIn}
+                disabled={signingIn}
+                compact
+                label={
+                  signingIn
+                    ? 'Connecting...'
+                    : user
+                      ? 'Reconnect Drive'
+                      : 'Sign in with Google'
+                }
+              />
+              {user && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  title="Sign out"
+                  className="p-2 rounded-xl text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-100 transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Body: Desktop Left Rail + Main Viewport */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex w-[256px] xl:w-[272px] bg-white border-r border-slate-200 flex-col justify-between p-5 xl:p-6 shrink-0 overflow-y-auto">
+          <div className="flex flex-col gap-1.5">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400 px-2 mb-1.5 block">
+              PDF Workspace
+            </span>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateSection(item.id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
+                    active
+                      ? item.activeClass
+                      : 'bg-transparent text-slate-700 border-transparent hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                      active ? item.iconBg : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? item.iconColor : item.iconColor}`} />
+                  </span>
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pt-5 border-t border-slate-200 space-y-4">
+            <div className="space-y-2">
+              <PWAInstallButton variant="sidebar" />
+              <button
+                type="button"
+                onClick={() => setShowSyncModal(true)}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-300 hover:bg-blue-50/60 transition-colors whitespace-nowrap"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Smartphone className="w-3.5 h-3.5 text-blue-600" />
+                  Drive &amp; Android
+                </span>
+                {driveConnected && (
+                  <span className="font-mono text-[11px] font-semibold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-md tabular-nums">
+                    {devices.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div>
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2 block">
+                Shortcuts
+              </span>
+              <div className="space-y-1.5 text-xs text-slate-600">
+                <div className="flex items-center justify-between">
+                  <span>Search Library</span>
+                  <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                    Ctrl+F
+                  </kbd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Open File</span>
+                  <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                    Ctrl+O
+                  </kbd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Undo / Redo</span>
+                  <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                    Ctrl+Z / Y
+                  </kbd>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1.5 block">
+                Legal
+              </span>
+              <div className="flex items-center gap-3 text-xs text-slate-600">
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateLegal('privacy-policy');
+                  }}
+                  className="hover:text-blue-600 hover:underline underline-offset-2"
+                >
+                  Privacy Policy
+                </a>
+                <span aria-hidden="true" className="text-slate-300">&middot;</span>
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateLegal('terms-and-conditions');
+                  }}
+                  className="hover:text-blue-600 hover:underline underline-offset-2"
+                >
+                  Terms
+                </a>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-slate-50">
+          {pendingDriveFileId && !driveAccessToken && authReady && (
+            <div className="bg-blue-50 border-b border-blue-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950 shrink-0">
+              <span className="font-medium">
+                A PDF from Google Drive is ready to open in DocFlow Studio. Sign in with Google to load it.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={signingIn}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                >
+                  {signingIn ? 'Connecting...' : 'Sign in with Google'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingDriveFileId(null);
+                    window.history.replaceState({}, '', '/');
+                  }}
+                  className="px-2 py-1.5 rounded-lg text-blue-700 hover:bg-blue-100 font-medium"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {section === 'library' && (
+            <LibraryWorkspace
+              documents={documents}
+              folders={folders}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchInputRef={searchInputRef}
+              isOnline={isOnline}
+              isSignedIn={Boolean(user)}
+              isOwner={isOwner}
+              driveConnected={driveConnected}
+              driveFolderUrl={driveFolderUrl}
+              hasPendingMetadataSync={hasPendingMetadataSync}
+              syncing={syncing}
+              onConnectDrive={handleSignIn}
+              onSyncNow={handleSyncNow}
+              onUploadFiles={handleUploadFiles}
+              onImportUrl={handleImportUrl}
+              onCreateBlankPdf={handleCreateBlankPdf}
+              onOpenDocument={(docItem) => loadDocumentAndOpen(docItem, 'viewer')}
+              onOpenInTool={(docItem, target) => loadDocumentAndOpen(docItem, target)}
+              onToggleStar={handleToggleStar}
+              onMoveToFolder={handleMoveToFolder}
+              onDeleteDocument={handleDeleteDoc}
+              onDownloadDocument={handleDownloadDoc}
+              onCreateFolder={handleCreateFolder}
+              onDeleteFolder={handleDeleteFolder}
+              onOpenScanner={() => navigateSection('scanner')}
+              onNavigateSection={navigateSection}
+              onNavigateLegal={navigateLegal}
+            />
+          )}
+
+          {section === 'viewer' && (
+            <Suspense fallback={<ToolFallback />}>
+              <PdfViewerEditor
+                docItem={activeDoc}
+                pdfBytes={activeBytes}
+                initialAnnotations={activeAnnotations}
+                onSaveDraftAnnotations={handleSaveDraftAnnotations}
+                onSaveFlattenedPdf={handleUpdateExistingPdfBytes}
+                onBackToLibrary={() => navigateSection('library')}
+                userEmail={user?.email || null}
+                userDisplayName={user?.displayName || null}
+                googleConnected={driveConnected}
+                isOnline={isOnline}
+                onConnectGoogle={handleSignIn}
+              />
+            </Suspense>
+          )}
+
+          {section === 'scanner' && (
+            <Suspense fallback={<ToolFallback />}>
+              <PhotoScanner
+                initialFiles={pendingScanFiles}
+                onSaveScannedPdf={async (bytes, title) => {
+                  const created = await createAndStorePdfDocument(bytes, title, 'scan');
+                  setPendingScanFiles(undefined);
+                  setActiveDoc(created);
+                  setActiveBytes(bytes);
+                  setActiveAnnotations([]);
+                  navigateSection('viewer');
+                }}
+                userEmail={user?.email || null}
+                googleConnected={driveConnected}
+                isOnline={isOnline}
+                onConnectGoogle={handleSignIn}
+              />
+            </Suspense>
+          )}
+
+          {section === 'organizer' && (
+            <Suspense fallback={<ToolFallback />}>
+              <PdfOrganizer
+                documents={documents}
+                activeDoc={activeDoc}
+                activeBytes={activeBytes}
+                onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'organizer')}
+                onSaveNewPdf={async (bytes, title, sourceType) => {
+                  const created = await createAndStorePdfDocument(bytes, title, sourceType);
+                  setActiveDoc(created);
+                  setActiveBytes(bytes);
+                  setActiveAnnotations([]);
+                }}
+                onUpdateExistingPdf={handleUpdateExistingPdfBytes}
+              />
+            </Suspense>
+          )}
+
+          {section === 'ai-studio' && (
+            <Suspense fallback={<ToolFallback />}>
+              <AiStudio
+                documents={documents}
+                activeDoc={activeDoc}
+                activeBytes={activeBytes}
+                onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'ai-studio')}
+                onUpdateOcrAndSummary={handleUpdateOcrAndSummary}
+                userEmail={user?.email || null}
+                googleConnected={driveConnected}
+                isOnline={isOnline}
+                onConnectGoogle={handleSignIn}
+              />
+            </Suspense>
+          )}
+
+          {(section === 'organizer' || section === 'ai-studio') && (
+            <GoogleAdSlot
+              placement="tool"
+              isOnline={isOnline}
+              isOwner={isOwner}
+              className="shrink-0 rounded-none border-x-0 border-b-0 border-t border-slate-200 px-4 sm:px-6"
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation */}
+      <nav aria-label="Mobile Navigation" className="lg:hidden h-14 bg-white border-t border-slate-200 grid grid-cols-5 shrink-0">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => navigateSection(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                active ? 'text-blue-600 bg-blue-50/70' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon className={`w-4 h-4 ${active ? 'text-blue-600' : item.iconColor}`} />
+              <span className="truncate max-w-full px-1">{item.label.split(' ')[0]}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <OfflineIndicator />
+
+      {toast && (
+        <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg border border-slate-700">
+          {toast}
+        </div>
+      )}
+
+      {showSyncModal && (
+        <Suspense fallback={null}>
+          <DeviceSyncModal
+            open={showSyncModal}
+            onClose={() => setShowSyncModal(false)}
+            user={user}
+            driveConnected={driveConnected}
+            devices={devices}
+            currentDeviceId={currentDeviceId}
+            isOnline={isOnline}
+            syncing={syncing}
+            onSignIn={handleSignIn}
+            onSyncNow={handleSyncNow}
+            onRemoveDevice={handleRemoveDevice}
+          />
+        </Suspense>
+      )}
+
+      <ConfirmActionModal
+        request={pendingConfirm?.request || null}
+        busy={syncing}
+        onConfirm={() => resolveConfirmation(true)}
+        onCancel={() => resolveConfirmation(false)}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <DocFlowShell />
+    </ErrorBoundary>
+  );
+}

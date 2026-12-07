@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+desktop-reader/node_modules/
+desktop-reader/renderer-dist/
+desktop-reader/release/
+

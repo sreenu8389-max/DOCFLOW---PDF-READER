@@ -1,0 +1,101 @@
+name: Build Native DocFlow PDF Reader (.exe, .AppImage, .deb)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows Installer (.exe Setup & Portable)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install root build dependencies
+        run: npm ci
+
+      - name: Build lightweight offline Reader renderer bundle
+        run: npm run build:reader
+
+      - name: Install desktop-reader Electron dependencies
+        working-directory: desktop-reader
+        run: npm install
+
+      - name: Build Windows NSIS .exe Setup and Portable .exe
+        working-directory: desktop-reader
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Upload Windows .exe installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: DocFlow-PDF-Reader-Windows-exe
+          path: |
+            desktop-reader/release/*.exe
+            desktop-reader/release/latest.yml
+
+  build-linux:
+    name: Linux Packages (.AppImage & .deb)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install root build dependencies
+        run: npm ci
+
+      - name: Build lightweight offline Reader renderer bundle
+        run: npm run build:reader
+
+      - name: Install desktop-reader Electron dependencies
+        working-directory: desktop-reader
+        run: npm install
+
+      - name: Build Linux .AppImage and .deb packages
+        working-directory: desktop-reader
+        run: npx electron-builder --linux AppImage deb --x64 --publish never
+
+      - name: Upload Linux .AppImage and .deb installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: DocFlow-PDF-Reader-Linux-AppImage-deb
+          path: |
+            desktop-reader/release/*.AppImage
+            desktop-reader/release/*.deb
+            desktop-reader/release/latest-linux.yml
+
+  publish-release:
+    name: Publish GitHub Release Assets
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built desktop installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Publish Release with .exe, .AppImage, and .deb
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/*.exe
+            release-artifacts/*.AppImage
+            release-artifacts/*.deb

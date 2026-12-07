@@ -1,0 +1,125 @@
+{
+  "name": "docflow-pdf-reader-desktop",
+  "productName": "DocFlow PDF Reader",
+  "version": "1.0.0",
+  "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to DocFlowpdf.online.",
+  "author": "DocFlow PDF <sreenu8389@gmail.com>",
+  "homepage": "https://docflowpdf.online",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "build:renderer": "npm --prefix .. run build:reader",
+    "start": "electron .",
+    "dist:win": "npm run build:renderer && electron-builder --win nsis portable --x64",
+    "dist:linux": "npm run build:renderer && electron-builder --linux AppImage deb --x64",
+    "dist:all": "npm run build:renderer && electron-builder -wl"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "online.docflowpdf.reader",
+    "productName": "DocFlow PDF Reader",
+    "copyright": "Copyright © 2026 DocFlow PDF",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "usbTokenNative.cjs",
+      "renderer-dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../public/docflow-app.ico",
+        "to": "icons/docflow-app.ico"
+      },
+      {
+        "from": "../public/pdf-file-icon.ico",
+        "to": "icons/pdf-file-icon.ico"
+      },
+      {
+        "from": "../public/pwa-512x512.png",
+        "to": "icons/docflow-app.png"
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "description": "Portable Document Format (.pdf)",
+        "mimeType": "application/pdf",
+        "role": "Viewer",
+        "icon": "../public/pdf-file-icon.ico"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "../public/docflow-app.ico",
+      "artifactName": "DocFlow-PDF-Reader-${version}-${target}-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "DocFlow PDF Reader",
+      "installerIcon": "../public/docflow-app.ico",
+      "uninstallerIcon": "../public/docflow-app.ico",
+      "include": "build/installer.nsh",
+      "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
+    },
+    "portable": {
+      "artifactName": "DocFlow-PDF-Reader-Portable-${version}-x64.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "../public/pwa-512x512.png",
+      "category": "Office;Viewer;",
+      "mimeTypes": ["application/pdf"],
+      "desktop": {
+        "entry": {
+          "Name": "DocFlow PDF Reader",
+          "GenericName": "Offline PDF Reader",
+          "Comment": "Standalone offline PDF reader with highlight, lock, eSign & USB DSC certificate signing",
+          "Keywords": "PDF;Reader;Viewer;Sign;DSC;USB Token;DocFlow;",
+          "StartupWMClass": "docflow-pdf-reader-desktop",
+          "MimeType": "application/pdf;"
+        }
+      }
+    },
+    "appImage": {
+      "artifactName": "DocFlow-PDF-Reader-${version}-x86_64.${ext}"
+    },
+    "deb": {
+      "packageName": "docflow-pdf-reader",
+      "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils"],
+      "recommends": ["opensc", "pcscd", "libccid"],
+      "artifactName": "docflow-pdf-reader_${version}_amd64.${ext}"
+    }
+  }
+}

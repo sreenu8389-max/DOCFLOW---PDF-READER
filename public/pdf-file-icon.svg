@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="paperGrad" x1="256" y1="32" x2="256" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F8FAFC" />
+    </linearGradient>
+    <linearGradient id="ribbonGrad" x1="40" y1="168" x2="40" y2="296" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E11D48" />
+      <stop offset="100%" stop-color="#BE123C" />
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.18" />
+    </filter>
+  </defs>
+  <path
+    d="M115 31H338L445 138V453C445 468.46 432.46 481 417 481H115C99.54 481 87 468.46 87 453V59C87 43.54 99.54 31 115 31Z"
+    fill="url(#paperGrad)"
+    stroke="#94A3B8"
+    stroke-width="10"
+    filter="url(#softShadow)"
+  />
+  <path d="M338 31V118C338 129.05 346.95 138 358 138H445L338 31Z" fill="#BFDBFE" stroke="#60A5FA" stroke-width="4" stroke-linejoin="round" />
+  <rect x="41" y="169" width="353" height="128" rx="33" fill="url(#ribbonGrad)" filter="url(#softShadow)" />
+  <text
+    x="217.5"
+    y="260"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+    font-weight="800"
+    font-size="86"
+    letter-spacing="4"
+  >PDF</text>
+  <rect x="133" y="338" width="256" height="24" rx="12" fill="#2563EB" />
+  <rect x="133" y="381" width="200" height="24" rx="12" fill="#0EA5E9" />
+  <rect x="133" y="424" width="138" height="24" rx="12" fill="#10B981" />
+</svg>

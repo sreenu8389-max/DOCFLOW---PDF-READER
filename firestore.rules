@@ -1,0 +1,311 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConnectedDevice(data, userId, deviceId) {
+      return data.keys().hasAll(['id', 'ownerId', 'platform', 'deviceName', 'email', 'lastActiveAt', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'platform', 'deviceName', 'email', 'appVersion', 'lastActiveAt', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == deviceId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.platform in ['web', 'android']
+        && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 40))
+        && data.lastActiveAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFolder(data, folderId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == folderId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPdfDocument(data, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'folderId', 'starred', 'pageCount',
+          'fileSize', 'ocrText', 'summary', 'sourceType', 'hasCloudBlob',
+          'chunkCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'folderId', 'starred', 'pageCount',
+          'fileSize', 'ocrText', 'summary', 'sourceType', 'lastPlatform',
+          'hasCloudBlob', 'chunkCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.folderId is string && data.folderId.size() <= 128
+        && (data.folderId == '' || isValidId(data.folderId))
+        && data.starred is bool
+        && data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 200000000
+        && data.ocrText is string && data.ocrText.size() <= 120000
+        && data.summary is string && data.summary.size() <= 12000
+        && data.sourceType in ['upload', 'url', 'scan', 'merged', 'split', 'compressed']
+        && (!('lastPlatform' in data) || data.lastPlatform in ['web', 'android'])
+        && data.hasCloudBlob is bool
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnotationItem(data, docId, annId) {
+      return data.keys().hasAll([
+          'id', 'docId', 'ownerId', 'pageNumber', 'kind', 'x', 'y', 'width', 'height', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'docId', 'ownerId', 'pageNumber', 'kind', 'x', 'y', 'width', 'height',
+          'text', 'fontFamily', 'fontSize', 'bold', 'italic', 'color', 'bgColor',
+          'shapeType', 'stampLabel', 'points', 'imageDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == annId
+        && isValidId(data.docId)
+        && data.docId == docId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 5000
+        && data.kind in ['text', 'editText', 'whiteout', 'highlight', 'draw', 'shape', 'stamp', 'image', 'signature']
+        && (data.x is int || data.x is float)
+        && (data.y is int || data.y is float)
+        && (data.width is int || data.width is float)
+        && (data.height is int || data.height is float)
+        && (!('text' in data) || (data.text is string && data.text.size() <= 10000))
+        && (!('fontFamily' in data) || (data.fontFamily is string && data.fontFamily.size() <= 64))
+        && (!('fontSize' in data) || (data.fontSize is int || data.fontSize is float))
+        && (!('bold' in data) || data.bold is bool)
+        && (!('italic' in data) || data.italic is bool)
+        && (!('color' in data) || (data.color is string && data.color.size() <= 32))
+        && (!('bgColor' in data) || (data.bgColor is string && data.bgColor.size() <= 32))
+        && (!('shapeType' in data) || (data.shapeType is string && data.shapeType.size() <= 32))
+        && (!('stampLabel' in data) || (data.stampLabel is string && data.stampLabel.size() <= 40))
+        && (!('points' in data) || (data.points is list && data.points.size() <= 1500 && (data.points.size() == 0 || data.points[0] is map)))
+        && (!('imageDataUrl' in data) || (data.imageDataUrl is string && data.imageDataUrl.size() <= 250000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentChunk(data, docId, chunkId) {
+      return data.keys().hasAll(['id', 'docId', 'ownerId', 'index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['id', 'docId', 'ownerId', 'index', 'data', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == chunkId
+        && isValidId(data.docId)
+        && data.docId == docId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.index is int && data.index >= 0 && data.index <= 50
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 700000
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isParentDocumentOwner(docId) {
+      return exists(/databases/$(database)/documents/documents/$(docId))
+        && get(/databases/$(database)/documents/documents/$(docId)).data.ownerId == request.auth.uid;
+    }
+
+    function isParentUserOwner(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt']);
+      allow delete: if false;
+
+      match /devices/{deviceId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(deviceId) && request.auth.uid == userId && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(deviceId)
+          && request.auth.uid == userId
+          && isValidConnectedDevice(incoming(), userId, deviceId)
+          && incoming().createdAt == request.time
+          && incoming().lastActiveAt == request.time
+          && isParentUserOwner(userId);
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(deviceId)
+          && request.auth.uid == userId
+          && existing().ownerId == request.auth.uid
+          && isValidConnectedDevice(incoming(), userId, deviceId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().platform == existing().platform
+          && incoming().createdAt == existing().createdAt
+          && incoming().lastActiveAt == request.time
+          && isParentUserOwner(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'email', 'appVersion', 'lastActiveAt']);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(deviceId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    match /folders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(folderId)
+        && isValidFolder(incoming(), folderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(folderId)
+        && existing().ownerId == request.auth.uid
+        && isValidFolder(incoming(), folderId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(folderId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /documents/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(docId)
+        && isValidPdfDocument(incoming(), docId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(docId)
+        && existing().ownerId == request.auth.uid
+        && isValidPdfDocument(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'folderId', 'starred', 'lastPlatform', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['ocrText', 'summary', 'lastPlatform', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['pageCount', 'fileSize', 'hasCloudBlob', 'chunkCount', 'lastPlatform', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(docId) && existing().ownerId == request.auth.uid;
+
+      match /annotations/{annId} {
+        allow get: if isSignedIn() && isValidId(docId) && isValidId(annId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(docId)
+          && isValidId(annId)
+          && isValidAnnotationItem(incoming(), docId, annId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentDocumentOwner(docId);
+        allow update: if isVerified()
+          && isValidId(docId)
+          && isValidId(annId)
+          && existing().ownerId == request.auth.uid
+          && isValidAnnotationItem(incoming(), docId, annId)
+          && incoming().id == existing().id
+          && incoming().docId == existing().docId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isParentDocumentOwner(docId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'pageNumber', 'kind', 'x', 'y', 'width', 'height',
+            'text', 'fontFamily', 'fontSize', 'bold', 'italic',
+            'color', 'bgColor', 'shapeType', 'stampLabel', 'points', 'imageDataUrl', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(docId) && isValidId(annId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(docId) && isValidId(chunkId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(docId)
+          && isValidId(chunkId)
+          && isValidDocumentChunk(incoming(), docId, chunkId)
+          && incoming().createdAt == request.time
+          && isParentDocumentOwner(docId);
+        allow update: if isVerified()
+          && isValidId(docId)
+          && isValidId(chunkId)
+          && existing().ownerId == request.auth.uid
+          && isValidDocumentChunk(incoming(), docId, chunkId)
+          && incoming().id == existing().id
+          && incoming().docId == existing().docId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isParentDocumentOwner(docId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'data', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(docId) && isValidId(chunkId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

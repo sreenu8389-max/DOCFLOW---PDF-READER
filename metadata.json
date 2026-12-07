@@ -1,0 +1,6 @@
+{
+  "name": "DocFlow Web",
+  "description": "All-in-one PDF workspace with continuous viewer, Sejda-style editor, photo scanner, organizer, offline caching, cloud sync, and Gemini AI OCR & Office conversion.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

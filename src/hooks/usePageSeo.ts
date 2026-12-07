@@ -1,0 +1,109 @@
+import { useEffect } from 'react';
+import type { WorkspaceSection } from '../types/docflow';
+import type { LegalPageKind } from '../components/LegalPages';
+
+const CANONICAL_ORIGIN = 'https://docflowpdf.online';
+
+export interface RouteSeoMeta {
+  path: string;
+  title: string;
+  description: string;
+}
+
+const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
+  library: {
+    path: '/',
+    title: 'DocFlow PDF – Free Online A-to-Z PDF Editor, Converter & Merger',
+    description:
+      'Manage all your PDF tasks in one place. Merge, split, compress, convert, edit, sign, and protect PDF files online for free—fast, secure, and no installation required.',
+  },
+  viewer: {
+    path: '/editor',
+    title: 'Free Online PDF Viewer, Editor & Signer | DocFlow Web',
+    description:
+      'Open, read, edit text in-place, highlight, whiteout, draw, add stamps, and sign PDF documents directly in your browser with offline support.',
+  },
+  scanner: {
+    path: '/scanner',
+    title: 'Live Camera & Photo-to-PDF Scanner | DocFlow Web',
+    description:
+      'Scan paper documents into multi-page A4 PDFs using your laptop webcam or phone camera with 4-corner perspective flattening and Flat Paper filters.',
+  },
+  organizer: {
+    path: '/organize',
+    title: 'Merge, Split, Rotate & Compress PDFs Free | DocFlow Web',
+    description:
+      'Combine multiple PDFs, split page ranges, drag to reorder or rotate pages, and compress large PDF files locally in your browser with zero uploads.',
+  },
+  'ai-studio': {
+    path: '/convert',
+    title: 'Offline PDF OCR & Word, Excel, PPT Converter | DocFlow Web',
+    description:
+      'Run local browser OCR on scanned PDFs and export editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files free without uploading files.',
+  },
+};
+
+const LEGAL_SEO: Record<LegalPageKind, RouteSeoMeta> = {
+  'privacy-policy': {
+    path: '/privacy',
+    title: 'Privacy Policy | DocFlow Web',
+    description:
+      'Read how DocFlow Web keeps your PDF files private on your device, handles optional Google Drive sync, and discloses Google AdSense usage.',
+  },
+  'terms-and-conditions': {
+    path: '/terms',
+    title: 'Terms & Conditions | DocFlow Web',
+    description:
+      'Review the Terms and Conditions for using DocFlow Web, including offline local PDF processing, optional Google Drive integration, and acceptable use.',
+  },
+};
+
+export function sectionToPath(section: WorkspaceSection): string {
+  return SECTION_SEO[section].path;
+}
+
+export function parseSectionRoute(pathname: string): WorkspaceSection {
+  const normalized = pathname.replace(/\/+$/, '').toLowerCase();
+  if (normalized === '/editor' || normalized === '/viewer') return 'viewer';
+  if (normalized === '/scanner' || normalized === '/scan') return 'scanner';
+  if (normalized === '/organize' || normalized === '/organizer') return 'organizer';
+  if (normalized === '/convert' || normalized === '/ocr') return 'ai-studio';
+  return 'library';
+}
+
+function upsertMeta(selector: string, attrName: 'name' | 'property', key: string, content: string) {
+  let el = document.querySelector<HTMLMetaElement>(selector);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attrName, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+function upsertCanonical(href: string) {
+  let link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'canonical');
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+}
+
+export function usePageSeo(section: WorkspaceSection, legalPage: LegalPageKind | null) {
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const meta = legalPage ? LEGAL_SEO[legalPage] : SECTION_SEO[section];
+    const canonicalUrl = `${CANONICAL_ORIGIN}${meta.path}`;
+
+    document.title = meta.title;
+    upsertMeta('meta[name="description"]', 'name', 'description', meta.description);
+    upsertMeta('meta[property="og:title"]', 'property', 'og:title', meta.title);
+    upsertMeta('meta[property="og:description"]', 'property', 'og:description', meta.description);
+    upsertMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', meta.title);
+    upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', meta.description);
+    upsertCanonical(canonicalUrl);
+  }, [section, legalPage]);
+}
