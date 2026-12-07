@@ -70,7 +70,6 @@
         }
       ],
       "icon": "build/icon.ico",
-      "publisherName": ["workflowpdf.online"],
       "legalTrademarks": "workflowpdf.online",
       "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
     },
