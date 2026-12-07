@@ -4,6 +4,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron')
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
+const os = require('os');
 const path = require('path');
 const { listUsbTokenCertificates, signAttrsWithUsbToken } = require('./usbTokenNative.cjs');
 
@@ -138,19 +139,32 @@ function startLocalReaderServer() {
         let relPath = decodeURIComponent(reqUrl.pathname || '/');
         if (relPath === '/__docflow_print__') {
           const jobId = reqUrl.searchParams.get('id') || '';
-          const html = pendingPrintJobs.get(jobId);
-          if (!html) {
+          const job = pendingPrintJobs.get(jobId);
+          if (!job || !job.html) {
             res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
             res.end('Print job expired');
             return;
           }
-          const buf = Buffer.from(html, 'utf8');
+          const buf = Buffer.from(job.html, 'utf8');
           res.writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
             'Content-Length': buf.byteLength,
             'Cache-Control': 'no-store',
           });
           res.end(buf);
+          return;
+        }
+        if (relPath === '/__docflow_print_open__') {
+          const jobId = reqUrl.searchParams.get('id') || '';
+          const job = pendingPrintJobs.get(jobId);
+          if (job && job.tempPdfPath && fs.existsSync(job.tempPdfPath)) {
+            void shell.openPath(job.tempPdfPath);
+            res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('OK');
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not found');
           return;
         }
         if (relPath === '/' || relPath === '' || relPath === '/reader') {
@@ -232,6 +246,11 @@ function isAllowedAuthPopupUrl(urlStr) {
   }
 }
 
+function sendMenuAction(action) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('docflow:menu-action', action);
+}
+
 function buildNativeMenu() {
   const template = [
     {
@@ -253,6 +272,43 @@ function buildNativeMenu() {
               }
             }
           },
+        },
+        { type: 'separator' },
+        {
+          label: 'Save',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => sendMenuAction('save'),
+        },
+        {
+          label: 'Save As...',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => sendMenuAction('save-as'),
+        },
+        {
+          label: 'Export Current Page as PNG...',
+          click: () => sendMenuAction('export-png'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Print...',
+          accelerator: 'CmdOrCtrl+P',
+          click: () => sendMenuAction('print'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Find in Document...',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => sendMenuAction('find'),
+        },
+        {
+          label: 'Document Properties...',
+          accelerator: 'CmdOrCtrl+D',
+          click: () => sendMenuAction('properties'),
+        },
+        {
+          label: 'Close Document',
+          accelerator: 'CmdOrCtrl+W',
+          click: () => sendMenuAction('close-doc'),
         },
         { type: 'separator' },
         {
@@ -606,6 +662,18 @@ function registerIpcHandlers() {
     return payloads;
   });
 
+  ipcMain.handle('docflow:savePdfDirect', async (_event, args) => {
+    const targetPath = typeof args?.filePath === 'string' ? args.filePath.trim() : '';
+    if (!targetPath) return { saved: false, error: 'No target file path' };
+    try {
+      const bytes = args?.bytes instanceof Uint8Array ? args.bytes : new Uint8Array(args?.bytes || []);
+      await fs.promises.writeFile(targetPath, Buffer.from(bytes));
+      return { saved: true, filePath: targetPath };
+    } catch (err) {
+      return { saved: false, error: err instanceof Error ? err.message : 'Write failed' };
+    }
+  });
+
   ipcMain.handle('docflow:savePdfAs', async (_event, args) => {
     if (!mainWindow || mainWindow.isDestroyed()) return { saved: false };
     const safeName =
@@ -631,41 +699,116 @@ function registerIpcHandlers() {
     return false;
   });
 
-  ipcMain.handle('docflow:printHtml', async (_event, html) => {
-    if (typeof html !== 'string' || !html.trim() || !localServerOrigin) {
+  ipcMain.handle('docflow:printHtml', async (_event, payload) => {
+    const rawHtml = typeof payload === 'string' ? payload : payload?.html;
+    const rawTitle =
+      typeof payload === 'object' && payload && typeof payload.title === 'string'
+        ? payload.title
+        : 'Document';
+    const rawPdfBytes =
+      typeof payload === 'object' && payload && payload.pdfBytes ? payload.pdfBytes : null;
+
+    if (typeof rawHtml !== 'string' || !rawHtml.trim() || !localServerOrigin) {
       return false;
     }
+
     const jobId = `print_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    pendingPrintJobs.set(jobId, html);
+    let tempPdfPath = '';
+    if (rawPdfBytes) {
+      try {
+        const bytes = rawPdfBytes instanceof Uint8Array ? rawPdfBytes : new Uint8Array(rawPdfBytes);
+        if (bytes.byteLength > 0) {
+          const cleanName = rawTitle.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/\.pdf$/i, '') || 'Document';
+          tempPdfPath = path.join(os.tmpdir(), `docflow-print-${jobId}-${cleanName}.pdf`);
+          await fs.promises.writeFile(tempPdfPath, Buffer.from(bytes));
+        }
+      } catch {
+        tempPdfPath = '';
+      }
+    }
+
+    const toolbarCss = `<style>
+      .df-print-bar {
+        position: sticky; top: 0; z-index: 9999;
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 10px 16px; background: #0f172a; color: #f8fafc;
+        font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 13px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+      }
+      .df-print-actions { display: flex; align-items: center; gap: 8px; }
+      .df-btn {
+        border: 0; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 600;
+        cursor: pointer; background: #2563eb; color: #fff;
+      }
+      .df-btn:hover { background: #1d4ed8; }
+      .df-btn-sec { background: #334155; color: #e2e8f0; }
+      .df-btn-sec:hover { background: #475569; }
+      @media screen {
+        body { background: #e2e8f0 !important; }
+        img { max-width: 820px; margin: 16px auto !important; box-shadow: 0 4px 18px rgba(15,23,42,0.18); background: #fff; }
+      }
+      @media print {
+        .df-print-bar { display: none !important; }
+        body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+        img { max-width: none !important; width: 100% !important; margin: 0 !important; box-shadow: none !important; }
+      }
+    </style>`;
+
+    const openSysBtn = tempPdfPath
+      ? `<button class="df-btn df-btn-sec" type="button" onclick="fetch('/__docflow_print_open__?id=${encodeURIComponent(jobId)}')">Open in System PDF Viewer</button>`
+      : '';
+
+    const toolbarHtml = `<div class="df-print-bar">
+      <strong>Print Preview — ${rawTitle.replace(/[<>&"]/g, '')}</strong>
+      <div class="df-print-actions">
+        <button class="df-btn" type="button" onclick="window.print()">Print...</button>
+        ${openSysBtn}
+        <button class="df-btn df-btn-sec" type="button" onclick="window.close()">Close</button>
+      </div>
+    </div>`;
+
+    const enhancedHtml = rawHtml
+      .replace('</head>', `${toolbarCss}</head>`)
+      .replace('<body>', `<body>${toolbarHtml}`);
+
+    pendingPrintJobs.set(jobId, { html: enhancedHtml, tempPdfPath });
 
     return new Promise((resolve) => {
       let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        resolve(ok);
+      };
+
       const printWin = new BrowserWindow({
-        show: false,
-        width: 900,
-        height: 1100,
-        backgroundColor: '#FFFFFF',
+        parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+        show: true,
+        width: 920,
+        height: 780,
+        title: `Print — ${rawTitle}`,
+        autoHideMenuBar: true,
+        backgroundColor: '#E2E8F0',
         webPreferences: {
           contextIsolation: true,
           nodeIntegration: false,
         },
       });
+      printWin.setMenuBarVisibility(false);
 
-      const finish = (ok) => {
-        if (settled) return;
-        settled = true;
+      printWin.on('closed', () => {
+        const job = pendingPrintJobs.get(jobId);
         pendingPrintJobs.delete(jobId);
-        try {
-          if (!printWin.isDestroyed()) printWin.close();
-        } catch {
-          // ignore close error
+        if (job && job.tempPdfPath) {
+          fs.promises.unlink(job.tempPdfPath).catch(() => {});
         }
-        resolve(ok);
-      };
+        done(true);
+      });
 
-      const safetyTimer = setTimeout(() => finish(false), 120000);
+      const loadTimeout = setTimeout(() => done(true), 12000);
 
       printWin.webContents.once('did-finish-load', async () => {
+        clearTimeout(loadTimeout);
         try {
           await printWin.webContents.executeJavaScript(`
             Promise.all(Array.from(document.images).map((img) => {
@@ -677,30 +820,37 @@ function registerIpcHandlers() {
             }))
           `);
         } catch {
-          // continue to print even if image decode check fails
+          // continue even if image decode check fails
         }
+
+        if (!printWin.isDestroyed()) {
+          printWin.show();
+          printWin.focus();
+        }
+        // Resolve main window IPC immediately so main UI never hangs on "Opening system print dialog..."
+        done(true);
+
         setTimeout(() => {
-          if (printWin.isDestroyed()) {
-            clearTimeout(safetyTimer);
-            finish(false);
-            return;
+          if (printWin.isDestroyed()) return;
+          try {
+            printWin.webContents.print(
+              {
+                silent: false,
+                printBackground: true,
+              },
+              () => {
+                // Keep print preview open until user closes it (or clicks Print again)
+              },
+            );
+          } catch {
+            // User can still click Print... or Open in System PDF Viewer inside the preview window
           }
-          printWin.webContents.print(
-            {
-              silent: false,
-              printBackground: true,
-            },
-            (success) => {
-              clearTimeout(safetyTimer);
-              finish(Boolean(success));
-            },
-          );
-        }, 120);
+        }, 250);
       });
 
       printWin.webContents.once('did-fail-load', () => {
-        clearTimeout(safetyTimer);
-        finish(false);
+        clearTimeout(loadTimeout);
+        done(false);
       });
 
       void printWin.loadURL(`${localServerOrigin}/__docflow_print__?id=${encodeURIComponent(jobId)}`);

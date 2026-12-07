@@ -6,19 +6,38 @@ export interface NativePdfFilePayload {
   bytes: Uint8Array;
 }
 
+export type NativeMenuAction =
+  | 'save'
+  | 'save-as'
+  | 'export-png'
+  | 'print'
+  | 'find'
+  | 'properties'
+  | 'close-doc';
+
 export interface DocFlowNativeBridge {
   isNativeDesktop: true;
   platform: string;
   appVersion: string;
   getPendingPdfs: () => Promise<NativePdfFilePayload[]>;
   onOpenPdf: (callback: (payload: NativePdfFilePayload) => void) => () => void;
+  onMenuAction?: (callback: (action: NativeMenuAction) => void) => () => void;
   pickPdfFiles: () => Promise<NativePdfFilePayload[]>;
+  savePdfDirect?: (
+    filePath: string,
+    bytes: Uint8Array,
+  ) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
   savePdfAs: (
     suggestedFileName: string,
     bytes: Uint8Array,
   ) => Promise<{ saved: boolean; filePath?: string }>;
   openExternal: (url: string) => Promise<boolean>;
   printHtml: (html: string) => Promise<boolean>;
+  printPdf?: (payload: {
+    html: string;
+    title?: string;
+    pdfBytes?: Uint8Array;
+  }) => Promise<boolean>;
   checkForUpdates?: () => Promise<void>;
   usbTokens: {
     listCertificates: () => Promise<{

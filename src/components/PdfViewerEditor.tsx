@@ -161,6 +161,8 @@ interface PdfViewerEditorProps {
   onOpenLocalFile?: () => void;
   onUploadToDriveAndOpenOnline?: (bytes: Uint8Array, title: string) => Promise<void>;
   uploadingToDrive?: boolean;
+  nativeFilePath?: string | null;
+  onUpdateNativeFilePath?: (docId: string, filePath: string) => void;
 }
 
 // Reusable offscreen canvas for measuring single-line CSS text width so replacement text never overlaps adjacent columns
@@ -606,6 +608,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     const pt = toNorm(e.clientX, e.clientY);
 
     if (activeTool === 'addText') {
+      e.preventDefault();
       const id = makeId();
       onCreateAnnotation({
         id,
@@ -615,8 +618,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         x: pt.x,
         y: pt.y,
         width: 0.28,
-        height: 0.045,
-        text: 'Type text here',
+        height: 0.048,
+        text: '',
         fontFamily: activeFontFamily,
         fontSize: activeFontSize,
         bold: activeBold,
@@ -655,6 +658,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     }
 
     if (activeTool === 'note') {
+      e.preventDefault();
       const id = makeId();
       const boxW = 0.24;
       const boxH = 0.12;
@@ -1496,12 +1500,19 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             overlayRef.current?.setPointerCapture(e.pointerId);
           };
 
+          const isTextOrNote = ann.kind === 'text' || ann.kind === 'note';
+
           return (
             <div
               key={ann.id}
               onPointerDown={(e) => {
-                if (isEditing && e.target instanceof HTMLTextAreaElement) {
+                if (isTextOrNote) {
                   e.stopPropagation();
+                  onSelectAnn(ann.id);
+                  if (!isEditing) {
+                    e.preventDefault();
+                    onStartEditAnn(ann.id);
+                  }
                   return;
                 }
                 startDragFreeform(e);
@@ -1509,19 +1520,21 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               onClick={(e) => {
                 e.stopPropagation();
                 if (justMovedRef.current) return;
-                if ((ann.kind === 'text' || ann.kind === 'note') && isSelected && !isEditing) {
+                if (isTextOrNote && !isEditing) {
+                  onSelectAnn(ann.id);
                   onStartEditAnn(ann.id);
                 }
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                if (ann.kind === 'text' || ann.kind === 'note') {
+                if (isTextOrNote) {
+                  onSelectAnn(ann.id);
                   onStartEditAnn(ann.id);
                 }
               }}
-              className={`absolute group touch-none ${
+              className={`absolute group ${isTextOrNote ? '' : 'touch-none'} ${
                 isSelected ? 'ring-2 ring-blue-600 ring-offset-1 z-25' : 'z-15'
-              } ${isEditing ? 'cursor-text' : 'cursor-move'}`}
+              } ${isTextOrNote ? 'cursor-text' : 'cursor-move'}`}
               style={{
                 left: `${ann.x * 100}%`,
                 top: `${ann.y * 100}%`,
@@ -1538,17 +1551,37 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               }}
             >
               {isSelected && (
-                <button
-                  type="button"
-                  onPointerDown={startDragFreeform}
-                  onClick={(e) => e.stopPropagation()}
-                  title="Drag to move"
-                  aria-label="Move block"
-                  className="absolute -top-6 left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
-                >
-                  <Move className="w-3 h-3" />
-                  Move
-                </button>
+                <div className="absolute -top-6 left-0 inline-flex items-center gap-1 z-30">
+                  <button
+                    type="button"
+                    onPointerDown={startDragFreeform}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Drag to move"
+                    aria-label="Move block"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
+                  >
+                    <Move className="w-3 h-3" />
+                    Move
+                  </button>
+                  {isTextOrNote && isEditing && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFinishEditAnn(ann);
+                      }}
+                      title="Finish typing (Esc)"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold shadow cursor-pointer whitespace-nowrap"
+                    >
+                      <Check className="w-3 h-3" />
+                      Done
+                    </button>
+                  )}
+                </div>
               )}
 
               {ann.kind === 'note' && (
@@ -1556,20 +1589,43 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   className="w-full h-full flex flex-col rounded-sm border shadow-xs overflow-hidden"
                   style={{ borderColor: ann.color || '#D97706' }}
                 >
-                  <div className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-amber-300/80 text-amber-950 shrink-0">
+                  <div
+                    onPointerDown={startDragFreeform}
+                    title="Drag header to move sticky note"
+                    className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-amber-300/80 text-amber-950 shrink-0 cursor-move touch-none select-none"
+                  >
                     Sticky Note
                   </div>
                   {isEditing ? (
                     <textarea
+                      ref={(el) => {
+                        if (el && document.activeElement !== el) {
+                          el.focus();
+                          requestAnimationFrame(() => {
+                            if (el.isConnected && document.activeElement !== el) {
+                              el.focus();
+                            }
+                          });
+                        }
+                      }}
                       autoFocus
                       value={ann.text || ''}
                       onChange={(e) => onUpdateAnnotation(ann.id, { text: e.target.value }, false)}
-                      onBlur={() => onStartEditAnn(null)}
-                      placeholder="Write comment..."
-                      className="flex-1 w-full bg-amber-50/90 text-amber-950 resize-none outline-none p-1 text-[11px] leading-snug"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          onFinishEditAnn(ann);
+                        }
+                      }}
+                      placeholder="Write note..."
+                      className="flex-1 w-full bg-amber-50/95 text-amber-950 resize-none outline-none p-1 text-[11px] leading-snug select-text cursor-text"
                     />
                   ) : (
-                    <div className="flex-1 w-full p-1 text-[11px] leading-snug text-amber-950 whitespace-pre-wrap break-words overflow-hidden">
+                    <div className="flex-1 w-full p-1 text-[11px] leading-snug text-amber-950 whitespace-pre-wrap break-words overflow-hidden cursor-text">
                       {ann.text || 'Click to write note...'}
                     </div>
                   )}
@@ -1579,11 +1635,31 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               {ann.kind === 'text' &&
                 (isEditing ? (
                   <textarea
+                    ref={(el) => {
+                      if (el && document.activeElement !== el) {
+                        el.focus();
+                        requestAnimationFrame(() => {
+                          if (el.isConnected && document.activeElement !== el) {
+                            el.focus();
+                          }
+                        });
+                      }
+                    }}
                     autoFocus
                     value={ann.text || ''}
                     onChange={(e) => onUpdateAnnotation(ann.id, { text: e.target.value }, false)}
-                    onBlur={() => onStartEditAnn(null)}
-                    className="w-full h-full bg-white/90 resize-none outline-none border border-blue-500 p-0.5 leading-tight"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        onFinishEditAnn(ann);
+                      }
+                    }}
+                    placeholder="Type text here..."
+                    className="w-full h-full bg-white/95 resize-none outline-none border border-blue-500 p-0.5 leading-tight select-text cursor-text"
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
@@ -1594,7 +1670,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   />
                 ) : (
                   <div
-                    className="w-full h-full whitespace-pre-wrap break-words leading-tight p-0.5"
+                    className={`w-full h-full whitespace-pre-wrap break-words leading-tight p-0.5 cursor-text ${
+                      ann.text ? '' : 'opacity-60 italic'
+                    }`}
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
@@ -1603,7 +1681,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       fontStyle: ann.italic ? 'italic' : 'normal',
                     }}
                   >
-                    {ann.text}
+                    {ann.text || 'Click to type text...'}
                   </div>
                 ))}
 
@@ -1785,6 +1863,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   onOpenLocalFile,
   onUploadToDriveAndOpenOnline,
   uploadingToDrive = false,
+  nativeFilePath = null,
+  onUpdateNativeFilePath,
 }) => {
   const isReader = mode === 'reader';
   const isNativeDesktop = Boolean(getDocFlowNative()?.isNativeDesktop);
@@ -2484,6 +2564,16 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          void handleSaveAsNativeRef.current?.();
+        } else {
+          void handleSaveDirectNativeRef.current?.();
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
         if (showSearchBar) {
           setShowSearchBar(false);
@@ -2491,6 +2581,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         }
         if (showDocInfo) {
           setShowDocInfo(false);
+          return;
+        }
+        if (editingAnnId) {
+          setEditingAnnId(null);
           return;
         }
         if (!isTyping && selectedAnnId) {
@@ -2546,6 +2640,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     handleUpdateAnnotation,
     handleDeleteAnnotation,
     selectedAnnId,
+    editingAnnId,
     showSearchBar,
     showDocInfo,
   ]);
@@ -2709,6 +2804,99 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }
   };
 
+  const handleSaveAsNative = useCallback(async () => {
+    if (!docItem || !pdfBytes) return;
+    setEditingAnnId(null);
+    setSavingStatus(
+      pendingCertRequest && certPlacedPage !== null
+        ? 'Signing & saving PDF...'
+        : 'Preparing Save As...',
+    );
+    try {
+      const baked = await buildFinalPdfBytes();
+      const filename = docItem.title.toLowerCase().endsWith('.pdf')
+        ? docItem.title
+        : `${docItem.title}.pdf`;
+      const native = getDocFlowNative();
+      if (native?.savePdfAs) {
+        const res = await native.savePdfAs(filename, baked);
+        if (res.saved) {
+          await onSaveFlattenedPdf(docItem.id, baked);
+          if (res.filePath) {
+            onUpdateNativeFilePath?.(docItem.id, res.filePath);
+          }
+          setAnnotations([]);
+          setUndoStack([]);
+          setRedoStack([]);
+          setPageRotations({});
+          setPendingCertRequest(null);
+          setCertPlacedPage(null);
+          setPendingImageUrl(null);
+          setSavingStatus('Saved PDF to disk');
+          setTimeout(() => setSavingStatus(''), 2500);
+        } else {
+          setSavingStatus('');
+        }
+        return;
+      }
+      triggerDownload(baked, filename);
+      setSavingStatus('Downloaded PDF');
+      setTimeout(() => setSavingStatus(''), 2500);
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Unable to save PDF.');
+    }
+  }, [
+    docItem,
+    pdfBytes,
+    pendingCertRequest,
+    certPlacedPage,
+    buildFinalPdfBytes,
+    onSaveFlattenedPdf,
+    onUpdateNativeFilePath,
+  ]);
+
+  const handleSaveDirectNative = useCallback(async () => {
+    if (!docItem || !pdfBytes) return;
+    const native = getDocFlowNative();
+    if (!native) {
+      await handleFlattenAndSaveToLibrary();
+      return;
+    }
+    if (!nativeFilePath || !native.savePdfDirect) {
+      await handleSaveAsNative();
+      return;
+    }
+    setEditingAnnId(null);
+    setSavingStatus('Saving PDF...');
+    try {
+      const baked = await buildFinalPdfBytes();
+      const res = await native.savePdfDirect(nativeFilePath, baked);
+      if (res.saved) {
+        await onSaveFlattenedPdf(docItem.id, baked);
+        setAnnotations([]);
+        setUndoStack([]);
+        setRedoStack([]);
+        setPageRotations({});
+        setPendingCertRequest(null);
+        setCertPlacedPage(null);
+        setPendingImageUrl(null);
+        setSavingStatus('Saved to file');
+        setTimeout(() => setSavingStatus(''), 2500);
+      } else {
+        await handleSaveAsNative();
+      }
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Unable to save PDF.');
+    }
+  }, [
+    docItem,
+    pdfBytes,
+    nativeFilePath,
+    buildFinalPdfBytes,
+    onSaveFlattenedPdf,
+    handleSaveAsNative,
+  ]);
+
   const handlePrintPdf = useCallback(async () => {
     if (!pdfBytes) return;
     setSavingStatus('Preparing pages for print...');
@@ -2747,8 +2935,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         .join('')}</body></html>`;
 
       const native = getDocFlowNative();
+      if (native?.printPdf) {
+        setSavingStatus('Opening print preview...');
+        await native.printPdf({ html, title: safeTitle, pdfBytes: finalBytes });
+        setSavingStatus('');
+        return;
+      }
       if (native?.printHtml) {
-        setSavingStatus('Opening system print dialog...');
+        setSavingStatus('Opening print preview...');
         await native.printHtml(html);
         setSavingStatus('');
         return;
@@ -2811,6 +3005,46 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
   const handlePrintPdfRef = useRef<(() => Promise<void>) | null>(null);
   handlePrintPdfRef.current = handlePrintPdf;
+  const handleSaveDirectNativeRef = useRef<(() => Promise<void>) | null>(null);
+  handleSaveDirectNativeRef.current = handleSaveDirectNative;
+  const handleSaveAsNativeRef = useRef<(() => Promise<void>) | null>(null);
+  handleSaveAsNativeRef.current = handleSaveAsNative;
+  const handleExportPagePngRef = useRef<(() => Promise<void>) | null>(null);
+  handleExportPagePngRef.current = handleExportCurrentPagePng;
+
+  // Wire native desktop File menu actions (Save, Save As, Export PNG, Print, Find, Properties, Close)
+  useEffect(() => {
+    const native = getDocFlowNative();
+    if (!native?.onMenuAction) return;
+    return native.onMenuAction((action) => {
+      switch (action) {
+        case 'save':
+          void handleSaveDirectNativeRef.current?.();
+          break;
+        case 'save-as':
+          void handleSaveAsNativeRef.current?.();
+          break;
+        case 'export-png':
+          void handleExportPagePngRef.current?.();
+          break;
+        case 'print':
+          void handlePrintPdfRef.current?.();
+          break;
+        case 'find':
+          setShowSearchBar(true);
+          setTimeout(() => searchInputRef.current?.focus(), 40);
+          break;
+        case 'properties':
+          setShowDocInfo(true);
+          break;
+        case 'close-doc':
+          onBackToLibrary();
+          break;
+        default:
+          break;
+      }
+    });
+  }, [onBackToLibrary]);
 
   const handleUploadToDriveClick = async () => {
     if (!docItem || !pdfBytes || !onUploadToDriveAndOpenOnline) return;

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.0). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.1). Leave empty for artifacts only.'
         required: false
-        default: '1.1.0'
+        default: '1.1.1'
         type: string
   push:
     tags:

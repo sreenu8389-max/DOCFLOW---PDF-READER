@@ -1,10 +1,10 @@
 {
   "name": "docflow-pdf-reader-desktop",
   "productName": "DocFlow PDF Reader",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to DocFlowpdf.online.",
-  "author": "DocFlow PDF <sreenu8389@gmail.com>",
-  "homepage": "https://docflowpdf.online",
+  "author": "workflowpdf.online",
+  "homepage": "https://workflowpdf.online",
   "license": "MIT",
   "main": "main.cjs",
   "scripts": {
@@ -24,7 +24,7 @@
   "build": {
     "appId": "online.docflowpdf.reader",
     "productName": "DocFlow PDF Reader",
-    "copyright": "Copyright © 2026 DocFlow PDF",
+    "copyright": "Copyright © 2026 workflowpdf.online",
     "asar": true,
     "directories": {
       "output": "release",
@@ -70,6 +70,8 @@
         }
       ],
       "icon": "build/icon.ico",
+      "publisherName": ["workflowpdf.online"],
+      "legalTrademarks": "workflowpdf.online",
       "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
     },
     "nsis": {
@@ -81,6 +83,7 @@
       "shortcutName": "DocFlow PDF Reader",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
+      "include": "build/installer.nsh",
       "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
     },
     "linux": {

@@ -178,6 +178,7 @@ function DocFlowShell() {
   const [activeDoc, setActiveDoc] = useState<DocFlowDocument | null>(null);
   const [activeBytes, setActiveBytes] = useState<Uint8Array | null>(null);
   const [activeAnnotations, setActiveAnnotations] = useState<PdfAnnotation[]>([]);
+  const [nativeFilePaths, setNativeFilePaths] = useState<Record<string, string>>({});
   const [pendingScanFiles, setPendingScanFiles] = useState<File[] | undefined>(undefined);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -401,21 +402,24 @@ function DocFlowShell() {
     });
   }, [runReadAndBackfillDriveSync]);
 
-  // Global keyboard shortcuts: Ctrl+F (Search), Ctrl+O (Open file)
+  // Global keyboard shortcuts: Ctrl+F (Library Search when outside viewer), Ctrl+O (Open file)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        if (readerModeRef.current || section === 'viewer') return;
         e.preventDefault();
         navigateSection('library');
         setTimeout(() => searchInputRef.current?.focus(), 50);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        const native = getDocFlowNative();
+        if (native) return; // Handled by Electron native File -> Open PDF... accelerator
         e.preventDefault();
         globalOpenInputRef.current?.click();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigateSection]);
+  }, [navigateSection, section]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
@@ -557,7 +561,7 @@ function DocFlowShell() {
     [user, isOnline, refreshLocalLibrary, showToast, handleDriveError],
   );
 
-  const handleUploadFiles = async (fileList: FileList | File[]) => {
+  const handleUploadFiles = async (fileList: FileList | File[], nativePaths?: string[]) => {
     const files = Array.from(fileList);
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     const pdfFiles = files.filter(
@@ -566,11 +570,16 @@ function DocFlowShell() {
 
     if (pdfFiles.length > 0) {
       let openedCount = 0;
-      for (const f of pdfFiles) {
+      for (let i = 0; i < pdfFiles.length; i++) {
+        const f = pdfFiles[i];
         try {
           const buf = await f.arrayBuffer();
           const bytes = new Uint8Array(buf);
           const created = await createAndStorePdfDocument(bytes, f.name.replace(/\.pdf$/i, ''), 'upload');
+          const diskPath = nativePaths?.[i];
+          if (diskPath) {
+            setNativeFilePaths((prev) => ({ ...prev, [created.id]: diskPath }));
+          }
           setActiveDoc(created);
           setActiveBytes(bytes);
           setActiveAnnotations([]);
@@ -662,7 +671,8 @@ function DocFlowShell() {
     const openNativePayloads = async (payloads: NativePdfFilePayload[]) => {
       if (!payloads?.length) return;
       const files = payloads.map(toFile);
-      await uploadHandlerRef.current(files);
+      const paths = payloads.map((p) => p.filePath || '');
+      await uploadHandlerRef.current(files, paths);
     };
 
     void native.getPendingPdfs().then(openNativePayloads).catch(() => {});
@@ -1322,7 +1332,10 @@ function DocFlowShell() {
                         type: 'application/pdf',
                       });
                     });
-                    void handleUploadFiles(files);
+                    void handleUploadFiles(
+                      files,
+                      payloads.map((p) => p.filePath || ''),
+                    );
                   });
                   return;
                 }
@@ -1402,7 +1415,10 @@ function DocFlowShell() {
                           type: 'application/pdf',
                         });
                       });
-                      void handleUploadFiles(files);
+                      void handleUploadFiles(
+                        files,
+                        payloads.map((p) => p.filePath || ''),
+                      );
                     });
                     return;
                   }
@@ -1415,6 +1431,10 @@ function DocFlowShell() {
                 googleConnected={driveConnected}
                 isOnline={isOnline}
                 onConnectGoogle={handleSignIn}
+                nativeFilePath={activeDoc ? nativeFilePaths[activeDoc.id] || null : null}
+                onUpdateNativeFilePath={(docId, fp) =>
+                  setNativeFilePaths((prev) => ({ ...prev, [docId]: fp }))
+                }
               />
             </Suspense>
           ) : (
@@ -1435,7 +1455,10 @@ function DocFlowShell() {
                         type: 'application/pdf',
                       });
                     });
-                    void handleUploadFiles(files);
+                    void handleUploadFiles(
+                      files,
+                      payloads.map((p) => p.filePath || ''),
+                    );
                   });
                   return;
                 }

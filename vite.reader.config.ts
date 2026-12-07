@@ -102,6 +102,11 @@ export default defineConfig(() => {
               fs.copyFileSync(srcAbs, path.join(desktopBuildDir, destName));
             }
           }
+          const nshPath = path.join(desktopBuildDir, 'installer.nsh');
+          fs.writeFileSync(
+            nshPath,
+            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "workflowpdf.online"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://workflowpdf.online"\n!macroend\n',
+          );
 
           // Only remove unreferenced static public files (OCR traineddata packs & web-only assets).
           // NEVER delete any JS/CSS chunk emitted by Vite in assets/.

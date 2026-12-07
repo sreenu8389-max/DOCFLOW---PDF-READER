@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('docflowNative', {
   isNativeDesktop: true,
   platform: process.platform,
-  appVersion: '1.1.0',
+  appVersion: '1.1.1',
 
   /** Retrieve any .pdf files passed via OS double-click / command line at startup */
   getPendingPdfs: () => ipcRenderer.invoke('docflow:getPendingPdfs'),
@@ -22,8 +22,27 @@ contextBridge.exposeInMainWorld('docflowNative', {
     };
   },
 
+  /** Subscribe to native menu bar File actions (save, save-as, print, export-png, find, properties, close-doc) */
+  onMenuAction: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, action) => {
+      callback(action);
+    };
+    ipcRenderer.on('docflow:menu-action', listener);
+    return () => {
+      ipcRenderer.removeListener('docflow:menu-action', listener);
+    };
+  },
+
   /** Open native OS file picker filtered to .pdf files */
   pickPdfFiles: () => ipcRenderer.invoke('docflow:pickPdfFiles'),
+
+  /** Save modified PDF directly back to an existing file path on disk */
+  savePdfDirect: (filePath, bytes) =>
+    ipcRenderer.invoke('docflow:savePdfDirect', {
+      filePath,
+      bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+    }),
 
   /** Save modified/signed/locked PDF directly to disk with native OS Save As dialog */
   savePdfAs: (suggestedFileName, bytes) =>
@@ -35,8 +54,20 @@ contextBridge.exposeInMainWorld('docflowNative', {
   /** Open external URL (e.g. https://docflowpdf.online/) in the user's system browser */
   openExternal: (url) => ipcRenderer.invoke('docflow:openExternal', url),
 
-  /** Print rendered PDF HTML document via native OS print dialog */
-  printHtml: (html) => ipcRenderer.invoke('docflow:printHtml', html),
+  /** Print rendered PDF HTML document via visible Print Preview & native OS print dialog */
+  printHtml: (html) => ipcRenderer.invoke('docflow:printHtml', { html }),
+
+  /** Print PDF with visible preview, native print dialog, and optional system PDF viewer fallback */
+  printPdf: (payload) =>
+    ipcRenderer.invoke('docflow:printHtml', {
+      html: payload?.html || '',
+      title: payload?.title || 'Document',
+      pdfBytes: payload?.pdfBytes
+        ? payload.pdfBytes instanceof Uint8Array
+          ? payload.pdfBytes
+          : new Uint8Array(payload.pdfBytes)
+        : null,
+    }),
 
   /** Manually check for Windows/Linux desktop reader updates */
   checkForUpdates: () => ipcRenderer.invoke('docflow:checkForUpdates'),
