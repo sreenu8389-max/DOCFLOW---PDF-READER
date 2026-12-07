@@ -42,12 +42,13 @@ jobs:
             const pkgPath = 'desktop-reader/package.json';
             const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
             const ver = process.argv[1];
+            const owner = process.argv[2];
+            const repo = process.argv[3];
             if (ver) pkg.version = ver;
+            pkg.build = pkg.build || {};
+            pkg.build.publish = [{ provider: 'github', owner, repo }];
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-            fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({
-              owner: process.argv[2],
-              repo: process.argv[3]
-            }, null, 2) + '\n');
+            fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({ owner, repo }, null, 2) + '\n');
           " "$ver" "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
 
       - name: Install root build dependencies
@@ -64,7 +65,7 @@ jobs:
         working-directory: desktop-reader
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win nsis --x64 --publish never --config.publish.provider=github --config.publish.owner=${{ github.repository_owner }} --config.publish.repo=${{ github.event.repository.name }}
+        run: npx electron-builder --win nsis --x64 --publish never
 
       - name: Upload Windows .exe installer & latest.yml
         uses: actions/upload-artifact@v4
@@ -102,12 +103,13 @@ jobs:
             const pkgPath = 'desktop-reader/package.json';
             const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
             const ver = process.argv[1];
+            const owner = process.argv[2];
+            const repo = process.argv[3];
             if (ver) pkg.version = ver;
+            pkg.build = pkg.build || {};
+            pkg.build.publish = [{ provider: 'github', owner, repo }];
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-            fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({
-              owner: process.argv[2],
-              repo: process.argv[3]
-            }, null, 2) + '\n');
+            fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({ owner, repo }, null, 2) + '\n');
           " "$VER" "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
 
       - name: Install root build dependencies
@@ -124,7 +126,7 @@ jobs:
         working-directory: desktop-reader
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --linux AppImage deb --x64 --publish never --config.publish.provider=github --config.publish.owner=${{ github.repository_owner }} --config.publish.repo=${{ github.event.repository.name }}
+        run: npx electron-builder --linux AppImage deb --x64 --publish never
 
       - name: Upload Linux .AppImage, .deb & latest-linux.yml
         uses: actions/upload-artifact@v4

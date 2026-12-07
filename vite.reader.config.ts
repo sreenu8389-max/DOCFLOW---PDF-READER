@@ -88,6 +88,21 @@ export default defineConfig(() => {
             fs.copyFileSync(legacyWorkerSrc, path.join(outDir, 'pdf.worker.min.mjs'));
           }
 
+          // Always ensure desktop-reader/build/ contains required Windows & Linux installer icons
+          const desktopBuildDir = path.resolve(rootDir, 'desktop-reader/build');
+          fs.mkdirSync(desktopBuildDir, { recursive: true });
+          const iconCopies: Array<[string, string]> = [
+            ['public/docflow-app.ico', 'icon.ico'],
+            ['public/pdf-file-icon.ico', 'pdf-file-icon.ico'],
+            ['public/pwa-512x512.png', 'icon.png'],
+          ];
+          for (const [srcRel, destName] of iconCopies) {
+            const srcAbs = path.resolve(rootDir, srcRel);
+            if (fs.existsSync(srcAbs)) {
+              fs.copyFileSync(srcAbs, path.join(desktopBuildDir, destName));
+            }
+          }
+
           // Only remove unreferenced static public files (OCR traineddata packs & web-only assets).
           // NEVER delete any JS/CSS chunk emitted by Vite in assets/.
           for (const rel of [
