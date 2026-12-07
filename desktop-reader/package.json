@@ -3,7 +3,7 @@
   "productName": "DocFlow PDF Reader",
   "version": "1.1.1",
   "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to DocFlowpdf.online.",
-  "author": "workflowpdf.online",
+  "author": "workflowpdf.online <sreenu8389@gmail.com>",
   "homepage": "https://workflowpdf.online",
   "license": "MIT",
   "main": "main.cjs",

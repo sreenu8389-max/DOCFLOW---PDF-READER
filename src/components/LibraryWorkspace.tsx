@@ -24,7 +24,6 @@ import {
 } from 'lucide-react';
 import type { DocFlowDocument, DocFlowFolder, WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from './LegalPages';
-import { GoogleSignInButton } from './GoogleSignInButton';
 import { GoogleAdSlot } from './GoogleAdSlot';
 
 interface LibraryWorkspaceProps {
@@ -526,30 +525,6 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             )}
           </div>
         </div>
-
-        {/* Direct Drive Sync Card */}
-        {isOnline && !driveConnected && (
-          <div className="rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50 via-indigo-50/75 to-sky-50 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5 shadow-2xs">
-            <div className="flex items-start gap-4 max-w-2xl">
-              <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                <Cloud className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <p className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900">
-                  {isSignedIn ? 'Reconnect Direct Google Drive Sync' : 'Sync Directly with Your Google Drive'}
-                </p>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Keep your PDFs, folders, and edits stored privately inside your personal Google Drive &ldquo;DocFlow&rdquo; folder so Web and Android always share the same files.
-                </p>
-              </div>
-            </div>
-            <GoogleSignInButton
-              onClick={onConnectDrive}
-              label={isSignedIn ? 'Reconnect Google Drive' : 'Sign in with Google'}
-              compact
-            />
-          </div>
-        )}
 
         {/* Filter & Folder Controls */}
         {(documents.length > 0 || folders.length > 0) && (

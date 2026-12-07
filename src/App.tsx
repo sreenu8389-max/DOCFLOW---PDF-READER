@@ -10,6 +10,8 @@ import {
   Layers,
   LayoutGrid,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Smartphone,
   Sparkles,
   X,
@@ -64,8 +66,9 @@ import type {
 } from './types/docflow';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LibraryWorkspace } from './components/LibraryWorkspace';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
-import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { DownloadReaderButton } from './components/DownloadReaderButton';
+import { GoogleDriveLogo, GoogleSignInButton } from './components/GoogleSignInButton';
 import { ConfirmActionModal, type ConfirmModalRequest } from './components/ConfirmActionModal';
 import type { LegalPageKind } from './components/LegalPages';
 import { ensureAdSenseScriptLoaded } from './lib/adsense';
@@ -182,6 +185,25 @@ function DocFlowShell() {
   const [pendingScanFiles, setPendingScanFiles] = useState<File[] | undefined>(undefined);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
   const [showSyncModal, setShowSyncModal] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('docflow-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('docflow-sidebar-collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  }, []);
   const [toast, setToast] = useState('');
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const currentDeviceId = getWebDeviceId();
@@ -1347,7 +1369,7 @@ function DocFlowShell() {
               <span className="hidden sm:inline">Open PDF</span>
             </button>
 
-            <PWAInstallButton variant="header" />
+            <DownloadReaderButton variant="header" />
 
             <button
               type="button"
@@ -1380,8 +1402,8 @@ function DocFlowShell() {
                   disabled={signingIn || !isOnline}
                   className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap disabled:opacity-50"
                 >
-                  <CloudUpload className="w-3.5 h-3.5 text-emerald-400" />
-                  {signingIn ? 'Connecting...' : 'Connect Drive'}
+                  <GoogleDriveLogo className="w-3.5 h-3.5" />
+                  {signingIn ? 'Connecting...' : user ? 'Reconnect Drive' : 'Connect Drive'}
                 </button>
               ))}
           </div>
@@ -1592,13 +1614,28 @@ function DocFlowShell() {
 
       {/* Top Header */}
       <header className="h-[68px] bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0 z-30 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => navigateSection('library')}
-          className="flex items-center whitespace-nowrap shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          <DocFlowLogo size="md" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateSection('library')}
+            className="flex items-center whitespace-nowrap shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <DocFlowLogo size="md" />
+          </button>
+        </div>
 
         <nav aria-label="Primary PDF Tools" className="hidden md:flex items-center gap-1.5 lg:gap-2">
           {navItems.map((item) => {
@@ -1632,7 +1669,7 @@ function DocFlowShell() {
             <BookOpen className="w-3.5 h-3.5 text-blue-600" />
             Reader
           </button>
-          <PWAInstallButton variant="header" />
+          <DownloadReaderButton variant="header" />
           {!authReady ? (
             <span className="text-xs font-medium text-slate-500">Loading...</span>
           ) : user && driveConnected ? (
@@ -1653,7 +1690,7 @@ function DocFlowShell() {
                     className="w-6 h-6 rounded-full border border-slate-200 object-cover"
                   />
                 ) : (
-                  <Smartphone className="w-4 h-4 text-blue-600" />
+                  <GoogleDriveLogo className="w-4 h-4" />
                 )}
                 <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[140px] truncate">
                   {user.displayName || user.email}
@@ -1674,12 +1711,13 @@ function DocFlowShell() {
                 onClick={handleSignIn}
                 disabled={signingIn}
                 compact
+                icon="drive"
                 label={
                   signingIn
                     ? 'Connecting...'
                     : user
                       ? 'Reconnect Drive'
-                      : 'Sign in with Google'
+                      : 'Connect Drive'
                 }
               />
               {user && (
@@ -1697,13 +1735,38 @@ function DocFlowShell() {
         </div>
       </header>
 
-      {/* Body: Desktop Left Rail + Main Viewport */}
+      {/* Body: Collapsible Desktop Left Rail + Main Viewport */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <aside className="hidden lg:flex w-[256px] xl:w-[272px] bg-white border-r border-slate-200 flex-col justify-between p-5 xl:p-6 shrink-0 overflow-y-auto">
+        <aside
+          className={`hidden lg:flex bg-white border-r border-slate-200 flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
+            sidebarCollapsed ? 'w-[68px] p-2.5' : 'w-[252px] xl:w-[268px] p-5 xl:p-6'
+          }`}
+        >
           <div className="flex flex-col gap-1.5">
-            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400 px-2 mb-1.5 block">
-              PDF Workspace
-            </span>
+            <div
+              className={`flex items-center ${
+                sidebarCollapsed ? 'justify-center mb-2' : 'justify-between px-2 mb-1.5'
+              }`}
+            >
+              {!sidebarCollapsed && (
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                  PDF Workspace
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title={sidebarCollapsed ? 'Expand side toolbar' : 'Collapse side toolbar'}
+                aria-label={sidebarCollapsed ? 'Expand side toolbar' : 'Collapse side toolbar'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+            </div>
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
@@ -1712,7 +1775,10 @@ function DocFlowShell() {
                   key={item.id}
                   type="button"
                   onClick={() => navigateSection(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
+                  title={item.label}
+                  className={`w-full flex items-center ${
+                    sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-3 px-3 py-2.5'
+                  } rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
                     active
                       ? item.activeClass
                       : 'bg-transparent text-slate-700 border-transparent hover:bg-slate-50 hover:text-slate-900'
@@ -1723,27 +1789,30 @@ function DocFlowShell() {
                       active ? item.iconBg : 'bg-slate-100 text-slate-500'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? item.iconColor : item.iconColor}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${item.iconColor}`} />
                   </span>
-                  {item.label}
+                  {!sidebarCollapsed && item.label}
                 </button>
               );
             })}
           </div>
 
-          <div className="pt-5 border-t border-slate-200 space-y-4">
+          <div className="pt-4 border-t border-slate-200 space-y-4">
             <div className="space-y-2">
-              <PWAInstallButton variant="sidebar" />
+              <DownloadReaderButton variant="sidebar" collapsed={sidebarCollapsed} />
               <button
                 type="button"
                 onClick={() => setShowSyncModal(true)}
-                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-300 hover:bg-blue-50/60 transition-colors whitespace-nowrap"
+                title="Drive & Android Sync"
+                className={`w-full flex items-center ${
+                  sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3 py-2.5'
+                } rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-300 hover:bg-blue-50/60 transition-colors whitespace-nowrap`}
               >
                 <span className="inline-flex items-center gap-2">
-                  <Smartphone className="w-3.5 h-3.5 text-blue-600" />
-                  Drive &amp; Android
+                  <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
+                  {!sidebarCollapsed && <span>Drive &amp; Android</span>}
                 </span>
-                {driveConnected && (
+                {!sidebarCollapsed && driveConnected && (
                   <span className="font-mono text-[11px] font-semibold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-md tabular-nums">
                     {devices.length}
                   </span>
@@ -1751,60 +1820,64 @@ function DocFlowShell() {
               </button>
             </div>
 
-            <div>
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2 block">
-                Shortcuts
-              </span>
-              <div className="space-y-1.5 text-xs text-slate-600">
-                <div className="flex items-center justify-between">
-                  <span>Search Library</span>
-                  <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
-                    Ctrl+F
-                  </kbd>
+            {!sidebarCollapsed && (
+              <>
+                <div>
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2 block">
+                    Shortcuts
+                  </span>
+                  <div className="space-y-1.5 text-xs text-slate-600">
+                    <div className="flex items-center justify-between">
+                      <span>Search Library</span>
+                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                        Ctrl+F
+                      </kbd>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Open File</span>
+                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                        Ctrl+O
+                      </kbd>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Undo / Redo</span>
+                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                        Ctrl+Z / Y
+                      </kbd>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span>Open File</span>
-                  <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
-                    Ctrl+O
-                  </kbd>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Undo / Redo</span>
-                  <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
-                    Ctrl+Z / Y
-                  </kbd>
-                </div>
-              </div>
-            </div>
 
-            <div className="pt-3 border-t border-slate-100">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1.5 block">
-                Legal
-              </span>
-              <div className="flex items-center gap-3 text-xs text-slate-600">
-                <a
-                  href="/privacy"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigateLegal('privacy-policy');
-                  }}
-                  className="hover:text-blue-600 hover:underline underline-offset-2"
-                >
-                  Privacy Policy
-                </a>
-                <span aria-hidden="true" className="text-slate-300">&middot;</span>
-                <a
-                  href="/terms"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigateLegal('terms-and-conditions');
-                  }}
-                  className="hover:text-blue-600 hover:underline underline-offset-2"
-                >
-                  Terms
-                </a>
-              </div>
-            </div>
+                <div className="pt-3 border-t border-slate-100">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1.5 block">
+                    Legal
+                  </span>
+                  <div className="flex items-center gap-3 text-xs text-slate-600">
+                    <a
+                      href="/privacy"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateLegal('privacy-policy');
+                      }}
+                      className="hover:text-blue-600 hover:underline underline-offset-2"
+                    >
+                      Privacy Policy
+                    </a>
+                    <span aria-hidden="true" className="text-slate-300">&middot;</span>
+                    <a
+                      href="/terms"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateLegal('terms-and-conditions');
+                      }}
+                      className="hover:text-blue-600 hover:underline underline-offset-2"
+                    >
+                      Terms
+                    </a>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </aside>
 

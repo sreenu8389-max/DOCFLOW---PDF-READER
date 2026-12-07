@@ -161,7 +161,16 @@ jobs:
             echo "tag=v${CLEAN}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish Release with .exe, .AppImage, .deb, and OTA update manifests
+      - name: Package Windows .exe into direct-download ZIP archive
+        shell: bash
+        run: |
+          cd release-artifacts
+          EXE_FILE=$(ls -1 *.exe | head -n 1)
+          if [ -n "$EXE_FILE" ]; then
+            zip -9 "DocFlow-PDF-Reader-Windows-Setup.zip" "$EXE_FILE"
+          fi
+
+      - name: Publish Release with .exe, .zip, .AppImage, .deb, and OTA update manifests
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
@@ -169,6 +178,7 @@ jobs:
           generate_release_notes: true
           files: |
             release-artifacts/*.exe
+            release-artifacts/*.zip
             release-artifacts/*.blockmap
             release-artifacts/*.AppImage
             release-artifacts/*.deb
