@@ -239,10 +239,14 @@ function buildNativeMenu() {
 }
 
 function createMainWindow() {
-  const iconPath =
-    process.platform === 'win32'
-      ? path.resolve(__dirname, '../public/docflow-app.ico')
-      : path.resolve(__dirname, '../public/pwa-512x512.png');
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const packagedIconPath = path.join(process.resourcesPath || '', 'icons', iconFile);
+  const devIconPath = path.resolve(__dirname, 'build', iconFile);
+  const iconPath = fs.existsSync(packagedIconPath)
+    ? packagedIconPath
+    : fs.existsSync(devIconPath)
+      ? devIconPath
+      : undefined;
 
   mainWindow = new BrowserWindow({
     width: 1280,

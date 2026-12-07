@@ -23,17 +23,19 @@ jobs:
           node-version: 22
 
       - name: Install root build dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Build lightweight offline Reader renderer bundle
         run: npm run build:reader
 
       - name: Install desktop-reader Electron dependencies
         working-directory: desktop-reader
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Build Windows NSIS .exe Setup and Portable .exe
         working-directory: desktop-reader
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --win nsis portable --x64 --publish never
 
       - name: Upload Windows .exe installers
@@ -57,17 +59,19 @@ jobs:
           node-version: 22
 
       - name: Install root build dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Build lightweight offline Reader renderer bundle
         run: npm run build:reader
 
       - name: Install desktop-reader Electron dependencies
         working-directory: desktop-reader
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Build Linux .AppImage and .deb packages
         working-directory: desktop-reader
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --linux AppImage deb --x64 --publish never
 
       - name: Upload Linux .AppImage and .deb installers

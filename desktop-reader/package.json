@@ -36,16 +36,16 @@
     ],
     "extraResources": [
       {
-        "from": "../public/docflow-app.ico",
-        "to": "icons/docflow-app.ico"
+        "from": "build/icon.ico",
+        "to": "icons/icon.ico"
       },
       {
-        "from": "../public/pdf-file-icon.ico",
+        "from": "build/pdf-file-icon.ico",
         "to": "icons/pdf-file-icon.ico"
       },
       {
-        "from": "../public/pwa-512x512.png",
-        "to": "icons/docflow-app.png"
+        "from": "build/icon.png",
+        "to": "icons/icon.png"
       }
     ],
     "fileAssociations": [
@@ -55,7 +55,7 @@
         "description": "Portable Document Format (.pdf)",
         "mimeType": "application/pdf",
         "role": "Viewer",
-        "icon": "../public/pdf-file-icon.ico"
+        "icon": "build/pdf-file-icon.ico"
       }
     ],
     "win": {
@@ -69,7 +69,7 @@
           "arch": ["x64"]
         }
       ],
-      "icon": "../public/docflow-app.ico",
+      "icon": "build/icon.ico",
       "artifactName": "DocFlow-PDF-Reader-${version}-${target}-x64.${ext}"
     },
     "nsis": {
@@ -79,8 +79,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "DocFlow PDF Reader",
-      "installerIcon": "../public/docflow-app.ico",
-      "uninstallerIcon": "../public/docflow-app.ico",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "include": "build/installer.nsh",
       "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
     },
@@ -98,19 +98,9 @@
           "arch": ["x64"]
         }
       ],
-      "icon": "../public/pwa-512x512.png",
+      "icon": "build/icon.png",
       "category": "Office;Viewer;",
-      "mimeTypes": ["application/pdf"],
-      "desktop": {
-        "entry": {
-          "Name": "DocFlow PDF Reader",
-          "GenericName": "Offline PDF Reader",
-          "Comment": "Standalone offline PDF reader with highlight, lock, eSign & USB DSC certificate signing",
-          "Keywords": "PDF;Reader;Viewer;Sign;DSC;USB Token;DocFlow;",
-          "StartupWMClass": "docflow-pdf-reader-desktop",
-          "MimeType": "application/pdf;"
-        }
-      }
+      "mimeTypes": ["application/pdf"]
     },
     "appImage": {
       "artifactName": "DocFlow-PDF-Reader-${version}-x86_64.${ext}"
