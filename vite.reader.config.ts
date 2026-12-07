@@ -79,6 +79,15 @@ export default defineConfig(() => {
           const outDir = path.resolve(rootDir, 'desktop-reader/renderer-dist');
           if (!fs.existsSync(outDir)) return;
 
+          // Always sync the polyfilled legacy PDF.js worker matching the installed pdfjs-dist version
+          const legacyWorkerSrc = path.resolve(
+            rootDir,
+            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+          );
+          if (fs.existsSync(legacyWorkerSrc)) {
+            fs.copyFileSync(legacyWorkerSrc, path.join(outDir, 'pdf.worker.min.mjs'));
+          }
+
           // Only remove unreferenced static public files (OCR traineddata packs & web-only assets).
           // NEVER delete any JS/CSS chunk emitted by Vite in assets/.
           for (const rel of [
@@ -123,9 +132,10 @@ export default defineConfig(() => {
       },
     },
     resolve: {
-      alias: {
-        '@': path.resolve(rootDir, '.'),
-      },
+      alias: [
+        { find: /^pdfjs-dist$/, replacement: 'pdfjs-dist/legacy/build/pdf.mjs' },
+        { find: '@', replacement: path.resolve(rootDir, '.') },
+      ],
     },
   };
 });

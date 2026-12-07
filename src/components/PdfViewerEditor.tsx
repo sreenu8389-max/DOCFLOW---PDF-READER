@@ -1491,6 +1491,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [detectedRegions, setDetectedRegions] = useState<DetectedTextRegion[]>([]);
   const [detectingAiText, setDetectingAiText] = useState(false);
   const [savingStatus, setSavingStatus] = useState<string>('');
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfLoadError, setPdfLoadError] = useState<string>('');
 
   const isEncryptedDoc = useMemo(() => (pdfBytes ? isPdfEncrypted(pdfBytes) : false), [pdfBytes]);
   const detectedSignatures = useMemo<DetectedPdfSignature[]>(
@@ -1563,12 +1565,16 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   useEffect(() => {
     if (!pdfBytes) {
       setPdfDoc(null);
+      setPdfLoading(false);
+      setPdfLoadError('');
       return;
     }
     let active = true;
     let loadedProxy: PDFDocumentProxy | null = null;
 
     const load = async () => {
+      setPdfLoading(true);
+      setPdfLoadError('');
       try {
         const proxy = await loadPdfJsDocument(pdfBytes, pdfPassword || undefined);
         if (!active) {
@@ -1583,6 +1589,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setThumbs({});
         setNeedsPassword(false);
         setPasswordError('');
+        setPdfLoadError('');
       } catch (err) {
         if (!active) return;
         const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name: string }).name) : '';
@@ -1593,7 +1600,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           if (pdfPassword) {
             setPasswordError('Incorrect password. Please try again.');
           }
+        } else {
+          console.error('[DocFlow Reader] PDF load failed:', err);
+          setPdfDoc(null);
+          setPdfLoadError(errMsg || 'Unable to parse this PDF document.');
         }
+      } finally {
+        if (active) setPdfLoading(false);
       }
     };
 
@@ -2153,6 +2166,53 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (docItem && pdfBytes && pdfLoading && !pdfDoc) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6 bg-slate-50">
+        <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md text-center space-y-3 shadow-xs">
+          <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <h3 className="text-base font-semibold text-slate-900 truncate">
+            Opening {docItem.title}.pdf...
+          </h3>
+          <p className="text-xs text-slate-500">Rendering PDF pages locally on this device</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (docItem && pdfBytes && pdfLoadError && !pdfDoc) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6 bg-slate-50">
+        <div className="bg-white border border-rose-200 rounded-xl p-8 max-w-md text-center space-y-4 shadow-xs">
+          <BookOpen className="w-8 h-8 text-rose-600 mx-auto" />
+          <h3 className="text-base font-semibold text-slate-900">Unable to Open PDF</h3>
+          <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 break-words">
+            {pdfLoadError}
+          </p>
+          <div className="flex items-center justify-center gap-2">
+            {onOpenLocalFile && (
+              <button
+                type="button"
+                onClick={onOpenLocalFile}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Open Another PDF
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBackToLibrary}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+            >
+              {isReader ? 'Reader Home' : 'Go to Library'}
+            </button>
+          </div>
         </div>
       </div>
     );

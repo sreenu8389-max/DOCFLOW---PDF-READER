@@ -193,6 +193,13 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const legacyWorkerSrc = path.resolve(
+            __dirname,
+            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+          );
+          if (fs.existsSync(distDir) && fs.existsSync(legacyWorkerSrc)) {
+            fs.copyFileSync(legacyWorkerSrc, path.join(distDir, 'pdf.worker.min.mjs'));
+          }
         },
       },
     ],
@@ -217,9 +224,10 @@ export default defineConfig(() => {
       },
     },
     resolve: {
-      alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
+      alias: [
+        {find: /^pdfjs-dist$/, replacement: 'pdfjs-dist/legacy/build/pdf.mjs'},
+        {find: '@', replacement: path.resolve(__dirname, '.')},
+      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
