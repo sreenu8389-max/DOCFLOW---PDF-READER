@@ -2,7 +2,7 @@
 
 This folder packages **DocFlow PDF Reader** as a full-fledged, 100% offline native desktop application (zero browser dependency, just like Adobe Reader) using Electron:
 
-- **Windows**: `DocFlow-PDF-Reader-Setup-1.0.0-x64.exe` (NSIS installer with `.pdf` file association & DocFlow PDF icons) and `DocFlow-PDF-Reader-Portable-1.0.0-x64.exe`
+- **Windows**: `DocFlow-PDF-Reader-Setup-1.0.0-x64.exe` (NSIS installer with `.pdf` file association & DocFlow PDF icons)
 - **Linux**: `DocFlow-PDF-Reader-1.0.0-x86_64.AppImage` and `docflow-pdf-reader_1.0.0_amd64.deb`
 
 ## Built-In Offline Features
@@ -25,7 +25,7 @@ cd desktop-reader
 npm install
 
 # 3. Build installers for your OS
-npm run dist:win     # On Windows -> release/*.exe (NSIS Setup + Portable)
+npm run dist:win     # On Windows -> release/*.exe (NSIS Installer)
 npm run dist:linux   # On Linux   -> release/*.AppImage and release/*.deb
 ```
 

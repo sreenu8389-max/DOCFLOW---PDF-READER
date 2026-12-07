@@ -314,10 +314,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                   <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/70 space-y-1.5">
                     <h4 className="text-xs font-semibold text-indigo-950 flex items-center gap-1.5">
                       <HardDrive className="w-3.5 h-3.5 text-indigo-700" />
-                      Native Windows Offline Binary (.exe Setup &amp; Portable)
+                      Native Windows Offline Installer (.exe)
                     </h4>
                     <p className="text-[11px] text-indigo-900/90 leading-relaxed">
-                      Full-fledged standalone Electron desktop build (<span className="font-mono">DocFlow-PDF-Reader-Setup-1.0.0-x64.exe</span> &amp; Portable <span className="font-mono">.exe</span>) with zero browser dependency, native <span className="font-mono">.pdf</span> double-click icons, and built-in USB DSC token auto-detect. Build via <span className="font-mono">desktop-reader/</span> or GitHub Actions workflow.
+                      Full-fledged standalone Electron desktop installer (<span className="font-mono">DocFlow-PDF-Reader-Setup-1.0.0-x64.exe</span>) with zero browser dependency, native <span className="font-mono">.pdf</span> double-click icons, and built-in USB DSC token auto-detect. Build via <span className="font-mono">desktop-reader/</span> or GitHub Actions workflow.
                     </p>
                   </div>
 

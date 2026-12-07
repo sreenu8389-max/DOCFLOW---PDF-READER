@@ -10,7 +10,7 @@
   "scripts": {
     "build:renderer": "npm --prefix .. run build:reader",
     "start": "electron .",
-    "dist:win": "npm run build:renderer && electron-builder --win nsis portable --x64",
+    "dist:win": "npm run build:renderer && electron-builder --win nsis --x64",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage deb --x64",
     "dist:all": "npm run build:renderer && electron-builder -wl"
   },
@@ -63,14 +63,10 @@
         {
           "target": "nsis",
           "arch": ["x64"]
-        },
-        {
-          "target": "portable",
-          "arch": ["x64"]
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "DocFlow-PDF-Reader-${version}-${target}-x64.${ext}"
+      "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -81,10 +77,8 @@
       "shortcutName": "DocFlow PDF Reader",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
+      "include": "build/installer.nsh",
       "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
-    },
-    "portable": {
-      "artifactName": "DocFlow-PDF-Reader-Portable-${version}-x64.${ext}"
     },
     "linux": {
       "target": [

@@ -43,7 +43,8 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
   const usbTokens = useUsbTokenAutoDetect(true);
 
   const offlineDocs = documents.filter((d) => d.cachedOffline).slice(0, 8);
-  const tokenCertCount = usbTokens.certificates.length;
+  const hardwareCerts = usbTokens.certificates.filter((c) => c.isHardwareToken);
+  const tokenCertCount = hardwareCerts.length;
   const connectedUsbCount = usbTokens.usbDevices.length;
 
   return (
@@ -89,7 +90,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
                 <span>
                   USB DSC Token Auto-Detected: {tokenCertCount}{' '}
                   {tokenCertCount === 1 ? 'digital certificate' : 'digital certificates'} ready to sign
-                  {usbTokens.certificates[0]?.commonName ? ` (${usbTokens.certificates[0].commonName})` : ''}
+                  {hardwareCerts[0]?.commonName ? ` (${hardwareCerts[0].commonName})` : ''}
                 </span>
               ) : (
                 <span>

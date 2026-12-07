@@ -91,9 +91,20 @@ function upsertCanonical(href: string) {
   link.setAttribute('href', href);
 }
 
-export function usePageSeo(section: WorkspaceSection, legalPage: LegalPageKind | null) {
+export function usePageSeo(
+  section: WorkspaceSection,
+  legalPage: LegalPageKind | null,
+  readerMode = false,
+  readerDocTitle?: string | null,
+) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
+    if (readerMode && !legalPage) {
+      document.title = readerDocTitle
+        ? `${readerDocTitle}.pdf — DocFlow PDF Reader`
+        : 'DocFlow PDF Reader';
+      return;
+    }
     const meta = legalPage ? LEGAL_SEO[legalPage] : SECTION_SEO[section];
     const canonicalUrl = `${CANONICAL_ORIGIN}${meta.path}`;
 
@@ -105,5 +116,5 @@ export function usePageSeo(section: WorkspaceSection, legalPage: LegalPageKind |
     upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', meta.title);
     upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', meta.description);
     upsertCanonical(canonicalUrl);
-  }, [section, legalPage]);
+  }, [section, legalPage, readerMode, readerDocTitle]);
 }

@@ -12,7 +12,11 @@ import {
 import { getDocFlowNative } from '../types/docflowNative';
 
 // Served as a static asset from public/ so Vite never injects /@vite/client (which references HTMLElement) into the Web Worker.
-pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs`;
+const rawWorkerPath = `${import.meta.env.BASE_URL}pdf.worker.min.mjs`;
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  typeof window !== 'undefined' && window.location?.href
+    ? new URL(rawWorkerPath, window.location.href).href
+    : rawWorkerPath;
 
 export interface PdfInspectionResult {
   pageCount: number;

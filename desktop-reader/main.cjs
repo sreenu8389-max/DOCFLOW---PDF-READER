@@ -1,34 +1,19 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { listUsbTokenCertificates, signAttrsWithUsbToken } = require('./usbTokenNative.cjs');
 
-const READER_SCHEME = 'docflow';
-const READER_HOST = 'reader';
 const RENDERER_DIST_DIR = path.resolve(__dirname, 'renderer-dist');
 const ONLINE_STUDIO_URL = 'https://docflowpdf.online/';
-
-// Register docflow:// as a secure standard origin so WebCrypto (crypto.subtle),
-// IndexedDB, localStorage, ES modules, and pdf.worker.min.mjs work 100% offline.
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: READER_SCHEME,
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-    },
-  },
-]);
+const PREFERRED_PORTS = [47221, 47222, 47223, 47224, 47225, 47226, 47227, 47228, 47229, 47230, 0];
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -36,6 +21,7 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.wasm': 'application/wasm',
@@ -43,6 +29,9 @@ const MIME_TYPES = {
 };
 
 let mainWindow = null;
+let localServer = null;
+let localServerOrigin = '';
+let rendererReady = false;
 const pendingPdfPaths = [];
 
 function extractPdfPathsFromArgv(argv) {
@@ -76,12 +65,12 @@ async function readPdfPayload(filePath) {
   return {
     fileName: path.basename(resolved),
     filePath: resolved,
-    bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+    bytes: new Uint8Array(buf),
   };
 }
 
 async function dispatchPdfPathToRenderer(filePath) {
-  if (!mainWindow || mainWindow.isDestroyed()) {
+  if (!mainWindow || mainWindow.isDestroyed() || !rendererReady) {
     pendingPdfPaths.push(filePath);
     return;
   }
@@ -127,45 +116,77 @@ app.on('open-file', (event, filePath) => {
   }
 });
 
-function registerReaderProtocol() {
-  protocol.handle(READER_SCHEME, async (request) => {
-    try {
-      const reqUrl = new URL(request.url);
-      let relPath = decodeURIComponent(reqUrl.pathname || '/');
-      if (relPath === '/' || relPath === '' || relPath === '/reader') {
-        relPath = '/index.html';
-      }
-      // Strict path containment check against renderer-dist
-      const candidate = path.resolve(RENDERER_DIST_DIR, '.' + relPath);
-      let fileToServe = candidate;
-      if (
-        !candidate.startsWith(RENDERER_DIST_DIR + path.sep) &&
-        candidate !== RENDERER_DIST_DIR
-      ) {
-        return new Response('Forbidden', { status: 403 });
-      }
-      if (!fs.existsSync(fileToServe) || fs.statSync(fileToServe).isDirectory()) {
-        // Never serve index.html for missing JS/CSS/media assets; only fallback for SPA routes
-        const requestedExt = path.extname(relPath).toLowerCase();
-        if (requestedExt && requestedExt !== '.html') {
-          return new Response('Not Found', { status: 404 });
+/**
+ * Serves bundled renderer-dist/ strictly over loopback 127.0.0.1 so Chromium ES Module
+ * Workers (pdf.worker.min.mjs), WebCrypto (crypto.subtle), IndexedDB, and localStorage
+ * work 100% natively offline with zero custom-scheme restrictions.
+ */
+function startLocalReaderServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(async (req, res) => {
+      try {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        let relPath = decodeURIComponent(reqUrl.pathname || '/');
+        if (relPath === '/' || relPath === '' || relPath === '/reader') {
+          relPath = '/index.html';
         }
-        fileToServe = path.join(RENDERER_DIST_DIR, 'index.html');
-      }
 
-      const ext = path.extname(fileToServe).toLowerCase();
-      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      const data = await fs.promises.readFile(fileToServe);
-      return new Response(data, {
-        status: 200,
-        headers: {
+        const candidate = path.resolve(RENDERER_DIST_DIR, '.' + relPath);
+        let fileToServe = candidate;
+        if (
+          !candidate.startsWith(RENDERER_DIST_DIR + path.sep) &&
+          candidate !== RENDERER_DIST_DIR
+        ) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Forbidden');
+          return;
+        }
+
+        if (!fs.existsSync(fileToServe) || fs.statSync(fileToServe).isDirectory()) {
+          const requestedExt = path.extname(relPath).toLowerCase();
+          if (requestedExt && requestedExt !== '.html') {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Not Found');
+            return;
+          }
+          fileToServe = path.join(RENDERER_DIST_DIR, 'index.html');
+        }
+
+        const ext = path.extname(fileToServe).toLowerCase();
+        const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+        const data = await fs.promises.readFile(fileToServe);
+        res.writeHead(200, {
           'Content-Type': contentType,
+          'Content-Length': data.byteLength,
           'Cache-Control': 'no-cache',
-        },
+        });
+        res.end(data);
+      } catch {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Internal Error');
+      }
+    });
+
+    let idx = 0;
+    const tryListen = () => {
+      const port = PREFERRED_PORTS[idx++];
+      server.once('error', (err) => {
+        if ((err.code === 'EADDRINUSE' || err.code === 'EACCES') && idx < PREFERRED_PORTS.length) {
+          tryListen();
+        } else {
+          reject(err);
+        }
       });
-    } catch {
-      return new Response('Not Found', { status: 404 });
-    }
+      server.listen(port, '127.0.0.1', () => {
+        const addr = server.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+        localServer = server;
+        localServerOrigin = `http://127.0.0.1:${boundPort}`;
+        resolve(localServerOrigin);
+      });
+    };
+
+    tryListen();
   });
 }
 
@@ -263,6 +284,8 @@ function createMainWindow() {
       ? devIconPath
       : undefined;
 
+  rendererReady = false;
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -270,7 +293,7 @@ function createMainWindow() {
     minHeight: 600,
     title: 'DocFlow PDF Reader',
     backgroundColor: '#0F172A',
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: iconPath,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -291,7 +314,7 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith(`${READER_SCHEME}://${READER_HOST}`)) return;
+    if (localServerOrigin && url.startsWith(localServerOrigin)) return;
     if (isAllowedAuthPopupUrl(url)) return;
     event.preventDefault();
     if (/^https?:\/\//i.test(url)) {
@@ -299,15 +322,17 @@ function createMainWindow() {
     }
   });
 
-  void mainWindow.loadURL(`${READER_SCHEME}://${READER_HOST}/?mode=reader`);
+  void mainWindow.loadURL(`${localServerOrigin}/?mode=reader`);
 
   mainWindow.on('closed', () => {
+    rendererReady = false;
     mainWindow = null;
   });
 }
 
 function registerIpcHandlers() {
   ipcMain.handle('docflow:getPendingPdfs', async () => {
+    rendererReady = true;
     const out = [];
     while (pendingPdfPaths.length > 0) {
       const fp = pendingPdfPaths.shift();
@@ -377,8 +402,10 @@ function registerIpcHandlers() {
   });
 }
 
-app.whenReady().then(() => {
-  registerReaderProtocol();
+app.setName('DocFlow PDF Reader');
+
+app.whenReady().then(async () => {
+  await startLocalReaderServer();
   registerIpcHandlers();
   buildNativeMenu();
   createMainWindow();
@@ -388,6 +415,17 @@ app.whenReady().then(() => {
       createMainWindow();
     }
   });
+});
+
+app.on('will-quit', () => {
+  if (localServer) {
+    try {
+      localServer.close();
+    } catch {
+      // ignore close errors
+    }
+    localServer = null;
+  }
 });
 
 app.on('window-all-closed', () => {

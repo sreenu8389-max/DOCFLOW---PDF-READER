@@ -198,7 +198,7 @@ function DocFlowShell() {
     }
   }, [isOnline]);
 
-  usePageSeo(section, legalPage);
+  usePageSeo(section, legalPage, readerMode, activeDoc?.title || null);
 
   const navigateSection = useCallback((nextSection: WorkspaceSection) => {
     setLegalPage(null);
@@ -486,9 +486,23 @@ function DocFlowShell() {
   const createAndStorePdfDocument = useCallback(
     async (bytes: Uint8Array, title: string, sourceType: SourceType): Promise<DocFlowDocument> => {
       const id = makeSafeId('doc');
-      const { inspectPdfQuick } = await import('./lib/pdfEngine');
-      const inspected = await inspectPdfQuick(bytes);
-      await idbSavePdfBytes(id, bytes);
+      let inspected: { pageCount: number; thumbnailDataUrl: string; extractedText: string } = {
+        pageCount: 1,
+        thumbnailDataUrl: '',
+        extractedText: '',
+      };
+      try {
+        const { inspectPdfQuick } = await import('./lib/pdfEngine');
+        inspected = await inspectPdfQuick(bytes);
+      } catch (err) {
+        // Fallback: still open the PDF in the viewer even if quick thumbnail/text pre-indexing fails
+        console.warn('[DocFlow] Quick PDF inspection fallback:', err);
+      }
+      try {
+        await idbSavePdfBytes(id, bytes);
+      } catch (err) {
+        console.warn('[DocFlow] IndexedDB PDF cache warning:', err);
+      }
 
       const token = getDriveAccessToken();
       const canUploadNow = Boolean(user && token && isOnline);
@@ -498,13 +512,13 @@ function DocFlowShell() {
         title: title.slice(0, 200),
         folderId: '',
         starred: false,
-        pageCount: inspected.pageCount,
+        pageCount: inspected.pageCount || 1,
         fileSize: bytes.byteLength,
-        ocrText: inspected.extractedText.slice(0, 120000),
+        ocrText: (inspected.extractedText || '').slice(0, 120000),
         summary: '',
         sourceType,
         lastPlatform: 'web',
-        thumbnailDataUrl: inspected.thumbnailDataUrl,
+        thumbnailDataUrl: inspected.thumbnailDataUrl || '',
         hasCloudBlob: false,
         chunkCount: 0,
         cachedOffline: true,
@@ -513,8 +527,12 @@ function DocFlowShell() {
         updatedAtMs: now,
       };
 
-      await idbPutDocument(docRecord);
-      await refreshLocalLibrary();
+      try {
+        await idbPutDocument(docRecord);
+        await refreshLocalLibrary();
+      } catch (err) {
+        console.warn('[DocFlow] IndexedDB metadata save warning:', err);
+      }
 
       // Upload brand-new PDF file directly to user's Google Drive "DocFlow" folder in background
       if (canUploadNow && token) {
@@ -547,15 +565,28 @@ function DocFlowShell() {
     );
 
     if (pdfFiles.length > 0) {
+      let openedCount = 0;
       for (const f of pdfFiles) {
-        const buf = await f.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        const created = await createAndStorePdfDocument(bytes, f.name.replace(/\.pdf$/i, ''), 'upload');
-        setActiveDoc(created);
-        setActiveBytes(bytes);
-        setActiveAnnotations([]);
+        try {
+          const buf = await f.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          const created = await createAndStorePdfDocument(bytes, f.name.replace(/\.pdf$/i, ''), 'upload');
+          setActiveDoc(created);
+          setActiveBytes(bytes);
+          setActiveAnnotations([]);
+          openedCount += 1;
+        } catch (err) {
+          console.error('[DocFlow] Failed to open PDF:', err);
+          showToast(
+            err instanceof Error
+              ? `Could not open "${f.name}": ${err.message}`
+              : `Could not open "${f.name}".`,
+          );
+        }
       }
-      showToast(`Imported ${pdfFiles.length} PDF${pdfFiles.length > 1 ? 's' : ''}`);
+      if (openedCount > 0) {
+        showToast(`Opened ${openedCount} PDF${openedCount > 1 ? 's' : ''}`);
+      }
     }
 
     if (imageFiles.length > 0 && pdfFiles.length === 0) {
