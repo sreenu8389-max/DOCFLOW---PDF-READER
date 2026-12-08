@@ -144,6 +144,20 @@ export default defineConfig(() => {
           ],
           runtimeCaching: [
             {
+              urlPattern: /\/ocr\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'docflow-fast-ocr-cache',
+                expiration: {
+                  maxEntries: 16,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /\/tts\/.*/i,
               handler: 'CacheFirst',
               options: {

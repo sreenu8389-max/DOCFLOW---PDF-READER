@@ -13,6 +13,7 @@ import {
   sampleRegionColorsFromCanvas,
 } from './pdfEngine';
 import { normalizeIndicText } from './indicTextNormalize';
+import { regionsToReadingOrderOutput } from './readingOrder';
 
 const STOP_WORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by', 'can', 'could',
@@ -49,6 +50,7 @@ interface TesseractRecognizeResult {
 }
 
 interface ReusableTesseractWorker {
+  setParameters?: (params: Record<string, string>) => Promise<unknown>;
   recognize: (
     image: HTMLCanvasElement,
     options?: Record<string, unknown>,
@@ -60,9 +62,31 @@ interface ReusableTesseractWorker {
 const workerCache = new Map<string, Promise<ReusableTesseractWorker>>();
 
 /**
- * Loads a 100% local, offline-capable, open-source (Apache-2.0) Tesseract.js worker
- * backed by bundled `/ocr/worker.min.js`, `/ocr/tesseract-core-lstm.wasm.js`, and
- * `/ocr/{eng,tel,tam,hin}.traineddata.gz`. Never requires internet, API keys, or billing credits.
+ * Detects WebAssembly SIMD support (supported in Chrome 91+, Edge 91+, Firefox 89+,
+ * Safari 16.4+, and modern Electron) to activate the 2.5x–3.5x faster Google Tesseract SIMD LSTM core.
+ */
+let cachedSimdSupport: boolean | null = null;
+function supportsWasmSimd(): boolean {
+  if (cachedSimdSupport !== null) return cachedSimdSupport;
+  try {
+    cachedSimdSupport =
+      typeof WebAssembly !== 'undefined' &&
+      WebAssembly.validate(
+        new Uint8Array([
+          0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0,
+          253, 15, 253, 98, 11,
+        ]),
+      );
+  } catch {
+    cachedSimdSupport = false;
+  }
+  return cachedSimdSupport;
+}
+
+/**
+ * Loads a fast, 100% local, offline-capable Google Tesseract LSTM worker backed by bundled
+ * SIMD-accelerated WASM (`/ocr/tesseract-core-simd-lstm.wasm.js` with automatic fallback)
+ * and `/ocr/{eng,tel,tam,hin}.traineddata.gz`.
  */
 async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): Promise<ReusableTesseractWorker> {
   const existing = workerCache.get(lang);
@@ -81,14 +105,27 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
   const promise = (async () => {
     const tesseract = await import('tesseract.js');
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const coreFile = supportsWasmSimd()
+      ? 'tesseract-core-simd-lstm.wasm.js'
+      : 'tesseract-core-lstm.wasm.js';
     const worker = await tesseract.createWorker(lang, 1, {
       workerPath: `${origin}/ocr/worker.min.js`,
-      corePath: `${origin}/ocr/tesseract-core-lstm.wasm.js`,
+      corePath: `${origin}/ocr/${coreFile}`,
       langPath: `${origin}/ocr`,
       workerBlobURL: false,
       gzip: true,
     });
-    return worker as unknown as ReusableTesseractWorker;
+    const typedWorker = worker as unknown as ReusableTesseractWorker;
+    try {
+      await typedWorker.setParameters?.({
+        // PSM 3 (AUTO): Automatic multi-column & multi-section page layout segmentation
+        tessedit_pageseg_mode: '3',
+        preserve_interword_spaces: '1',
+      });
+    } catch {
+      // ignore optional parameter failures
+    }
+    return typedWorker;
   })().catch((err) => {
     workerCache.delete(lang);
     throw err;
@@ -96,6 +133,72 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
 
   workerCache.set(lang, promise);
   return promise;
+}
+
+/**
+ * Pre-warms the fast SIMD Google Tesseract worker in the background so OCR Read starts instantly.
+ */
+export function prewarmOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): void {
+  if (typeof window === 'undefined') return;
+  void getOfflineOcrWorker(lang).catch(() => {});
+}
+
+/**
+ * Prepares an OCR-optimized canvas: caps huge scanned canvases to ~1800px max dimension
+ * (optimal speed/accuracy sweet spot for Google Tesseract LSTM) and enhances luminance contrast.
+ */
+function prepareFastOcrCanvas(source: HTMLCanvasElement): {
+  canvas: HTMLCanvasElement;
+  scaleX: number;
+  scaleY: number;
+} {
+  const maxDim = 1800;
+  const sw = Math.max(1, source.width);
+  const sh = Math.max(1, source.height);
+  const ratio = Math.min(1, maxDim / Math.max(sw, sh));
+  const dw = Math.max(1, Math.round(sw * ratio));
+  const dh = Math.max(1, Math.round(sh * ratio));
+
+  if (typeof document === 'undefined') {
+    return { canvas: source, scaleX: 1, scaleY: 1 };
+  }
+
+  const out = document.createElement('canvas');
+  out.width = dw;
+  out.height = dh;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return { canvas: source, scaleX: 1, scaleY: 1 };
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, dw, dh);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, dw, dh);
+
+  // Fast grayscale + mild contrast stretch for cleaner & faster Tesseract LSTM recognition
+  try {
+    const img = ctx.getImageData(0, 0, dw, dh);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+      // Gentle contrast curve: push light paper toward 255 and dark ink toward 0
+      const stretched = lum > 228 ? 255 : lum < 40 ? 0 : Math.max(0, Math.min(255, Math.round((lum - 24) * 1.18)));
+      d[i] = stretched;
+      d[i + 1] = stretched;
+      d[i + 2] = stretched;
+    }
+    ctx.putImageData(img, 0, 0);
+  } catch {
+    // ignore if canvas is tainted
+  }
+
+  return {
+    canvas: out,
+    scaleX: sw / dw,
+    scaleY: sh / dh,
+  };
 }
 
 /**
@@ -116,7 +219,8 @@ function splitOcrLineIntoCellSegments(
   const totalChars = words.reduce((acc, w) => acc + (w.text?.trim().length || 1), 0);
   const totalWordW = words.reduce((acc, w) => acc + Math.max(2, w.bbox!.x1 - w.bbox!.x0), 0);
   const avgCharW = Math.max(4, totalWordW / Math.max(1, totalChars));
-  const columnGapThreshold = Math.max(avgCharW * 2.7, lineH * 1.35);
+  // Split whenever words are separated by a clear column/section gutter (wider than a normal word space)
+  const columnGapThreshold = Math.max(avgCharW * 2.4, lineH * 1.2);
 
   const segments: Array<{
     words: string[];
@@ -153,8 +257,8 @@ function splitOcrLineIntoCellSegments(
 }
 
 /**
- * 100% free, offline-capable open-source (Apache-2.0) OCR via bundled local Tesseract.js.
- * Supports English, Telugu, Tamil, Hindi, and multi-script combinations.
+ * Fast, 100% free, offline-capable Google Tesseract LSTM OCR (SIMD-accelerated) with
+ * automatic multi-section / multi-column reading order (Section 1 top-to-bottom, then Section 2).
  */
 export async function ocrCanvasToRegions(
   canvas: HTMLCanvasElement,
@@ -164,7 +268,12 @@ export async function ocrCanvasToRegions(
 ): Promise<{ text: string; regions: DetectedTextRegion[] }> {
   try {
     const worker = await getOfflineOcrWorker(lang);
-    const result = await worker.recognize(canvas, {}, { text: true, blocks: true });
+    const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas);
+    const result = await worker.recognize(
+      ocrCanvas,
+      {},
+      { text: true, blocks: true, hocr: false, tsv: false },
+    );
     const rawText = normalizeIndicText((result?.data?.text || '').trim());
 
     const collectedLines: TesseractLineLike[] = [];
@@ -180,8 +289,8 @@ export async function ocrCanvasToRegions(
       collectedLines.push(...result.data.lines);
     }
 
-    const cw = Math.max(1, canvas.width);
-    const ch = Math.max(1, canvas.height);
+    const cw = Math.max(1, ocrCanvas.width);
+    const ch = Math.max(1, ocrCanvas.height);
     const rawRegions: DetectedTextRegion[] = [];
     let segIdx = 0;
 
@@ -221,9 +330,16 @@ export async function ocrCanvasToRegions(
     }
 
     const sampled = rawRegions.length > 0 ? sampleRegionColorsFromCanvas(canvas, rawRegions) : [];
+    if (sampled.length > 0) {
+      const ordered = regionsToReadingOrderOutput(sampled);
+      return {
+        text: ordered.text || rawText,
+        regions: ordered.orderedRegions,
+      };
+    }
     return {
-      text: rawText || sampled.map((r) => r.text).join('\n'),
-      regions: sampled,
+      text: rawText,
+      regions: [],
     };
   } catch {
     return { text: '', regions: [] };

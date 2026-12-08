@@ -77,12 +77,14 @@ import {
   sampleRegionColorsFromCanvas,
   triggerDownload,
 } from '../lib/pdfEngine';
-import { ocrCanvasToRegions } from '../lib/localOcrQa';
+import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
+import { regionsToReadingOrderOutput } from '../lib/readingOrder';
 import {
   INDIC_FONT_FALLBACK,
   OCR_LANGUAGE_OPTIONS,
   detectDocumentLanguages,
   useOcrLanguage,
+  type OcrLanguageId,
 } from '../lib/ocrLanguages';
 import {
   DocFlowSpeechController,
@@ -2535,22 +2537,41 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     };
   }, []);
 
+  // Keep latest selected speech speed available to async OCR/Read callbacks
+  const speechRateRef = useRef<number>(speechRate);
+  useEffect(() => {
+    speechRateRef.current = speechRate;
+  }, [speechRate]);
+
+  // Pre-warm the fast SIMD Google Tesseract OCR worker when Read Aloud bar opens
+  useEffect(() => {
+    if (!showReadAloudBar) return;
+    const langOpt =
+      SPEECH_LANGUAGE_OPTIONS.find((o) => o.code === speechLang) || SPEECH_LANGUAGE_OPTIONS[0];
+    const warmLang: OcrLanguageId =
+      speechLang === 'auto' && ocrLang !== 'eng+hin+tel+tam' ? ocrLang : langOpt.ocrLang;
+    prewarmOcrWorker(warmLang);
+  }, [showReadAloudBar, speechLang, ocrLang]);
+
   // Reset OCR speech cache when switching documents
   useEffect(() => {
     ocrPageTextCacheRef.current = {};
     speechControllerRef.current?.stop();
   }, [docItem?.id]);
 
-  // Extract readable text for the current page, automatically falling back to offline
-  // Tesseract OCR (Telugu / Hindi / Tamil / English) for scanned or legacy-font Indic PDFs
+  // Extract section-ordered readable text for the current page (Section 1 top-to-bottom, then Section 2),
+  // automatically falling back to fast SIMD Google Tesseract OCR for scanned or legacy-font Indic PDFs
   const extractPageTextForSpeech = useCallback(
     async (pageNum: number, lang: SpeechLangCode, forceOcr = false): Promise<string> => {
       if (!pdfDoc) return '';
       let nativeText = pageTextCacheRef.current[pageNum];
       if (nativeText === undefined) {
         const page = await pdfDoc.getPage(pageNum);
-        const { lines } = await extractPageTextRegions(page, pageNum);
-        nativeText = lines.join('\n').trim();
+        const { regions, lines } = await extractPageTextRegions(page, pageNum);
+        nativeText = (
+          (regions.length > 0 ? regionsToReadingOrderOutput(regions).text : '') ||
+          lines.join('\n')
+        ).trim();
         pageTextCacheRef.current[pageNum] = nativeText;
       }
 
@@ -2559,28 +2580,48 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
       const langOpt =
         SPEECH_LANGUAGE_OPTIONS.find((o) => o.code === lang) || SPEECH_LANGUAGE_OPTIONS[0];
-      const ocrKey = `${pageNum}_${langOpt.ocrLang}`;
+      // Narrow Auto OCR language pack when a clear script hint or user OCR language is already known
+      let resolvedOcrLang: OcrLanguageId = langOpt.ocrLang;
+      if (lang === 'auto') {
+        if (/[\u0C00-\u0C7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+tel';
+        else if (/[\u0900-\u097F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+hin';
+        else if (/[\u0B80-\u0BFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+tam';
+        else if (ocrLang !== 'eng+hin+tel+tam') resolvedOcrLang = ocrLang;
+      }
+
+      const ocrKey = `${pageNum}_${resolvedOcrLang}`;
       const cachedOcr = ocrPageTextCacheRef.current[ocrKey];
       if (cachedOcr) return cachedOcr;
 
       setSpeechOcrBusy(true);
-      setSavingStatus(`Extracting ${langOpt.shortLabel} text via offline OCR...`);
+      setSavingStatus(`Fast Tesseract OCR (${langOpt.shortLabel}) scanning page ${pageNum}...`);
       try {
         const page = await pdfDoc.getPage(pageNum);
         const rotDelta = pageRotations[pageNum] || 0;
         const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
-        const vp = page.getViewport({ scale: 2.0, rotation: effRot });
+        const vp1 = page.getViewport({ scale: 1.0, rotation: effRot });
+        // Optimal ~180 DPI scale capped at 1800px max side for fast & crisp Google Tesseract LSTM OCR
+        const optimalScale = Math.max(
+          1.35,
+          Math.min(1.85, 1800 / Math.max(1, vp1.width, vp1.height)),
+        );
+        const vp = page.getViewport({ scale: optimalScale, rotation: effRot });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return nativeText;
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
 
-        const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp.height / 2, langOpt.ocrLang);
-        const ocrText = (ocrResult.text || '').replace(/\s+/g, ' ').trim();
+        const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp1.height, resolvedOcrLang);
+        // Preserve section & line breaks (\n / \n\n) so Read Aloud reads Section 1 completely before Section 2
+        const ocrText = (ocrResult.text || '')
+          .replace(/\r\n?/g, '\n')
+          .replace(/[ \t]+/g, ' ')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
         if (ocrText) {
           ocrPageTextCacheRef.current[ocrKey] = ocrText;
           return ocrText;
@@ -2593,14 +2634,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setSavingStatus('');
       }
     },
-    [pdfDoc, pageRotations],
+    [pdfDoc, pageRotations, ocrLang],
   );
 
   const startReadingCurrentPage = useCallback(
     async (opts?: { forceOcr?: boolean; langOverride?: SpeechLangCode; rateOverride?: number; voiceOverride?: string }) => {
       if (!pdfDoc) return;
       const targetLang = opts?.langOverride ?? speechLang;
-      const targetRate = opts?.rateOverride ?? speechRate;
       const targetVoice = opts?.voiceOverride ?? selectedVoiceURI;
       setShowReadAloudBar(true);
 
@@ -2617,6 +2657,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         return;
       }
 
+      // Read the latest speed AFTER async OCR finishes in case the user changed speed while OCR ran
+      const targetRate = opts?.rateOverride ?? speechRateRef.current;
       await speechControllerRef.current?.start({
         text,
         rate: targetRate,
@@ -2624,7 +2666,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         preferredVoiceURI: targetVoice,
       });
     },
-    [pdfDoc, currentPage, speechLang, speechRate, selectedVoiceURI, extractPageTextForSpeech],
+    [pdfDoc, currentPage, speechLang, selectedVoiceURI, extractPageTextForSpeech],
   );
 
   const handleToggleReadAloud = useCallback(async () => {
@@ -2637,6 +2679,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   }, [isReadingAloud, startReadingCurrentPage]);
 
   const handleSpeechRateChange = useCallback((nextRate: number) => {
+    speechRateRef.current = nextRate;
     setSpeechRate(nextRate);
     saveSpeechRate(nextRate);
     speechControllerRef.current?.setRate(nextRate);

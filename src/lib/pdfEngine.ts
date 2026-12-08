@@ -15,6 +15,7 @@ import {
   normalizeIndicText,
   startsWithIndicDependentMark,
 } from './indicTextNormalize';
+import { regionsToReadingOrderOutput } from './readingOrder';
 import { getDocFlowNative } from '../types/docflowNative';
 
 // Served as a static asset from public/ so Vite never injects /@vite/client (which references HTMLElement) into the Web Worker.
@@ -716,6 +717,14 @@ export async function extractPageTextRegions(
         italic: seg.dominant.italic,
       });
     });
+  }
+
+  if (regions.length > 0) {
+    const ordered = regionsToReadingOrderOutput(regions);
+    return {
+      regions: ordered.orderedRegions,
+      lines: ordered.lines.length > 0 ? ordered.lines : lines,
+    };
   }
 
   return { regions, lines };

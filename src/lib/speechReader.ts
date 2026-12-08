@@ -399,19 +399,17 @@ async function loadOfflineEspeakEngine(): Promise<{
 async function synthesizeOfflineWav(
   text: string,
   langBcp47: string,
-  rate: number,
 ): Promise<Blob> {
   const { factory, wasmBytes } = await loadOfflineEspeakEngine();
   const shortLang = getShortLangCode(langBcp47);
-  // Synthesize at a natural baseline speed (~155 WPM) so HTMLAudioElement.playbackRate
-  // can adjust speed smoothly in real time without distorting pitch/re-synthesizing.
-  const baseWpm = Math.max(95, Math.min(260, Math.round(150 * Math.max(0.75, Math.min(1.35, rate)))));
+  // Synthesize at a consistent natural 150 WPM baseline (baseRate = 1.0) so HTMLAudioElement
+  // defaultPlaybackRate + playbackRate controls 0.5x–2.0x smoothly and never drifts across sentences.
   const inst = await factory({
     wasmBinary: wasmBytes.slice(),
     locateFile: (file) => getTtsAssetUrl(file),
     print: () => {},
     printErr: () => {},
-    arguments: ['-v', shortLang, '-s', String(baseWpm), '-w', 'out.wav', text],
+    arguments: ['-v', shortLang, '-s', '150', '-w', 'out.wav', text],
   });
   const wavBytes = inst.FS.readFile('out.wav');
   if (!wavBytes || wavBytes.byteLength < 64) {
@@ -529,17 +527,31 @@ export class DocFlowSpeechController {
     void this.speakCurrentChunk(this.sessionId);
   }
 
+  private applyAudioRate(audio: HTMLAudioElement, baseRate = this.activeAudioBaseRate): void {
+    const relRate = Math.max(0.5, Math.min(2.0, this.rate / Math.max(0.5, baseRate)));
+    try {
+      const pitchAudio = audio as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+      };
+      if ('preservesPitch' in pitchAudio) pitchAudio.preservesPitch = true;
+      if ('webkitPreservesPitch' in pitchAudio) pitchAudio.webkitPreservesPitch = true;
+      if ('mozPreservesPitch' in pitchAudio) pitchAudio.mozPreservesPitch = true;
+      // CRITICAL: Setting defaultPlaybackRate AND playbackRate prevents the HTML5 media load
+      // algorithm from resetting playbackRate back to 1.0 whenever a new sentence src loads.
+      audio.defaultPlaybackRate = relRate;
+      audio.playbackRate = relRate;
+    } catch {
+      // ignore playbackRate errors
+    }
+  }
+
   public setRate(newRate: number): void {
     const clamped = Math.max(0.5, Math.min(2.0, newRate || 1.0));
     this.rate = clamped;
     if (this.activeAudio) {
-      // Live smooth speed adjustment directly on active HTML5 audio (cloud neural or offline WASM)
-      const relRate = Math.max(0.5, Math.min(2.0, clamped / Math.max(0.5, this.activeAudioBaseRate)));
-      try {
-        this.activeAudio.playbackRate = relRate;
-      } catch {
-        // ignore playbackRate errors
-      }
+      this.applyAudioRate(this.activeAudio, this.activeAudioBaseRate);
       return;
     }
     if (this.status === 'speaking' && this.chunks.length > 0) {
@@ -581,12 +593,18 @@ export class DocFlowSpeechController {
     if (this.status !== 'paused' || this.chunks.length === 0) return;
     this.status = 'speaking';
     if (this.activeAudio && this.activeAudio.paused && !this.activeAudio.ended) {
+      this.applyAudioRate(this.activeAudio, this.activeAudioBaseRate);
       this.emit(this.resolveChunkLang(this.chunks[this.chunkIndex] || ''), '', '');
-      this.activeAudio.play().catch(() => {
-        this.cancelActiveUtterance();
-        this.sessionId += 1;
-        void this.speakCurrentChunk(this.sessionId);
-      });
+      this.activeAudio
+        .play()
+        .then(() => {
+          if (this.activeAudio) this.applyAudioRate(this.activeAudio, this.activeAudioBaseRate);
+        })
+        .catch(() => {
+          this.cancelActiveUtterance();
+          this.sessionId += 1;
+          void this.speakCurrentChunk(this.sessionId);
+        });
       return;
     }
     this.sessionId += 1;
@@ -607,6 +625,9 @@ export class DocFlowSpeechController {
       try {
         this.activeAudio.onended = null;
         this.activeAudio.onerror = null;
+        this.activeAudio.onloadedmetadata = null;
+        this.activeAudio.oncanplay = null;
+        this.activeAudio.onplaying = null;
         this.activeAudio.pause();
         this.activeAudio.removeAttribute('src');
         this.activeAudio.load();
@@ -708,15 +729,28 @@ export class DocFlowSpeechController {
       }, 9000);
 
       audio.preload = 'auto';
-      audio.playbackRate = Math.max(0.5, Math.min(2.0, this.rate / Math.max(0.5, baseRate)));
+      this.applyAudioRate(audio, baseRate);
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
-      audio.onplaying = () => clearTimeout(loadWatchdog);
+      audio.onloadedmetadata = () => this.applyAudioRate(audio, baseRate);
+      audio.oncanplay = () => this.applyAudioRate(audio, baseRate);
+      audio.onplaying = () => {
+        clearTimeout(loadWatchdog);
+        this.applyAudioRate(audio, baseRate);
+      };
       audio.src = url;
+      // Re-apply immediately AFTER setting src (setting src resets playbackRate to defaultPlaybackRate)
+      this.applyAudioRate(audio, baseRate);
 
       const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => finish(false));
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (this.activeAudio === audio) {
+              this.applyAudioRate(audio, baseRate);
+            }
+          })
+          .catch(() => finish(false));
       }
     });
   }
@@ -753,13 +787,12 @@ export class DocFlowSpeechController {
     const langName = getLangDisplayName(targetLang);
     this.emit(targetLang, `Offline ${langName} Voice`, '');
     try {
-      const synthRate = Math.max(0.75, Math.min(1.35, this.rate));
-      const wavBlob = await synthesizeOfflineWav(chunk, targetLang, synthRate);
+      const wavBlob = await synthesizeOfflineWav(chunk, targetLang);
       if (sid !== this.sessionId || this.status !== 'speaking') return false;
       const objectUrl = URL.createObjectURL(wavBlob);
       return await this.playAudioElement(objectUrl, sid, {
         useNoReferrerFrame: false,
-        baseRate: synthRate,
+        baseRate: 1.0,
         objectUrlToRevoke: objectUrl,
       });
     } catch {
