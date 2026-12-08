@@ -1118,8 +1118,23 @@ function DocFlowShell() {
     const target = documents.find((d) => d.id === docId) || activeDoc;
     if (!target) return;
 
-    const { inspectPdfQuick } = await import('./lib/pdfEngine');
-    const inspected = await inspectPdfQuick(newBytes);
+    let inspected: {
+      pageCount: number;
+      thumbnailDataUrl: string;
+      extractedText: string;
+      isPasswordProtected?: boolean;
+    } = {
+      pageCount: target.pageCount || 1,
+      thumbnailDataUrl: target.thumbnailDataUrl || '',
+      extractedText: target.ocrText || '',
+    };
+    try {
+      const { inspectPdfQuick } = await import('./lib/pdfEngine');
+      inspected = await inspectPdfQuick(newBytes);
+    } catch {
+      // Keep existing metadata if quick inspection cannot open encrypted/locked PDF bytes
+    }
+
     await idbSavePdfBytes(docId, newBytes);
     await idbReplaceAnnotationsForDoc(docId, []);
     setActiveBytes(newBytes);
@@ -1127,9 +1142,9 @@ function DocFlowShell() {
 
     const updated: DocFlowDocument = {
       ...target,
-      pageCount: inspected.pageCount,
+      pageCount: inspected.isPasswordProtected ? target.pageCount : inspected.pageCount,
       fileSize: newBytes.byteLength,
-      thumbnailDataUrl: inspected.thumbnailDataUrl,
+      thumbnailDataUrl: inspected.thumbnailDataUrl || target.thumbnailDataUrl,
       ocrText: inspected.extractedText || target.ocrText,
       lastPlatform: 'web',
       syncState: driveConnected ? 'pending' : 'local-only',
@@ -1140,7 +1155,10 @@ function DocFlowShell() {
     await refreshLocalLibrary();
 
     const token = getDriveAccessToken();
-    if (!token || !isOnline) return;
+    if (!token || !isOnline) {
+      showToast(`Saved "${updated.title}" locally`);
+      return;
+    }
 
     if (target.driveFileId) {
       const confirmed = await requestConfirmation({

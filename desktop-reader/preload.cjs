@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('docflowNative', {
   isNativeDesktop: true,
   platform: process.platform,
-  appVersion: '1.1.1',
+  appVersion: '1.1.2',
 
   /** Retrieve any .pdf files passed via OS double-click / command line at startup */
   getPendingPdfs: () => ipcRenderer.invoke('docflow:getPendingPdfs'),
@@ -71,6 +71,10 @@ contextBridge.exposeInMainWorld('docflowNative', {
 
   /** Manually check for Windows/Linux desktop reader updates */
   checkForUpdates: () => ipcRenderer.invoke('docflow:checkForUpdates'),
+
+  /** Native offline OS speech synthesis fallback (Telugu, Hindi, Tamil, English) */
+  speakText: (payload) => ipcRenderer.invoke('docflow:speakText', payload),
+  stopSpeak: () => ipcRenderer.invoke('docflow:stopSpeak'),
 
   /** Native in-process USB DSC Token auto-detect and hardware signing (no localhost server required) */
   usbTokens: {

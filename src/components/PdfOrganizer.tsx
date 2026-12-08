@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckSquare,
   Combine,
   Download,
@@ -9,6 +10,7 @@ import {
   Layers,
   Minimize2,
   RotateCw,
+  Save,
   Scissors,
   Square,
   Trash2,
@@ -43,6 +45,16 @@ interface PageTile {
   selected: boolean;
 }
 
+interface SavedPdfExport {
+  bytes: Uint8Array;
+  filename: string;
+}
+
+interface SavedCompressedExport extends SavedPdfExport {
+  beforeSize: number;
+  afterSize: number;
+}
+
 function formatBytes(bytes: number): string {
   if (!bytes) return '0 B';
   const k = 1024;
@@ -60,15 +72,17 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
   onUpdateExistingPdf,
 }) => {
   const [tiles, setTiles] = useState<PageTile[]>([]);
+  const [initialPageCount, setInitialPageCount] = useState(0);
   const [loadingPages, setLoadingPages] = useState(false);
   const [working, setWorking] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   // Merge state
   const [mergeIds, setMergeIds] = useState<string[]>([]);
   const [mergeTitle, setMergeTitle] = useState('Merged Document');
 
-  // Compress state
+  // Compress state (unsaved preview before user saves)
   const [preset, setPreset] = useState<CompressionPreset>('recommended');
   const [compressedResult, setCompressedResult] = useState<{
     bytes: Uint8Array;
@@ -76,10 +90,30 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     afterSize: number;
   } | null>(null);
 
+  // Saved PDF exports (Download PDF buttons only show once a change has been made AND saved)
+  const [savedStructurePdf, setSavedStructurePdf] = useState<SavedPdfExport | null>(null);
+  const [savedMergedPdf, setSavedMergedPdf] = useState<SavedPdfExport | null>(null);
+  const [savedCompressedPdf, setSavedCompressedPdf] = useState<SavedCompressedExport | null>(null);
+  const [lastSavedPdf, setLastSavedPdf] = useState<SavedPdfExport | null>(null);
+
+  // Prevents our own save (which updates activeBytes/activeDoc in App.tsx) from clearing saved download state
+  const lastInternalSavedBytesRef = useRef<Uint8Array | null>(null);
+
   useEffect(() => {
-    setCompressedResult(null);
+    const isOwnSave = Boolean(activeBytes && activeBytes === lastInternalSavedBytesRef.current);
+    if (!isOwnSave) {
+      lastInternalSavedBytesRef.current = null;
+      setCompressedResult(null);
+      setSavedStructurePdf(null);
+      setSavedMergedPdf(null);
+      setSavedCompressedPdf(null);
+      setLastSavedPdf(null);
+      setErrorMsg('');
+    }
+
     if (!activeBytes) {
       setTiles([]);
+      setInitialPageCount(0);
       return;
     }
     let cancelled = false;
@@ -111,7 +145,10 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
           });
         }
         await destroyPdfProxy(proxy);
-        if (!cancelled) setTiles(list);
+        if (!cancelled) {
+          setTiles(list);
+          setInitialPageCount(list.length);
+        }
       } finally {
         if (!cancelled) setLoadingPages(false);
       }
@@ -121,6 +158,11 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       cancelled = true;
     };
   }, [activeBytes, activeDoc?.id]);
+
+  const hasPageChanges =
+    tiles.length > 0 &&
+    (tiles.length !== initialPageCount ||
+      tiles.some((t, i) => t.originalPageIndex !== i || t.rotationDeg !== 0));
 
   const moveTile = (idx: number, delta: number) => {
     const target = idx + delta;
@@ -149,8 +191,9 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
   };
 
   const handleApplyPageOrder = async () => {
-    if (!activeBytes || !activeDoc || tiles.length === 0) return;
+    if (!activeBytes || !activeDoc || tiles.length === 0 || !hasPageChanges) return;
     setWorking(true);
+    setErrorMsg('');
     setStatusMsg('Applying page order & rotations...');
     try {
       const updated = await organizePdf(
@@ -160,9 +203,21 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
           rotationDeg: t.rotationDeg,
         })),
       );
+      const base = activeDoc.title.replace(/\.pdf$/i, '');
+      const savedExport: SavedPdfExport = {
+        bytes: updated,
+        filename: `${base}.pdf`,
+      };
+      lastInternalSavedBytesRef.current = updated;
       await onUpdateExistingPdf(activeDoc.id, updated);
-      setStatusMsg('Updated PDF saved');
-      setTimeout(() => setStatusMsg(''), 2500);
+      setSavedStructurePdf(savedExport);
+      setLastSavedPdf(savedExport);
+      setStatusMsg('Page changes saved — you can now download the updated PDF.');
+      setTimeout(() => setStatusMsg(''), 3500);
+    } catch (err) {
+      lastInternalSavedBytesRef.current = null;
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save page changes.');
+      setStatusMsg('');
     } finally {
       setWorking(false);
     }
@@ -173,13 +228,26 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     const selectedPages = tiles.filter((t) => t.selected).map((t) => t.originalPageIndex + 1);
     if (selectedPages.length === 0) return;
     setWorking(true);
+    setErrorMsg('');
     setStatusMsg('Splitting selected pages into new PDF...');
     try {
       const splitBytes = await splitPdf(activeBytes, selectedPages);
       const base = activeDoc.title.replace(/\.pdf$/i, '');
-      await onSaveNewPdf(splitBytes, `${base} (Pages ${selectedPages.join(',')})`, 'split');
-      setStatusMsg('Split PDF created in Library');
-      setTimeout(() => setStatusMsg(''), 2500);
+      const splitTitle = `${base} (Pages ${selectedPages.join(',')})`;
+      const savedExport: SavedPdfExport = {
+        bytes: splitBytes,
+        filename: `${base}_pages_${selectedPages.join('-')}.pdf`,
+      };
+      lastInternalSavedBytesRef.current = splitBytes;
+      await onSaveNewPdf(splitBytes, splitTitle, 'split');
+      setSavedStructurePdf(savedExport);
+      setLastSavedPdf(savedExport);
+      setStatusMsg('Split PDF saved to Library — you can now download it.');
+      setTimeout(() => setStatusMsg(''), 3500);
+    } catch (err) {
+      lastInternalSavedBytesRef.current = null;
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to split selected pages.');
+      setStatusMsg('');
     } finally {
       setWorking(false);
     }
@@ -188,6 +256,7 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
   const handleMergeSelected = async () => {
     if (mergeIds.length < 2) return;
     setWorking(true);
+    setErrorMsg('');
     setStatusMsg('Merging PDFs...');
     try {
       const byteArrays: Uint8Array[] = [];
@@ -197,11 +266,23 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       }
       if (byteArrays.length >= 2) {
         const merged = await mergePdfs(byteArrays);
-        await onSaveNewPdf(merged, mergeTitle.trim() || 'Merged PDF', 'merged');
+        const cleanTitle = (mergeTitle.trim() || 'Merged PDF').replace(/\.pdf$/i, '');
+        const savedExport: SavedPdfExport = {
+          bytes: merged,
+          filename: `${cleanTitle}.pdf`,
+        };
+        lastInternalSavedBytesRef.current = merged;
+        await onSaveNewPdf(merged, cleanTitle, 'merged');
         setMergeIds([]);
-        setStatusMsg('Merged PDF added to Library');
-        setTimeout(() => setStatusMsg(''), 2500);
+        setSavedMergedPdf(savedExport);
+        setLastSavedPdf(savedExport);
+        setStatusMsg('Merged PDF saved to Library — you can now download it.');
+        setTimeout(() => setStatusMsg(''), 3500);
       }
+    } catch (err) {
+      lastInternalSavedBytesRef.current = null;
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to merge PDFs.');
+      setStatusMsg('');
     } finally {
       setWorking(false);
     }
@@ -210,14 +291,49 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
   const handleCompress = async () => {
     if (!activeBytes) return;
     setWorking(true);
+    setErrorMsg('');
     setStatusMsg(`Compressing (${preset} preset)...`);
     try {
       const out = await compressPdf(activeBytes, preset);
+      setSavedCompressedPdf(null);
       setCompressedResult({
         bytes: out,
         beforeSize: activeBytes.byteLength,
         afterSize: out.byteLength,
       });
+      setStatusMsg('Compression complete — save changes to enable Download PDF.');
+      setTimeout(() => setStatusMsg(''), 3500);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Compression failed.');
+      setStatusMsg('');
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleSaveCompressed = async () => {
+    if (!compressedResult) return;
+    setWorking(true);
+    setErrorMsg('');
+    setStatusMsg('Saving compressed PDF to Library...');
+    try {
+      const base = (activeDoc?.title || 'Document').replace(/\.pdf$/i, '');
+      const savedExport: SavedCompressedExport = {
+        bytes: compressedResult.bytes,
+        filename: `${base}_compressed.pdf`,
+        beforeSize: compressedResult.beforeSize,
+        afterSize: compressedResult.afterSize,
+      };
+      lastInternalSavedBytesRef.current = compressedResult.bytes;
+      await onSaveNewPdf(compressedResult.bytes, `${base} (Compressed)`, 'compressed');
+      setCompressedResult(null);
+      setSavedCompressedPdf(savedExport);
+      setLastSavedPdf({ bytes: savedExport.bytes, filename: savedExport.filename });
+      setStatusMsg('Compressed PDF saved — you can now download it.');
+      setTimeout(() => setStatusMsg(''), 3500);
+    } catch (err) {
+      lastInternalSavedBytesRef.current = null;
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save compressed PDF.');
       setStatusMsg('');
     } finally {
       setWorking(false);
@@ -236,26 +352,53 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
           </p>
         </div>
 
-        <select
-          value={activeDoc?.id || ''}
-          onChange={(e) => {
-            const found = documents.find((d) => d.id === e.target.value);
-            if (found) onSelectDoc(found);
-          }}
-          className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg max-w-xs"
-        >
-          <option value="" disabled>
-            Choose a PDF to organize...
-          </option>
-          {documents.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.title} ({d.pageCount}p)
+        <div className="flex flex-wrap items-center gap-2">
+          {lastSavedPdf && (
+            <button
+              type="button"
+              onClick={() => triggerDownload(lastSavedPdf.bytes, lastSavedPdf.filename)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download PDF
+            </button>
+          )}
+          <select
+            value={activeDoc?.id || ''}
+            onChange={(e) => {
+              const found = documents.find((d) => d.id === e.target.value);
+              if (found) {
+                lastInternalSavedBytesRef.current = null;
+                setCompressedResult(null);
+                setSavedStructurePdf(null);
+                setSavedMergedPdf(null);
+                setSavedCompressedPdf(null);
+                setLastSavedPdf(null);
+                setErrorMsg('');
+                onSelectDoc(found);
+              }
+            }}
+            className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg max-w-xs"
+          >
+            <option value="" disabled>
+              Choose a PDF to organize...
             </option>
-          ))}
-        </select>
+            {documents.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.title} ({d.pageCount}p)
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="p-4 sm:p-6 space-y-6 max-w-7xl w-full mx-auto">
+        {errorMsg && (
+          <div className="px-4 py-2.5 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-red-800">
+            {errorMsg}
+          </div>
+        )}
+
         {statusMsg && (
           <div className="px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs font-medium text-blue-800">
             {statusMsg}
@@ -284,11 +427,27 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
               <button
                 type="button"
                 onClick={handleApplyPageOrder}
-                disabled={working || tiles.length === 0}
+                disabled={working || !hasPageChanges}
+                title={
+                  hasPageChanges
+                    ? 'Save page order, rotation, or deletion changes'
+                    : 'Make at least one page change (reorder, rotate, or delete) first'
+                }
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
               >
+                <Save className="w-3.5 h-3.5" />
                 Save Page Changes
               </button>
+              {savedStructurePdf && (
+                <button
+                  type="button"
+                  onClick={() => triggerDownload(savedStructurePdf.bytes, savedStructurePdf.filename)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download PDF
+                </button>
+              )}
             </div>
           </div>
 
@@ -434,8 +593,18 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
                 disabled={working || mergeIds.length < 2}
                 className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
               >
-                Merge ({mergeIds.length})
+                Merge &amp; Save ({mergeIds.length})
               </button>
+              {savedMergedPdf && (
+                <button
+                  type="button"
+                  onClick={() => triggerDownload(savedMergedPdf.bytes, savedMergedPdf.filename)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download PDF
+                </button>
+              )}
             </div>
           </section>
 
@@ -472,7 +641,7 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={handleCompress}
@@ -484,36 +653,39 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
               </button>
 
               {compressedResult && (
-                <div className="flex items-center gap-3 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
                   <span className="text-slate-600">
                     {formatBytes(compressedResult.beforeSize)} →{' '}
                     <strong className="text-emerald-700">{formatBytes(compressedResult.afterSize)}</strong>
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      triggerDownload(
-                        compressedResult.bytes,
-                        `${(activeDoc?.title || 'Document').replace(/\.pdf$/i, '')}_compressed.pdf`,
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 font-medium"
+                    onClick={handleSaveCompressed}
+                    disabled={working}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    Download
+                    <Save className="w-3.5 h-3.5" />
+                    Save Changes
                   </button>
+                </div>
+              )}
+
+              {!compressedResult && savedCompressedPdf && (
+                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                  <span className="inline-flex items-center gap-1 text-slate-600">
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    {formatBytes(savedCompressedPdf.beforeSize)} →{' '}
+                    <strong className="text-emerald-700">{formatBytes(savedCompressedPdf.afterSize)}</strong>
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
-                      onSaveNewPdf(
-                        compressedResult.bytes,
-                        `${(activeDoc?.title || 'Document').replace(/\.pdf$/i, '')} (Compressed)`,
-                        'compressed',
-                      )
+                      triggerDownload(savedCompressedPdf.bytes, savedCompressedPdf.filename)
                     }
-                    className="text-slate-700 hover:text-slate-900 font-medium underline"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
                   >
-                    Save to Library
+                    <Download className="w-3.5 h-3.5" />
+                    Download PDF
                   </button>
                 </div>
               )}

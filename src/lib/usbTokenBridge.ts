@@ -69,8 +69,8 @@ interface BridgeStatusResponse {
 
 interface BridgeCertificatesResponse {
   ok: boolean;
-  certificates?: UsbTokenCertificate[];
-  usbReaders?: Array<{ name: string; vendor?: string }>;
+  certificates?: UsbTokenCertificate[] | UsbTokenCertificate;
+  usbReaders?: Array<{ name: string; vendor?: string }> | { name: string; vendor?: string };
   error?: string;
 }
 
@@ -268,7 +268,7 @@ export async function queryUsbTokenBridge(): Promise<{
     }
   }
 
-  const status = await fetchBridgeJson<BridgeStatusResponse>('/status', { method: 'GET' }, 1200);
+  const status = await fetchBridgeJson<BridgeStatusResponse>('/status', { method: 'GET' }, 1800);
   if (!status?.ok) {
     return { connected: false, platform: '', certificates: [], readers: [] };
   }
@@ -276,14 +276,27 @@ export async function queryUsbTokenBridge(): Promise<{
   const certResp = await fetchBridgeJson<BridgeCertificatesResponse>(
     '/certificates',
     { method: 'GET' },
-    3500,
+    10_000,
   );
-  const certs = (certResp?.certificates || []).sort((a, b) => {
+  // PowerShell 5.1 ConvertTo-Json unwraps 1-element arrays into a single JSON object; normalize defensively
+  const rawCerts = certResp?.certificates;
+  const certList: UsbTokenCertificate[] = Array.isArray(rawCerts)
+    ? rawCerts
+    : rawCerts && typeof rawCerts === 'object'
+      ? [rawCerts]
+      : [];
+  const certs = [...certList].sort((a, b) => {
     if (a.isHardwareToken !== b.isHardwareToken) return a.isHardwareToken ? -1 : 1;
-    return a.commonName.localeCompare(b.commonName);
+    return (a.commonName || '').localeCompare(b.commonName || '');
   });
 
-  const readers: DetectedUsbHardwareDevice[] = (certResp?.usbReaders || []).map((r, idx) => ({
+  const rawReaders = certResp?.usbReaders;
+  const readerList = Array.isArray(rawReaders)
+    ? rawReaders
+    : rawReaders && typeof rawReaders === 'object'
+      ? [rawReaders]
+      : [];
+  const readers: DetectedUsbHardwareDevice[] = readerList.map((r, idx) => ({
     id: `bridge_reader_${idx}_${r.name}`,
     vendorId: 0,
     productId: 0,
@@ -330,19 +343,28 @@ export async function signAttrsWithUsbTokenBridge(params: {
     return base64ToUint8(res.signatureB64);
   }
 
-  const resp = await fetch(`${DOCFLOW_USB_BRIDGE_URL}/sign-raw`, {
-    method: 'POST',
-    mode: 'cors',
-    credentials: 'omit',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      thumbprint: params.thumbprint,
-      dataB64: uint8ToBase64(params.dataToSign),
-      pin: params.pin || '',
-      slotId: params.slotId || '',
-      keyId: params.keyId || '',
-    }),
-  });
+  const b64Payload = uint8ToBase64(params.dataToSign);
+  let resp: Response;
+  try {
+    resp = await fetch(`${DOCFLOW_USB_BRIDGE_URL}/sign-raw`, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        thumbprint: params.thumbprint,
+        dataB64: b64Payload,
+        attrsDerB64: b64Payload,
+        pin: params.pin || '',
+        slotId: params.slotId || '',
+        keyId: params.keyId || '',
+      }),
+    });
+  } catch {
+    throw new Error(
+      'Cannot reach DocFlow USB Token Service on http://127.0.0.1:47219. Start the USB Token Service (or open DocFlow Desktop Reader) and try again.',
+    );
+  }
 
   const json = (await resp.json().catch(() => null)) as BridgeSignResponse | null;
   if (!resp.ok || !json?.ok || !json.signatureB64) {

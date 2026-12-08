@@ -126,6 +126,7 @@ export default defineConfig(() => {
             '**/og-banner.png',
             '**/assets/aistudio/**',
             '**/ocr/**',
+            '**/tts/**',
             '**/assets/PhotoScanner-*.js',
             '**/assets/AiStudio-*.js',
             '**/assets/PdfOrganizer-*.js',
@@ -142,6 +143,20 @@ export default defineConfig(() => {
             /^\/terms(\/|\.html)?$/,
           ],
           runtimeCaching: [
+            {
+              urlPattern: /\/tts\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'docflow-offline-tts-cache',
+                expiration: {
+                  maxEntries: 6,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

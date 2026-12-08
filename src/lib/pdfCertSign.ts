@@ -933,7 +933,7 @@ export async function signPdfWithCertificate(
       return new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, copy.buffer));
     });
 
-  const pdfDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  const pdfDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false, ignoreEncryption: true });
   const context = pdfDoc.context;
   const pages = pdfDoc.getPages();
   const pageIdx = Math.max(0, Math.min(pages.length - 1, (req.pageNumber || 1) - 1));
@@ -1020,7 +1020,17 @@ export async function signPdfWithCertificate(
   }
 
   const contentsStartNeedle = `<${'0'.repeat(64)}`;
-  const contentsLtPos = findAsciiSubarray(signedPdf, contentsStartNeedle);
+  // Search near the newly injected ByteRange first so already-signed PDFs never collide
+  const searchWindowStart = Math.max(0, brPos - 2048);
+  const searchWindowEnd = Math.min(signedPdf.length, brPos + 4096 + PLACEHOLDER_HEX_LEN);
+  const localPos = findAsciiSubarray(
+    signedPdf.subarray(searchWindowStart, searchWindowEnd),
+    contentsStartNeedle,
+  );
+  const contentsLtPos =
+    localPos >= 0
+      ? searchWindowStart + localPos
+      : findAsciiSubarray(signedPdf, contentsStartNeedle);
   if (contentsLtPos < 0) {
     throw new Error('Could not locate PDF signature Contents placeholder.');
   }

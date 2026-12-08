@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
@@ -34,15 +35,229 @@ const MIME_TYPES = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.wasm': 'application/wasm',
+  '.gz': 'application/gzip',
   '.txt': 'text/plain; charset=utf-8',
 };
 
 let mainWindow = null;
 let localServer = null;
+let usbBridgeServer = null;
+let activeTtsProc = null;
 let localServerOrigin = '';
 let rendererReady = false;
 const pendingPdfPaths = [];
 const pendingPrintJobs = new Map();
+
+const USB_BRIDGE_PORT = 47219;
+const USB_BRIDGE_ORIGIN_RE =
+  /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$|^https:\/\/(www\.)?docflowpdf\.online$|^https:\/\/[a-z0-9-]+\.(run\.app|web\.app|firebaseapp\.com)$/i;
+
+/**
+ * Exposes DocFlow's native USB DSC Token engine on loopback 127.0.0.1:47219 so
+ * https://docflowpdf.online/?mode=reader in Chrome/Edge automatically detects
+ * connected USB DSC tokens while the Desktop Reader is open.
+ */
+function startUsbBridgeLoopbackServer() {
+  if (usbBridgeServer) return;
+  const server = http.createServer(async (req, res) => {
+    const origin = String(req.headers.origin || '');
+    const allowOrigin =
+      origin && USB_BRIDGE_ORIGIN_RE.test(origin) ? origin : 'https://docflowpdf.online';
+    const corsHeaders = {
+      'Access-Control-Allow-Origin': allowOrigin,
+      Vary: 'Origin',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Access-Control-Request-Private-Network',
+      'Access-Control-Allow-Private-Network': 'true',
+      'Cache-Control': 'no-store',
+    };
+
+    const writeJson = (status, obj) => {
+      const body = Buffer.from(JSON.stringify(obj), 'utf8');
+      res.writeHead(status, {
+        ...corsHeaders,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': body.byteLength,
+      });
+      res.end(body);
+    };
+
+    try {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, corsHeaders);
+        res.end();
+        return;
+      }
+
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      if (req.method === 'GET' && reqUrl.pathname === '/status') {
+        writeJson(200, {
+          ok: true,
+          service: 'docflow-usb-bridge',
+          version: app.getVersion(),
+          platform: process.platform === 'win32' ? 'windows' : process.platform,
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && reqUrl.pathname === '/certificates') {
+        const snap = await listUsbTokenCertificates();
+        writeJson(200, snap);
+        return;
+      }
+
+      if (req.method === 'POST' && reqUrl.pathname === '/sign-raw') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 1024 * 1024) {
+            writeJson(413, { ok: false, error: 'Payload too large.' });
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const signatureB64 = await signAttrsWithUsbToken({
+          thumbprint: String(payload.thumbprint || ''),
+          attrsDerB64: String(payload.dataB64 || payload.attrsDerB64 || ''),
+          pin: String(payload.pin || ''),
+          slotId: String(payload.slotId || ''),
+          keyId: String(payload.keyId || ''),
+        });
+        writeJson(200, { ok: true, signatureB64 });
+        return;
+      }
+
+      writeJson(404, { ok: false, error: 'Not found' });
+    } catch (err) {
+      writeJson(500, {
+        ok: false,
+        error: err instanceof Error ? err.message : 'USB token bridge error',
+      });
+    }
+  });
+
+  server.on('error', () => {
+    // Port 47219 already bound by standalone USB Token Service — no-op
+    usbBridgeServer = null;
+  });
+
+  server.listen(USB_BRIDGE_PORT, '127.0.0.1', () => {
+    usbBridgeServer = server;
+  });
+}
+
+function stopNativeSpeech() {
+  if (activeTtsProc) {
+    try {
+      activeTtsProc.kill();
+    } catch {
+      // ignore kill errors
+    }
+    activeTtsProc = null;
+  }
+}
+
+function speakNativeText({ text, lang, rate = 1.0 }) {
+  stopNativeSpeech();
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return Promise.resolve({ ok: true });
+  const clampedRate = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
+  const shortLang = String(lang || 'en').toLowerCase().split(/[-_]/)[0];
+
+  if (process.platform === 'linux') {
+    const voiceMap = { te: 'te', hi: 'hi', ta: 'ta', kn: 'kn', ml: 'ml', bn: 'bn', gu: 'gu', mr: 'mr', en: 'en' };
+    const espeakVoice = voiceMap[shortLang] || 'en';
+    const wpm = Math.round(155 * clampedRate);
+    return new Promise((resolve) => {
+      const proc = spawn('espeak-ng', ['-v', espeakVoice, '-s', String(wpm), '--stdin'], {
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+      activeTtsProc = proc;
+      let errOut = '';
+      proc.stderr?.on('data', (d) => {
+        errOut += d.toString();
+      });
+      proc.on('error', () => {
+        if (activeTtsProc === proc) activeTtsProc = null;
+        resolve({
+          ok: false,
+          error: 'Install espeak-ng (sudo apt install espeak-ng) for offline Telugu, Hindi, and Tamil speech on Linux.',
+        });
+      });
+      proc.on('close', (code) => {
+        if (activeTtsProc === proc) activeTtsProc = null;
+        if (code === 0 || code === null) {
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, error: errOut.trim() || 'Offline speech synthesis failed.' });
+        }
+      });
+      try {
+        proc.stdin.write(cleanText, 'utf8');
+        proc.stdin.end();
+      } catch {
+        resolve({ ok: false, error: 'Failed to send text to espeak-ng.' });
+      }
+    });
+  }
+
+  if (process.platform === 'win32') {
+    const sapiRate = Math.max(-5, Math.min(6, Math.round((clampedRate - 1.0) * 6)));
+    const b64Text = Buffer.from(cleanText, 'utf8').toString('base64');
+    const safeLang = shortLang.replace(/[^a-z]/g, '');
+    const psScript = `
+$ErrorActionPreference = 'Stop'
+$targetLang = '${safeLang}'
+$text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64Text}'))
+Add-Type -AssemblyName System.Speech
+$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$synth.Rate = ${sapiRate}
+$matched = $null
+foreach ($v in $synth.GetInstalledVoices()) {
+  if (-not $v.Enabled) { continue }
+  $c = $v.VoiceInfo.Culture.Name.ToLower()
+  if ($c -eq $targetLang -or $c.StartsWith($targetLang + '-')) {
+    $matched = $v.VoiceInfo.Name
+    break
+  }
+}
+if (-not $matched) {
+  [Console]::Error.WriteLine('NO_OS_VOICE')
+  exit 2
+}
+$synth.SelectVoice($matched)
+$synth.Speak($text)
+`;
+    return new Promise((resolve) => {
+      const proc = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      activeTtsProc = proc;
+      let errOut = '';
+      proc.stderr?.on('data', (d) => {
+        errOut += d.toString();
+      });
+      proc.on('error', () => {
+        if (activeTtsProc === proc) activeTtsProc = null;
+        resolve({ ok: false, error: 'NO_OS_VOICE' });
+      });
+      proc.on('close', (code) => {
+        if (activeTtsProc === proc) activeTtsProc = null;
+        if (code === 0) {
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, error: errOut.trim() || 'NO_OS_VOICE' });
+        }
+      });
+    });
+  }
+
+  return Promise.resolve({ ok: false, error: 'NO_OS_VOICE' });
+}
 
 function extractPdfPathsFromArgv(argv) {
   if (!Array.isArray(argv)) return [];
@@ -869,12 +1084,21 @@ function registerIpcHandlers() {
     const signatureB64 = await signAttrsWithUsbToken(payload);
     return { ok: true, signatureB64 };
   });
+
+  ipcMain.handle('docflow:speakText', async (_event, payload) => {
+    return speakNativeText(payload || {});
+  });
+
+  ipcMain.handle('docflow:stopSpeak', async () => {
+    stopNativeSpeech();
+  });
 }
 
 app.setName('DocFlow PDF Reader');
 
 app.whenReady().then(async () => {
   await startLocalReaderServer();
+  startUsbBridgeLoopbackServer();
   registerIpcHandlers();
   buildNativeMenu();
   createMainWindow();
@@ -892,6 +1116,15 @@ app.whenReady().then(async () => {
 });
 
 app.on('will-quit', () => {
+  stopNativeSpeech();
+  if (usbBridgeServer) {
+    try {
+      usbBridgeServer.close();
+    } catch {
+      // ignore close errors
+    }
+    usbBridgeServer = null;
+  }
   if (localServer) {
     try {
       localServer.close();

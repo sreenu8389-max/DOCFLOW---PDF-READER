@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Download,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -10,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { DocFlowDocument, LayoutPage } from '../types/docflow';
+import { triggerDownload } from '../lib/pdfEngine';
 import {
   exportLayoutToDocx,
   exportLayoutToPptx,
@@ -73,6 +75,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
   const [convertingFormat, setConvertingFormat] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [savedChangeDocId, setSavedChangeDocId] = useState<string | null>(null);
 
   const detectedLangs = useMemo(
     () => detectDocumentLanguages(activeDoc?.ocrText || ''),
@@ -110,6 +113,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
         setGoogleScanUrl(result.googleDocUrl || null);
         setGoogleScanHtml(result.html || '');
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
+        setSavedChangeDocId(activeDoc.id);
       } else {
         const result = await runFreeLocalOcr(
           activeBytes,
@@ -119,6 +123,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
         );
         setLayoutPages(null);
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
+        setSavedChangeDocId(activeDoc.id);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'OCR failed.');
@@ -332,6 +337,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
                 setGoogleScanUrl(null);
                 setGoogleScanHtml('');
                 setChatHistory([]);
+                setSavedChangeDocId(null);
                 onSelectDoc(found);
               }
             }}
@@ -346,6 +352,21 @@ export const AiStudio: React.FC<AiStudioProps> = ({
               </option>
             ))}
           </select>
+          {activeDoc && activeBytes && savedChangeDocId === activeDoc.id && (
+            <button
+              type="button"
+              onClick={() =>
+                triggerDownload(
+                  activeBytes,
+                  `${activeDoc.title.replace(/\.pdf$/i, '')}.pdf`,
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download PDF
+            </button>
+          )}
         </div>
       </div>
 

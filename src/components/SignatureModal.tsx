@@ -800,12 +800,12 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                       {!usbTokens.bridgeConnected ? (
                         <>
                           <p className="leading-relaxed">
-                            Browsers sandbox USB smart-card private keys. Run the lightweight{' '}
-                            <strong>DocFlow USB Token Service</strong> (loopback{' '}
-                            <span className="font-mono text-[11px]">127.0.0.1:47219</span>, included in
-                            the Standalone Reader installer) to auto-detect plugged-in{' '}
+                            Browsers sandbox USB smart-card private keys. To auto-detect{' '}
                             <strong>ePass2003, ProxKey, Watchdata, SafeNet &amp; YubiKey</strong>{' '}
-                            certificates automatically.
+                            tokens directly on <span className="font-mono text-[11px]">docflowpdf.online</span>,
+                            either keep the <strong>DocFlow Desktop Reader</strong> app open or run the
+                            lightweight <strong>USB Token Service</strong> (loopback{' '}
+                            <span className="font-mono text-[11px]">127.0.0.1:47219</span>) below:
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
                             <button

@@ -30,6 +30,7 @@ import {
   getSelectedOcrLang,
   type OcrLanguageId,
 } from './ocrLanguages';
+import { joinIndicFragments, normalizeIndicText } from './indicTextNormalize';
 
 type Mat6 = [number, number, number, number, number, number];
 
@@ -300,7 +301,9 @@ function alignTableRowsToColumns(
           bestCol = c;
         }
       }
-      cells[bestCol] = cells[bestCol] ? `${cells[bestCol]} ${it.text}` : it.text;
+      cells[bestCol] = cells[bestCol]
+        ? normalizeIndicText(joinIndicFragments(cells[bestCol], it.text, true))
+        : normalizeIndicText(it.text);
     }
     return cells;
   });
@@ -388,7 +391,7 @@ function buildNativeLayoutBlocks(
         yPct: Math.max(0, only.y * 100),
         widthPct: Math.min(100, Math.max(20, (only.xMax - only.xMin) * 100)),
         heightPct: Math.max(3, only.h * 100),
-        text: only.items.map((it) => it.text).join('   '),
+        text: normalizeIndicText(only.items.map((it) => it.text).join('   ')),
         fontFamily: only.fontFamily,
         fontSizePt: only.items[0]?.fontSizePt || 11,
         bold: only.items[0]?.bold,
@@ -462,8 +465,9 @@ function buildNativeLayoutBlocks(
         itemYPct >= prev.yPct;
 
       if (canMergeIntoPrev && prev) {
-        const joiner = prev.text?.endsWith('-') ? '' : ' ';
-        prev.text = `${prev.text || ''}${joiner}${item.text}`;
+        prev.text = normalizeIndicText(
+          joinIndicFragments(prev.text || '', item.text, !(prev.text?.endsWith('-'))),
+        );
         prev.widthPct = Math.max(prev.widthPct, itemXPct + itemWPct - prev.xPct);
         prev.heightPct = Math.max(prev.heightPct, itemYPct + itemHPct - prev.yPct);
       } else {
@@ -474,7 +478,7 @@ function buildNativeLayoutBlocks(
           widthPct: itemWPct,
           heightPct: itemHPct,
           columnIndex: colIdx,
-          text: item.text,
+          text: normalizeIndicText(item.text),
           fontFamily: item.fontFamily,
           fontSizePt: item.fontSizePt,
           bold: item.bold,

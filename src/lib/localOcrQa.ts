@@ -12,6 +12,7 @@ import {
   makeRegionEditId,
   sampleRegionColorsFromCanvas,
 } from './pdfEngine';
+import { normalizeIndicText } from './indicTextNormalize';
 
 const STOP_WORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by', 'can', 'could',
@@ -164,7 +165,7 @@ export async function ocrCanvasToRegions(
   try {
     const worker = await getOfflineOcrWorker(lang);
     const result = await worker.recognize(canvas, {}, { text: true, blocks: true });
-    const rawText = (result?.data?.text || '').trim();
+    const rawText = normalizeIndicText((result?.data?.text || '').trim());
 
     const collectedLines: TesseractLineLike[] = [];
     if (Array.isArray(result?.data?.blocks) && result.data.blocks.length > 0) {
@@ -187,7 +188,7 @@ export async function ocrCanvasToRegions(
     for (const ln of collectedLines) {
       const segs = splitOcrLineIntoCellSegments(ln);
       for (const seg of segs) {
-        const text = seg.text.replace(/\s+/g, ' ').trim();
+        const text = normalizeIndicText(seg.text.replace(/\s+/g, ' ').trim());
         if (!text) continue;
         const x = Math.max(0, Math.min(0.95, seg.bbox.x0 / cw));
         const y = Math.max(0, Math.min(0.96, seg.bbox.y0 / ch));

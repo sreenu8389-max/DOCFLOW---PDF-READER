@@ -9,6 +9,12 @@ import {
   hasNonWinAnsiChars,
   INDIC_FONT_FALLBACK,
 } from './ocrLanguages';
+import {
+  endsWithNonTamilVirama,
+  hasIndicOrCombiningChars,
+  normalizeIndicText,
+  startsWithIndicDependentMark,
+} from './indicTextNormalize';
 import { getDocFlowNative } from '../types/docflowNative';
 
 // Served as a static asset from public/ so Vite never injects /@vite/client (which references HTMLElement) into the Web Worker.
@@ -245,6 +251,7 @@ interface ExtractedItem {
   bold: boolean;
   italic: boolean;
   order: number;
+  explicitSpaceBefore?: boolean;
 }
 
 function buildCssFontStack(
@@ -347,9 +354,20 @@ export async function extractPageTextRegions(
 
   const rawItems: ExtractedItem[] = [];
   let order = 0;
+  let pendingExplicitSpace = false;
+  let lastRawBaselineY = Number.NaN;
 
   for (const rawItem of textContent.items) {
-    if (!('str' in rawItem) || !rawItem.str || rawItem.str.trim().length === 0) continue;
+    if (!('str' in rawItem)) continue;
+    if (!rawItem.str || rawItem.str.trim().length === 0) {
+      if (rawItem.str && /[ \t\u00A0]/.test(rawItem.str)) {
+        pendingExplicitSpace = true;
+      }
+      if ('hasEOL' in rawItem && rawItem.hasEOL) {
+        pendingExplicitSpace = false;
+      }
+      continue;
+    }
     const item = rawItem;
     const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
     // tx = [a, b, c, d, e, f] in top-down viewport points at scale=1.0
@@ -358,6 +376,12 @@ export async function extractPageTextRegions(
 
     const xPt = tx[4];
     const baselineYPt = tx[5];
+    const explicitSpaceBefore =
+      pendingExplicitSpace &&
+      Number.isFinite(lastRawBaselineY) &&
+      Math.abs(baselineYPt - lastRawBaselineY) <= Math.max(4, fontSizePt * 0.65);
+    pendingExplicitSpace = Boolean('hasEOL' in item && item.hasEOL) ? false : false;
+    lastRawBaselineY = baselineYPt;
     const itemW =
       typeof item.width === 'number' && item.width > 0
         ? item.width
@@ -433,17 +457,26 @@ export async function extractPageTextRegions(
       bold,
       italic,
       order: order++,
+      explicitSpaceBefore,
     });
   }
 
   // Deduplicate occluded text painted earlier underneath a newer replacement at the exact same spot
   // (Critical for re-editing already-flattened PDFs without merging old + new text!)
+  // Skip Indic/combining glyphs so overlapping vowel signs (matras) & anusvaras are never dropped.
   const visibleItems: ExtractedItem[] = [];
   for (let i = 0; i < rawItems.length; i++) {
     const curr = rawItems[i];
+    const currHasIndic = hasIndicOrCombiningChars(curr.str);
     let occludedByLater = false;
     for (let j = i + 1; j < rawItems.length; j++) {
       const later = rawItems[j];
+      if (currHasIndic || hasIndicOrCombiningChars(later.str)) {
+        // Only deduplicate exact identical multi-character Indic runs at the same position
+        if (curr.str.trim() !== later.str.trim() || curr.str.trim().length < 2) {
+          continue;
+        }
+      }
       const yDist = Math.abs(later.baselineYPt - curr.baselineYPt);
       const yTol = Math.max(2.5, Math.min(curr.fontSizePt, later.fontSizePt) * 0.48);
       if (yDist > yTol) continue;
@@ -495,33 +528,54 @@ export async function extractPageTextRegions(
   const usedIds = new Set<string>();
 
   for (const bucket of buckets) {
-    bucket.items.sort((a, b) => a.xPt - b.xPt);
+    const bucketHasIndic = bucket.items.some((it) => hasIndicOrCombiningChars(it.str));
+    if (!bucketHasIndic) {
+      bucket.items.sort((a, b) => a.xPt - b.xPt);
+    } else {
+      // Preserve logical PDF stream order inside overlapping/adjacent Indic glyph clusters
+      // so pre-base matras (ि, ெ, ே, ை) and above/below marks stay attached to their consonant
+      bucket.items.sort((a, b) => {
+        const tol = Math.max(a.fontSizePt, b.fontSizePt) * 0.55;
+        if (Math.abs(a.xPt - b.xPt) <= tol) {
+          return a.order - b.order;
+        }
+        return a.xPt - b.xPt;
+      });
+    }
 
     // Split horizontal row into cohesive editable segments (prevent merging across columns)
     const segments: ExtractedItem[][] = [];
+    const segmentMaxEndX: number[] = [];
     for (const it of bucket.items) {
       const lastSeg = segments[segments.length - 1];
       if (!lastSeg) {
         segments.push([it]);
+        segmentMaxEndX.push(it.endXPt);
         continue;
       }
       const prev = lastSeg[lastSeg.length - 1];
-      const gap = it.xPt - prev.endXPt;
+      const prevMaxEndX = segmentMaxEndX[segmentMaxEndX.length - 1];
+      const gap = it.xPt - prevMaxEndX;
       const avgFont = (prev.fontSizePt + it.fontSizePt) / 2;
       const fontDiff = Math.abs(prev.fontSizePt - it.fontSizePt) / Math.max(1, avgFont);
+      const mustStayAttached =
+        startsWithIndicDependentMark(it.str) || endsWithNonTamilVirama(prev.str);
 
       const shouldSplit =
-        gap > avgFont * 1.35 ||
-        fontDiff > 0.18 ||
-        prev.bold !== it.bold ||
-        prev.italic !== it.italic ||
-        prev.fontFamily !== it.fontFamily ||
-        (prev.hasExactColor && it.hasExactColor && prev.colorHex !== it.colorHex);
+        !mustStayAttached &&
+        (gap > avgFont * 1.35 ||
+          fontDiff > 0.18 ||
+          prev.bold !== it.bold ||
+          prev.italic !== it.italic ||
+          prev.fontFamily !== it.fontFamily ||
+          (prev.hasExactColor && it.hasExactColor && prev.colorHex !== it.colorHex));
 
       if (shouldSplit) {
         segments.push([it]);
+        segmentMaxEndX.push(it.endXPt);
       } else {
         lastSeg.push(it);
+        segmentMaxEndX[segmentMaxEndX.length - 1] = Math.max(prevMaxEndX, it.endXPt);
       }
     }
 
@@ -529,18 +583,30 @@ export async function extractPageTextRegions(
     const builtSegments = segments
       .map((seg) => {
         const chars: Array<{ ch: string; x0: number; x1: number }> = [];
+        let runningMaxEndX = seg[0]?.endXPt ?? 0;
         for (let k = 0; k < seg.length; k++) {
           const curr = seg[k];
           if (k > 0) {
             const prev = seg[k - 1];
-            const gap = curr.xPt - prev.endXPt;
+            const gap = curr.xPt - runningMaxEndX;
             const avgFont = (prev.fontSizePt + curr.fontSizePt) / 2;
             const prevEndsSpace = chars.length > 0 && /\s/.test(chars[chars.length - 1].ch);
             const currStartsSpace = /^\s/.test(curr.str);
-            if (!prevEndsSpace && !currStartsSpace && gap > avgFont * 0.16) {
-              chars.push({ ch: ' ', x0: prev.endXPt, x1: curr.xPt });
+            const isCombinerJoin =
+              startsWithIndicDependentMark(curr.str) || endsWithNonTamilVirama(prev.str);
+            const indicPair =
+              hasIndicOrCombiningChars(prev.str) || hasIndicOrCombiningChars(curr.str);
+            const gapThreshold = indicPair ? avgFont * 0.24 : avgFont * 0.16;
+            if (
+              !isCombinerJoin &&
+              !prevEndsSpace &&
+              !currStartsSpace &&
+              (curr.explicitSpaceBefore || gap > gapThreshold)
+            ) {
+              chars.push({ ch: ' ', x0: runningMaxEndX, x1: Math.max(runningMaxEndX, curr.xPt) });
             }
           }
+          runningMaxEndX = Math.max(runningMaxEndX, curr.endXPt);
           const strLen = Math.max(1, curr.str.length);
           const spanW = Math.max(0, curr.endXPt - curr.xPt);
           const charW = spanW / strLen;
@@ -568,12 +634,19 @@ export async function extractPageTextRegions(
           collapsed.pop();
         }
 
-        const cleanedText = collapsed.map((c) => c.ch).join('');
+        const rawCleanedText = collapsed.map((c) => c.ch).join('');
+        const cleanedText = normalizeIndicText(rawCleanedText);
         if (!cleanedText) return null;
 
-        const minXPt = collapsed[0].x0;
-        const maxXPt = collapsed[collapsed.length - 1].x1;
-        const charEndsPt: number[] = [minXPt, ...collapsed.map((c) => c.x1)];
+        const minXPt = Math.min(...seg.map((s) => s.xPt));
+        const maxXPt = Math.max(...seg.map((s) => s.endXPt));
+        const charEndsPt: number[] =
+          cleanedText.length === collapsed.length
+            ? [collapsed[0].x0, ...collapsed.map((c) => c.x1)]
+            : Array.from(
+                { length: cleanedText.length + 1 },
+                (_, idx) => minXPt + ((maxXPt - minXPt) * idx) / Math.max(1, cleanedText.length),
+              );
 
         const minTopPt = Math.min(...seg.map((s) => s.topPt));
         const maxBottomPt = Math.max(...seg.map((s) => s.bottomPt));
@@ -867,7 +940,10 @@ export function computeDifferentialEdit(ann: PdfAnnotation): DifferentialEditPla
   };
 }
 
-export async function inspectPdfQuick(bytes: Uint8Array): Promise<{
+export async function inspectPdfQuick(
+  bytes: Uint8Array,
+  password?: string,
+): Promise<{
   pageCount: number;
   thumbnailDataUrl: string;
   extractedText: string;
@@ -875,7 +951,7 @@ export async function inspectPdfQuick(bytes: Uint8Array): Promise<{
 }> {
   let pdfDoc: pdfjsLib.PDFDocumentProxy;
   try {
-    pdfDoc = await loadPdfJsDocument(bytes);
+    pdfDoc = await loadPdfJsDocument(bytes, password);
   } catch (err) {
     const name = (err as { name?: string })?.name || '';
     const msg = err instanceof Error ? err.message : String(err ?? '');
@@ -1011,7 +1087,7 @@ export async function flattenAnnotationsToPdf(
   annotations: PdfAnnotation[],
   pageRotations?: Record<number, number>,
 ): Promise<Uint8Array> {
-  const pdfDoc = await PDFDocument.load(bytes);
+  const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const pages = pdfDoc.getPages();
 
   const fontCache = {
@@ -1341,8 +1417,9 @@ export async function flattenAnnotationsToPdf(
         borderWidth: 2.2,
       });
       const fontSize = Math.max(9, Math.min(24, h * 0.48));
-      page.drawText(label, {
-        x: x + Math.max(6, (w - label.length * fontSize * 0.56) / 2),
+      const safeLabel = sanitizeWinAnsiText(label).trim() || 'APPROVED';
+      page.drawText(safeLabel, {
+        x: x + Math.max(6, (w - safeLabel.length * fontSize * 0.56) / 2),
         y: yBottom + (h - fontSize * 0.72) / 2,
         size: fontSize,
         font: fontCache.Helvetica.bold,
@@ -1366,22 +1443,47 @@ export async function flattenAnnotationsToPdf(
         borderColor: rgb(border.r, border.g, border.b),
         borderWidth: 1.4,
       });
-      const noteText = sanitizeWinAnsiText((ann.text || '').trim() || 'Note');
+      const rawNoteText = (ann.text || '').trim() || 'Note';
       const fontSize = Math.max(7.5, Math.min(11, ann.fontSize || 9.5));
-      const noteLines = noteText.split('\n').slice(0, 8);
-      noteLines.forEach((line, idx) => {
-        if (!line) return;
-        const ty = ry + rh - 12 - idx * (fontSize * 1.25);
-        if (ty < ry + 4) return;
-        page.drawText(line, {
-          x: rx + 6,
-          y: ty,
-          size: fontSize,
-          font: fontCache.Helvetica.normal,
-          color: rgb(0.18, 0.14, 0.05),
-          maxWidth: Math.max(20, rw - 12),
+      if (hasNonWinAnsiChars(rawNoteText)) {
+        const noteLines = rawNoteText.split('\n').slice(0, 8);
+        const rendered = await renderUnicodeLinesToPng(
+          noteLines,
+          fontSize,
+          'Helvetica',
+          false,
+          false,
+          '#2E240D',
+          Math.max(20, rw - 12),
+        );
+        if (rendered) {
+          const embedded = await pdfDoc.embedPng(rendered.bytes);
+          const drawW = Math.min(rw - 8, rendered.widthPt);
+          const drawH = Math.min(rh - 8, rendered.heightPt);
+          page.drawImage(embedded, {
+            x: rx + 4,
+            y: ry + rh - drawH - 4,
+            width: drawW,
+            height: drawH,
+          });
+        }
+      } else {
+        const noteText = sanitizeWinAnsiText(rawNoteText);
+        const noteLines = noteText.split('\n').slice(0, 8);
+        noteLines.forEach((line, idx) => {
+          if (!line) return;
+          const ty = ry + rh - 12 - idx * (fontSize * 1.25);
+          if (ty < ry + 4) return;
+          page.drawText(line, {
+            x: rx + 6,
+            y: ty,
+            size: fontSize,
+            font: fontCache.Helvetica.normal,
+            color: rgb(0.18, 0.14, 0.05),
+            maxWidth: Math.max(20, rw - 12),
+          });
         });
-      });
+      }
     } else if ((ann.kind === 'image' || ann.kind === 'signature') && ann.imageDataUrl) {
       const { bytes: imgBytes, isPng } = dataUrlToUint8(ann.imageDataUrl);
       const embedded = isPng
@@ -1419,7 +1521,7 @@ export async function organizePdf(
   bytes: Uint8Array,
   specs: OrganizePageSpec[],
 ): Promise<Uint8Array> {
-  const src = await PDFDocument.load(bytes);
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const out = await PDFDocument.create();
   const indices = specs.map((s) => s.originalPageIndex);
   const copied = await out.copyPages(src, indices);
@@ -1436,7 +1538,7 @@ export async function splitPdf(
   bytes: Uint8Array,
   pageNumbersOneBased: number[],
 ): Promise<Uint8Array> {
-  const src = await PDFDocument.load(bytes);
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const out = await PDFDocument.create();
   const indices = pageNumbersOneBased
     .map((n) => n - 1)
@@ -1449,7 +1551,7 @@ export async function splitPdf(
 export async function mergePdfs(bytesList: Uint8Array[]): Promise<Uint8Array> {
   const out = await PDFDocument.create();
   for (const bytes of bytesList) {
-    const src = await PDFDocument.load(bytes);
+    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const copied = await out.copyPages(src, src.getPageIndices());
     copied.forEach((p) => out.addPage(p));
   }
@@ -1461,7 +1563,7 @@ export async function compressPdf(
   preset: CompressionPreset,
 ): Promise<Uint8Array> {
   if (preset === 'high') {
-    const doc = await PDFDocument.load(bytes);
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
     doc.setTitle('');
     doc.setProducer('DocFlow Web');
     doc.setCreator('DocFlow Web');
@@ -1526,21 +1628,44 @@ export async function createPdfFromScannedCanvases(dataUrls: string[]): Promise<
 }
 
 export function triggerDownload(bytes: Uint8Array | Blob, filename: string, mimeType = 'application/pdf') {
+  const safeFilename = (filename || 'document.pdf')
+    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_')
+    .trim() || 'document.pdf';
   const native = getDocFlowNative();
   if (native && mimeType === 'application/pdf') {
     void (async () => {
       const u8 = bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes;
-      await native.savePdfAs(filename, u8);
+      await native.savePdfAs(safeFilename, u8);
     })();
     return;
   }
-  const blob = bytes instanceof Blob ? bytes : new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: mimeType });
+  const blob =
+    bytes instanceof Blob
+      ? bytes
+      : new Blob(
+          [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+          { type: mimeType },
+        );
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = safeFilename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => {
+    try {
+      a.remove();
+    } catch {
+      // ignore
+    }
+  }, 250);
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }, 30_000);
 }

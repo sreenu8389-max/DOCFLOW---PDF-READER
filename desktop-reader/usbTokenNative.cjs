@@ -54,13 +54,7 @@ Add-Type -AssemblyName System.Security
 
 $readers = @()
 try {
-  $pnp = Get-CimInstance Win32_PnPEntity | Where-Object {
-    $_.Status -eq 'OK' -and (
-      $_.PNPClass -eq 'SmartCard' -or
-      $_.PNPClass -eq 'SmartCardReader' -or
-      $_.Name -match 'ePass|ProxKey|Watchdata|SafeNet|eToken|YubiKey|Smart Card|CCID|Gemalto|Feitian|Aladdin|TrustKey|USB Token'
-    )
-  }
+  $pnp = Get-CimInstance Win32_PnPEntity -Filter "Status='OK' AND (PNPClass='SmartCard' OR PNPClass='SmartCardReader')"
   foreach ($d in $pnp) {
     $readers += @{
       name = [string]$d.Name
@@ -132,7 +126,8 @@ $certs = @($certs | Sort-Object -Property @{Expression='isHardwareToken';Descend
 const WINDOWS_SIGN_PS = `
 param(
   [Parameter(Mandatory=$true)][string]$Thumbprint,
-  [Parameter(Mandatory=$true)][string]$AttrsB64
+  [Parameter(Mandatory=$true)][string]$AttrsB64,
+  [Parameter(Mandatory=$false)][string]$Pin = ''
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
@@ -147,8 +142,18 @@ try {
   $cert = $found[0]
   $data = [Convert]::FromBase64String($AttrsB64)
   $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+  if ($rsa -eq $null -and $cert.PrivateKey -ne $null) {
+    $rsa = $cert.PrivateKey
+  }
   if ($rsa -eq $null) {
     throw 'RSA private key is unavailable on this USB token.'
+  }
+  if ($Pin -and ($rsa -is [System.Security.Cryptography.RSACng])) {
+    try {
+      $pinBytes = [System.Text.Encoding]::Unicode.GetBytes($Pin + [char]0)
+      $prop = New-Object System.Security.Cryptography.CngProperty('SmartCardPin', $pinBytes, [System.Security.Cryptography.CngPropertyOptions]::None)
+      $rsa.Key.SetProperty($prop)
+    } catch {}
   }
   $sig = $rsa.SignData($data, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
   @{ ok = $true; signatureB64 = [Convert]::ToBase64String($sig) } | ConvertTo-Json -Compress
@@ -193,28 +198,28 @@ async function listWindowsUsbTokens() {
   }
 }
 
-async function signWindowsUsbToken(thumbprint, attrsDerB64) {
+async function signWindowsUsbToken(thumbprint, attrsDerB64, pin = '') {
   if (!/^[a-fA-F0-9]{20,128}$/.test(thumbprint)) {
     throw new Error('Invalid certificate thumbprint format.');
   }
   const tmpScript = path.join(os.tmpdir(), `docflow-sign-${crypto.randomBytes(6).toString('hex')}.ps1`);
   try {
     fs.writeFileSync(tmpScript, WINDOWS_SIGN_PS, 'utf8');
-    const { stdout } = await runExecFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        tmpScript,
-        '-Thumbprint',
-        thumbprint,
-        '-AttrsB64',
-        attrsDerB64,
-      ],
-      { timeout: 120000 }, // Allow user time to type hardware token PIN in Windows native prompt
-    );
+    const args = [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      tmpScript,
+      '-Thumbprint',
+      thumbprint,
+      '-AttrsB64',
+      attrsDerB64,
+    ];
+    if (pin) {
+      args.push('-Pin', pin);
+    }
+    const { stdout } = await runExecFile('powershell.exe', args, { timeout: 120000 });
     const parsed = JSON.parse(stdout.trim());
     if (!parsed.ok || !parsed.signatureB64) {
       throw new Error(parsed.error || 'USB token signing failed.');
@@ -494,7 +499,7 @@ async function signAttrsWithUsbToken(payload) {
     throw new Error('Missing signedAttrs DER payload.');
   }
   if (process.platform === 'win32') {
-    return signWindowsUsbToken(String(payload.thumbprint || ''), payload.attrsDerB64);
+    return signWindowsUsbToken(String(payload.thumbprint || ''), payload.attrsDerB64, String(payload.pin || ''));
   }
   if (process.platform === 'linux') {
     return signLinuxUsbToken(payload);

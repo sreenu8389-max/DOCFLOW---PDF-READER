@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import JSZip from 'jszip';
 import { clearDriveAccessToken } from './firebase';
 import {
   DriveAuthError,
@@ -9,7 +10,13 @@ import {
   buildLocalExecutiveSummary,
   ocrCanvasToRegions,
 } from './localOcrQa';
-import type { OcrLanguageId } from './ocrLanguages';
+import { hasIndicChars, type OcrLanguageId } from './ocrLanguages';
+import {
+  endsWithNonTamilVirama,
+  hasBrokenIndicCombining,
+  normalizeIndicText,
+  startsWithIndicDependentMark,
+} from './indicTextNormalize';
 import {
   destroyPdfProxy,
   loadPdfJsDocument,
@@ -350,8 +357,111 @@ async function exportGoogleDocText(
   const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(googleDocId)}/export?mimeType=${encodeURIComponent(mimeType)}`;
   const resp = await googleAiFetch(url, accessToken);
   await assertGoogleOk(resp, `Export ${mimeType} from Google AI Scan`);
-  const raw = await resp.text();
-  return raw.replace(/^\uFEFF/, '').trim();
+  const raw = (await resp.text()).replace(/^\uFEFF/, '').trim();
+  return mimeType === 'text/plain' ? normalizeIndicText(raw) : raw;
+}
+
+/**
+ * Post-processes a Google Docs exported .docx archive so any Indic vowel signs (matras),
+ * anusvaras, or conjuncts split within or across adjacent Word <w:t> runs are cleanly recombined.
+ */
+async function normalizeDocxIndicXml(docxBuffer: ArrayBuffer): Promise<Uint8Array> {
+  try {
+    const zip = await JSZip.loadAsync(docxBuffer);
+    const xmlTargets = Object.keys(zip.files).filter((name) =>
+      /^word\/(document|header\d*|footer\d*)\.xml$/i.test(name),
+    );
+    let modified = false;
+
+    for (const xmlPath of xmlTargets) {
+      const file = zip.file(xmlPath);
+      if (!file) continue;
+      const xmlStr = await file.async('string');
+      if (!hasIndicChars(xmlStr)) continue;
+
+      const doc = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      if (doc.querySelector('parsererror')) continue;
+
+      const paragraphs = Array.from(doc.getElementsByTagName('w:p'));
+      for (const p of paragraphs) {
+        const textNodes = Array.from(p.getElementsByTagName('w:t'));
+        if (textNodes.length === 0) continue;
+
+        // First repair combining marks split across adjacent <w:t> runs inside the same paragraph
+        for (let i = 1; i < textNodes.length; i++) {
+          const prevEl = textNodes[i - 1];
+          const currEl = textNodes[i];
+          const prevText = prevEl.textContent || '';
+          const currText = currEl.textContent || '';
+          const trimmedCurrStart = currText.replace(/^[ \t\u00A0]+/, '');
+          if (
+            trimmedCurrStart &&
+            (startsWithIndicDependentMark(trimmedCurrStart) ||
+              endsWithNonTamilVirama(prevText.replace(/[ \t\u00A0]+$/, '')))
+          ) {
+            const fixedPrev = prevText.replace(/[ \t\u00A0]+$/, '');
+            if (fixedPrev !== prevText) prevEl.textContent = fixedPrev;
+            if (trimmedCurrStart !== currText) currEl.textContent = trimmedCurrStart;
+          }
+        }
+
+        // Normalize every individual <w:t> run
+        for (const tEl of textNodes) {
+          const orig = tEl.textContent || '';
+          const fixed = normalizeIndicText(orig);
+          if (fixed !== orig) {
+            tEl.textContent = fixed;
+            if (/^\s|\s$/.test(fixed)) {
+              tEl.setAttribute('xml:space', 'preserve');
+            }
+          }
+        }
+      }
+
+      const serialized = new XMLSerializer().serializeToString(doc);
+      if (serialized !== xmlStr) {
+        zip.file(xmlPath, serialized);
+        modified = true;
+      }
+    }
+
+    if (!modified) {
+      return new Uint8Array(docxBuffer);
+    }
+    return await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  } catch {
+    return new Uint8Array(docxBuffer);
+  }
+}
+
+/**
+ * Inspects up to the first 3 pages of a PDF to check whether it contains Indic script
+ * (Telugu/Hindi/Tamil) or broken Indic combining marks in its raw PDF text stream.
+ */
+async function inspectPdfIndicProfile(
+  pdfBytes: Uint8Array,
+): Promise<{ numPages: number; hasIndic: boolean; hasBrokenIndic: boolean }> {
+  const pdfDoc = await loadPdfJsDocument(pdfBytes);
+  try {
+    const numPages = pdfDoc.numPages;
+    const sampleLimit = Math.min(numPages, 3);
+    let sample = '';
+    for (let p = 1; p <= sampleLimit; p++) {
+      const page = await pdfDoc.getPage(p);
+      const tc = await page.getTextContent();
+      sample +=
+        tc.items
+          .map((it) => ('str' in it && typeof it.str === 'string' ? it.str : ''))
+          .join('') + '\n';
+    }
+    return {
+      numPages,
+      hasIndic: hasIndicChars(sample),
+      hasBrokenIndic: hasBrokenIndicCombining(sample),
+    };
+  } finally {
+    await destroyPdfProxy(pdfDoc);
+  }
 }
 
 export async function exportGoogleScanDocToDocx(
@@ -364,8 +474,13 @@ export async function exportGoogleScanDocToDocx(
   const resp = await googleAiFetch(url, accessToken);
   await assertGoogleOk(resp, 'Export Word (.docx) from Google Account AI');
   const buf = await resp.arrayBuffer();
+  const normalizedBytes = await normalizeDocxIndicXml(buf);
   const base = sanitizeScanTitle(title);
-  triggerDownload(new Uint8Array(buf), `${base}.docx`);
+  triggerDownload(
+    normalizedBytes,
+    `${base}.docx`,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  );
 }
 
 export interface GoogleImageOcrResult extends GoogleAiScanDocRef {
@@ -416,7 +531,21 @@ export async function runGoogleAccountPdfOcr(
   let googleDocId: string | undefined;
   let googleDocUrl: string | undefined;
 
-  if (pdfBytes.byteLength <= GOOGLE_DIRECT_PDF_LIMIT_BYTES) {
+  let useRenderedImageVisionOcr = pdfBytes.byteLength > GOOGLE_DIRECT_PDF_LIMIT_BYTES;
+  if (!useRenderedImageVisionOcr) {
+    try {
+      const profile = await inspectPdfIndicProfile(pdfBytes);
+      // Google Drive's direct PDF importer copies raw broken PDF glyph streams for Indic scripts;
+      // rendering pages as crisp 2x images triggers Google's neural Vision OCR with proper combining!
+      if ((profile.hasIndic || profile.hasBrokenIndic) && profile.numPages <= 12) {
+        useRenderedImageVisionOcr = true;
+      }
+    } catch {
+      // fall back to direct PDF upload
+    }
+  }
+
+  if (!useRenderedImageVisionOcr) {
     onProgress?.('Scanning PDF with your Google Account AI...');
     const docRef = await convertBytesToGoogleOcrDoc(
       accessToken,
@@ -432,18 +561,19 @@ export async function runGoogleAccountPdfOcr(
       exportGoogleDocText(accessToken, docRef.googleDocId, 'text/plain'),
       exportGoogleDocText(accessToken, docRef.googleDocId, 'text/html'),
     ]);
-    fullText = plain;
+    fullText = normalizeIndicText(plain);
     html = exportedHtml;
   } else {
-    // Large PDF (> 10 MB): render pages to crisp JPEGs and OCR via user's Google account
+    // Render pages to crisp 2x JPEGs and run Google's neural Vision OCR so Telugu/Hindi/Tamil
+    // vowels and consonants combine cleanly without raw PDF glyph corruption
     const pdfDoc = await loadPdfJsDocument(pdfBytes);
     try {
       const limit = Math.min(pdfDoc.numPages, 12);
       const chunks: string[] = [];
       for (let p = 1; p <= limit; p++) {
-        onProgress?.(`Google Account AI scanning page ${p}/${limit}...`);
+        onProgress?.(`Google Account AI Vision OCR scanning page ${p}/${limit}...`);
         const page = await pdfDoc.getPage(p);
-        const vp = page.getViewport({ scale: 1.5 });
+        const vp = page.getViewport({ scale: 2.0 });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
@@ -452,7 +582,7 @@ export async function runGoogleAccountPdfOcr(
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
         const res = await runGoogleAccountImageOcr(
           accessToken,
           dataUrl,
@@ -463,7 +593,7 @@ export async function runGoogleAccountPdfOcr(
           googleDocId = res.googleDocId;
           googleDocUrl = res.googleDocUrl;
         }
-        chunks.push(`--- Page ${p} ---\n${res.text}`);
+        chunks.push(limit > 1 ? `--- Page ${p} ---\n${normalizeIndicText(res.text)}` : normalizeIndicText(res.text));
       }
       fullText = chunks.join('\n\n');
     } finally {
@@ -512,6 +642,40 @@ export async function exportPdfToWordWithGoogleAccount(
   if (pdfBytes.byteLength > GOOGLE_DIRECT_PDF_LIMIT_BYTES) {
     throw new Error('PDF exceeds 10 MB Google Drive single-file OCR limit; falling back to local Word export.');
   }
+
+  // For Indic PDFs (Telugu/Hindi/Tamil), render crisp page images for Google's neural Vision OCR
+  // so broken PDF font/matra streams never corrupt vowel/consonant combining in the exported Word file.
+  let indicImageRoute = false;
+  let totalPages = 1;
+  try {
+    const profile = await inspectPdfIndicProfile(pdfBytes);
+    totalPages = profile.numPages;
+    if ((profile.hasIndic || profile.hasBrokenIndic) && profile.numPages <= 12) {
+      indicImageRoute = true;
+    }
+  } catch {
+    indicImageRoute = false;
+  }
+
+  if (indicImageRoute) {
+    const scanned = await runGoogleAccountPdfOcr(
+      accessToken,
+      pdfBytes,
+      lang,
+      title,
+      totalPages,
+      onProgress,
+    );
+    const pages = parseGoogleHtmlToLayoutPages(scanned.html, scanned.fullText);
+    const { exportLayoutToDocx } = await import('./officeConverter');
+    onProgress?.('Building normalized Indic Word (.docx)...');
+    await exportLayoutToDocx(pages, title);
+    return {
+      googleDocId: scanned.googleDocId || '',
+      googleDocUrl: scanned.googleDocUrl || '',
+    };
+  }
+
   onProgress?.('Converting PDF with your Google Account AI...');
   const docRef = await convertBytesToGoogleOcrDoc(
     accessToken,
@@ -555,7 +719,7 @@ export function parseGoogleHtmlToLayoutPages(
           const rows: string[][] = [];
           el.querySelectorAll('tr').forEach((tr) => {
             const cells = Array.from(tr.querySelectorAll('th, td')).map((td) =>
-              (td.textContent || '').replace(/\s+/g, ' ').trim(),
+              normalizeIndicText((td.textContent || '').replace(/\s+/g, ' ').trim()),
             );
             if (cells.some((c) => c.length > 0)) {
               rows.push(cells);
@@ -586,7 +750,7 @@ export function parseGoogleHtmlToLayoutPages(
           continue;
         }
 
-        const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const text = normalizeIndicText((el.textContent || '').replace(/\s+/g, ' ').trim());
         if (!text) continue;
 
         const isHeading = tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4';
@@ -612,11 +776,11 @@ export function parseGoogleHtmlToLayoutPages(
 
   // Fallback to plain text lines if HTML had no parseable elements
   if (blocks.length === 0 && fallbackText.trim()) {
-    const paragraphs = fallbackText
+    const paragraphs = normalizeIndicText(fallbackText)
       .replace(/\r/g, '')
-      .split(/\n{2,}/)
-      .map((p) => p.replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
+      .split(/\n+/)
+      .map((p) => normalizeIndicText(p.replace(/\s+/g, ' ').trim()))
+      .filter((p) => p.length > 0 && !/^---\s*Page\s+\d+\s*---$/i.test(p));
     for (let i = 0; i < paragraphs.length; i++) {
       const text = paragraphs[i];
       const isHeading = i === 0 && text.length < 90;

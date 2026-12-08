@@ -55,3 +55,49 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(15, 23, 42, 0.3);
 }
+
+#docflow-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body.docflow-printing > *:not(#docflow-print-root) {
+    display: none !important;
+  }
+
+  body.docflow-printing > #docflow-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  #docflow-print-root img.docflow-print-page {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  #docflow-print-root img.docflow-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
+

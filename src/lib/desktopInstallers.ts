@@ -167,13 +167,14 @@ function windowsUsbBridgePs1Content(): string {
     '',
     'function Set-CorsHeaders($ctx) {',
     '  $origin = $ctx.Request.Headers["Origin"]',
-    '  if ($origin -and ($origin -match "^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?docflowpdf\\.online$|^https://[a-z0-9-]+\\.run\\.app$")) {',
+    '  if ($origin -and ($origin -match "^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?docflowpdf\\.online$|^https://[a-z0-9-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$")) {',
     '    $ctx.Response.Headers["Access-Control-Allow-Origin"] = $origin',
     '  } else {',
     '    $ctx.Response.Headers["Access-Control-Allow-Origin"] = "https://docflowpdf.online"',
     '  }',
+    '  $ctx.Response.Headers["Vary"] = "Origin"',
     '  $ctx.Response.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"',
-    '  $ctx.Response.Headers["Access-Control-Allow-Headers"] = "Content-Type"',
+    '  $ctx.Response.Headers["Access-Control-Allow-Headers"] = "Content-Type, Access-Control-Request-Private-Network"',
     '  $ctx.Response.Headers["Access-Control-Allow-Private-Network"] = "true"',
     '  $ctx.Response.Headers["Cache-Control"] = "no-store"',
     '}',
@@ -189,20 +190,15 @@ function windowsUsbBridgePs1Content(): string {
     '}',
     '',
     'function Get-UsbTokenSnapshot {',
-    '  $readers = @()',
+    '  $readers = New-Object System.Collections.ArrayList',
     '  try {',
-    '    $pnp = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object {',
-    '      ($_.Status -eq "OK") -and (',
-    '        $_.PNPClass -eq "SmartCardReader" -or $_.PNPClass -eq "SmartCard" -or',
-    '        $_.Name -match "ePass|ProxKey|Watchdata|SafeNet|eToken|YubiKey|Gemalto|Smart Card|CCID|TrustKey|Moser Baer|HyperPKI|Aladdin"',
-    '      )',
-    '    }',
+    '    $pnp = Get-CimInstance Win32_PnPEntity -Filter "Status=\'OK\' AND (PNPClass=\'SmartCard\' OR PNPClass=\'SmartCardReader\')" -ErrorAction SilentlyContinue',
     '    foreach ($d in $pnp) {',
-    '      $readers += @{ name = [string]$d.Name; vendor = [string]$d.Manufacturer }',
+    '      [void]$readers.Add(@{ name = [string]$d.Name; vendor = [string]$d.Manufacturer })',
     '    }',
     '  } catch {}',
     '',
-    '  $certs = @()',
+    '  $certs = New-Object System.Collections.ArrayList',
     '  $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("My", "CurrentUser")',
     '  try {',
     '    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)',
@@ -236,7 +232,7 @@ function windowsUsbBridgePs1Content(): string {
     '      if (-not $cn) { $cn = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }',
     '      $issuerCn = Parse-DnField $c.Issuer "CN"',
     '      if (-not $issuerCn) { $issuerCn = $c.Issuer }',
-    '      $certs += @{',
+    '      [void]$certs.Add(@{',
     '        thumbprint = [string]$c.Thumbprint',
     '        commonName = [string]$cn',
     '        email = (Parse-DnField $c.Subject "E")',
@@ -251,12 +247,12 @@ function windowsUsbBridgePs1Content(): string {
     '        providerName = $providerName',
     '        isHardwareToken = [bool]$isHw',
     '        certDerB64 = [Convert]::ToBase64String($c.RawData)',
-    '      }',
+    '      })',
     '    }',
     '  } finally {',
     '    $store.Close()',
     '  }',
-    '  return @{ ok = $true; certificates = $certs; usbReaders = $readers }',
+    '  return @{ ok = $true; certificates = @($certs); usbReaders = @($readers) }',
     '}',
     '',
     'while ($Listener.IsListening) {',
@@ -273,7 +269,7 @@ function windowsUsbBridgePs1Content(): string {
     '    }',
     '',
     '    if ($method -eq "GET" -and $path -eq "/status") {',
-    '      Write-Json $ctx @{ ok = $true; service = "docflow-usb-bridge"; version = "1.0.0"; platform = "windows" }',
+    '      Write-Json $ctx @{ ok = $true; service = "docflow-usb-bridge"; version = "1.1.0"; platform = "windows" }',
     '      continue',
     '    }',
     '',
@@ -289,7 +285,8 @@ function windowsUsbBridgePs1Content(): string {
     '      $reader.Close()',
     '      $payload = $rawBody | ConvertFrom-Json',
     '      $thumb = [string]$payload.thumbprint',
-    '      $dataBytes = [Convert]::FromBase64String([string]$payload.dataB64)',
+    '      $rawB64 = if ($payload.dataB64) { [string]$payload.dataB64 } else { [string]$payload.attrsDerB64 }',
+    '      $dataBytes = [Convert]::FromBase64String($rawB64)',
     '      $pin = [string]$payload.pin',
     '',
     '      $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("My", "CurrentUser")',
@@ -302,6 +299,9 @@ function windowsUsbBridgePs1Content(): string {
     '        }',
     '        $cert = $found[0]',
     '        $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)',
+    '        if (-not $rsa -and $cert.PrivateKey) {',
+    '          $rsa = $cert.PrivateKey',
+    '        }',
     '        if (-not $rsa) {',
     '          Write-Json $ctx @{ ok = $false; error = "No RSA private key available on this USB token certificate." } 400',
     '          continue',
@@ -518,16 +518,20 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALLOWED_ORIGIN_RE = re.compile(
-    r"^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?docflowpdf\\.online$|^https://[a-z0-9-]+\\.run\\.app$"
+    r"^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?docflowpdf\\.online$|^https://[a-z0-9-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$"
 )
 
 PKCS11_CANDIDATES = [
     "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so",
+    "/usr/lib/x86_64-linux-gnu/pkcs11/opensc-pkcs11.so",
     "/usr/lib/aarch64-linux-gnu/opensc-pkcs11.so",
     "/usr/lib64/opensc-pkcs11.so",
     "/usr/lib/opensc-pkcs11.so",
     "/usr/lib/libeToken.so",
+    "/usr/lib64/libeToken.so",
     "/usr/lib/WatchData/ProxKey/lib/libwdpkcs_SignatureP11.so",
+    "/usr/lib/WatchData/ProxKey/lib/libwdpkcs.so",
+    "/usr/lib/libwdpkcs.so",
     "/usr/lib/libcastle.so.1.0.0",
     "/usr/lib/x86_64-linux-gnu/p11-kit-proxy.so",
     "/usr/lib64/p11-kit-proxy.so",
@@ -654,8 +658,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
         else:
             self.send_header("Access-Control-Allow-Origin", "https://docflowpdf.online")
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Access-Control-Request-Private-Network")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Cache-Control", "no-store")
 
@@ -675,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/status":
-            self._json({"ok": True, "service": "docflow-usb-bridge", "version": "1.0.0", "platform": "linux"})
+            self._json({"ok": True, "service": "docflow-usb-bridge", "version": "1.1.0", "platform": "linux"})
         elif self.path == "/certificates":
             self._json(list_usb_tokens_and_certs())
         else:
@@ -688,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            data_bytes = base64.b64decode(payload.get("dataB64", ""))
+            data_bytes = base64.b64decode(payload.get("dataB64") or payload.get("attrsDerB64") or "")
             pin = payload.get("pin", "")
             slot_spec = payload.get("slotId", "")
             key_id = payload.get("keyId", "")

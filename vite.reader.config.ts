@@ -108,10 +108,10 @@ export default defineConfig(() => {
             '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "workflowpdf.online"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://workflowpdf.online"\n!macroend\n',
           );
 
-          // Only remove unreferenced static public files (OCR traineddata packs & web-only assets).
-          // NEVER delete any JS/CSS chunk emitted by Vite in assets/.
+          // Keep offline OCR traineddata (ocr/) and offline Indic TTS WASM (tts/) so standalone
+          // desktop reader reads native and scanned Telugu/Hindi/Tamil PDFs 100% offline.
+          // Only prune web-only SEO/ads assets.
           for (const rel of [
-            'ocr',
             'og-card.jpg',
             'ads.txt',
             'robots.txt',

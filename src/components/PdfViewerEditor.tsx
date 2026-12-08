@@ -29,7 +29,9 @@ import {
   Move,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Printer,
   Redo2,
@@ -40,6 +42,7 @@ import {
   Shapes,
   ShieldCheck,
   Sparkles,
+  Square,
   Stamp,
   Trash2,
   Type,
@@ -81,6 +84,21 @@ import {
   detectDocumentLanguages,
   useOcrLanguage,
 } from '../lib/ocrLanguages';
+import {
+  DocFlowSpeechController,
+  SPEECH_LANGUAGE_OPTIONS,
+  SPEECH_SPEED_OPTIONS,
+  getLangDisplayName,
+  getSavedSpeechLang,
+  getSavedSpeechRate,
+  loadSpeechVoices,
+  saveSpeechLang,
+  saveSpeechRate,
+  textNeedsIndicOcr,
+  voiceMatchesLang,
+  type SpeechLangCode,
+  type SpeechProgressState,
+} from '../lib/speechReader';
 import { getDriveAccessToken } from '../lib/firebase';
 import {
   detectEditableRegionsWithGoogleAccount,
@@ -1893,8 +1911,32 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pageTextCacheRef = useRef<Record<number, string>>({});
 
-  // Offline Read Aloud (Web Speech API TTS) state
-  const [isReadingAloud, setIsReadingAloud] = useState(false);
+  // Multi-language Read Aloud (Telugu, Hindi, Tamil, English — Online & Offline) + Speed Controls
+  const [showReadAloudBar, setShowReadAloudBar] = useState(false);
+  const [speechRate, setSpeechRate] = useState<number>(() => getSavedSpeechRate());
+  const [speechLang, setSpeechLang] = useState<SpeechLangCode>(() => getSavedSpeechLang());
+  const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
+  const [speechOcrBusy, setSpeechOcrBusy] = useState(false);
+  const [speechState, setSpeechState] = useState<SpeechProgressState>({
+    status: 'idle',
+    chunkIndex: 0,
+    totalChunks: 0,
+    activeLang: '',
+    activeVoiceName: '',
+    warning: '',
+  });
+  const isReadingAloud = speechState.status === 'speaking' || speechState.status === 'paused';
+  const speechControllerRef = useRef<DocFlowSpeechController | null>(null);
+  const ocrPageTextCacheRef = useRef<Record<string, string>>({});
+
+  // In-app Print Preview modal state for reliable online browser printing
+  const [printPreview, setPrintPreview] = useState<{
+    title: string;
+    pages: string[];
+    pdfBytes: Uint8Array;
+  } | null>(null);
+  const [savingError, setSavingError] = useState<string>('');
 
   const [containerWidth, setContainerWidth] = useState(800);
 
@@ -2035,10 +2077,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     setSearchMatches([]);
     setActiveMatchIdx(0);
     pageTextCacheRef.current = {};
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsReadingAloud(false);
+    speechControllerRef.current?.stop();
   }, [docItem?.id]);
 
   useEffect(() => {
@@ -2464,55 +2503,177 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }));
   }, [currentPage]);
 
-  // Offline Read Aloud (Web Speech API) for the current page
-  const handleToggleReadAloud = useCallback(async () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setSavingStatus('Read Aloud is not supported on this device.');
-      setTimeout(() => setSavingStatus(''), 2500);
-      return;
-    }
-    if (isReadingAloud) {
-      window.speechSynthesis.cancel();
-      setIsReadingAloud(false);
-      return;
-    }
-    if (!pdfDoc) return;
-    try {
-      let text = pageTextCacheRef.current[currentPage];
-      if (text === undefined) {
-        const page = await pdfDoc.getPage(currentPage);
-        const tc = await page.getTextContent();
-        text = tc.items
-          .map((it) => ('str' in it ? it.str : ''))
-          .join(' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        pageTextCacheRef.current[currentPage] = text;
-      }
-      if (!text) {
-        setSavingStatus('No readable text found on this page.');
-        setTimeout(() => setSavingStatus(''), 2500);
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.rate = 1.0;
-      utter.onend = () => setIsReadingAloud(false);
-      utter.onerror = () => setIsReadingAloud(false);
-      setIsReadingAloud(true);
-      window.speechSynthesis.speak(utter);
-    } catch {
-      setIsReadingAloud(false);
-    }
-  }, [isReadingAloud, pdfDoc, currentPage]);
-
+  // Initialize multi-language Speech Controller and load browser/OS speech voices
   useEffect(() => {
-    return () => {
+    const ctrl = new DocFlowSpeechController((nextState) => {
+      setSpeechState(nextState);
+    });
+    speechControllerRef.current = ctrl;
+
+    let active = true;
+    const syncVoices = async () => {
+      const list = await loadSpeechVoices();
+      if (active) setSpeechVoices(list);
+    };
+    void syncVoices();
+
+    const onVoicesChanged = () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+        setSpeechVoices(window.speechSynthesis.getVoices());
+      }
+    };
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', onVoicesChanged);
+    }
+
+    return () => {
+      active = false;
+      ctrl.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', onVoicesChanged);
       }
     };
   }, []);
+
+  // Reset OCR speech cache when switching documents
+  useEffect(() => {
+    ocrPageTextCacheRef.current = {};
+    speechControllerRef.current?.stop();
+  }, [docItem?.id]);
+
+  // Extract readable text for the current page, automatically falling back to offline
+  // Tesseract OCR (Telugu / Hindi / Tamil / English) for scanned or legacy-font Indic PDFs
+  const extractPageTextForSpeech = useCallback(
+    async (pageNum: number, lang: SpeechLangCode, forceOcr = false): Promise<string> => {
+      if (!pdfDoc) return '';
+      let nativeText = pageTextCacheRef.current[pageNum];
+      if (nativeText === undefined) {
+        const page = await pdfDoc.getPage(pageNum);
+        const { lines } = await extractPageTextRegions(page, pageNum);
+        nativeText = lines.join('\n').trim();
+        pageTextCacheRef.current[pageNum] = nativeText;
+      }
+
+      const shouldOcr = forceOcr || textNeedsIndicOcr(nativeText, lang);
+      if (!shouldOcr) return nativeText;
+
+      const langOpt =
+        SPEECH_LANGUAGE_OPTIONS.find((o) => o.code === lang) || SPEECH_LANGUAGE_OPTIONS[0];
+      const ocrKey = `${pageNum}_${langOpt.ocrLang}`;
+      const cachedOcr = ocrPageTextCacheRef.current[ocrKey];
+      if (cachedOcr) return cachedOcr;
+
+      setSpeechOcrBusy(true);
+      setSavingStatus(`Extracting ${langOpt.shortLabel} text via offline OCR...`);
+      try {
+        const page = await pdfDoc.getPage(pageNum);
+        const rotDelta = pageRotations[pageNum] || 0;
+        const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
+        const vp = page.getViewport({ scale: 2.0, rotation: effRot });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return nativeText;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+
+        const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp.height / 2, langOpt.ocrLang);
+        const ocrText = (ocrResult.text || '').replace(/\s+/g, ' ').trim();
+        if (ocrText) {
+          ocrPageTextCacheRef.current[ocrKey] = ocrText;
+          return ocrText;
+        }
+        return nativeText;
+      } catch {
+        return nativeText;
+      } finally {
+        setSpeechOcrBusy(false);
+        setSavingStatus('');
+      }
+    },
+    [pdfDoc, pageRotations],
+  );
+
+  const startReadingCurrentPage = useCallback(
+    async (opts?: { forceOcr?: boolean; langOverride?: SpeechLangCode; rateOverride?: number; voiceOverride?: string }) => {
+      if (!pdfDoc) return;
+      const targetLang = opts?.langOverride ?? speechLang;
+      const targetRate = opts?.rateOverride ?? speechRate;
+      const targetVoice = opts?.voiceOverride ?? selectedVoiceURI;
+      setShowReadAloudBar(true);
+
+      const text = await extractPageTextForSpeech(currentPage, targetLang, Boolean(opts?.forceOcr));
+      if (!text) {
+        setSpeechState({
+          status: 'idle',
+          chunkIndex: 0,
+          totalChunks: 0,
+          activeLang: targetLang === 'auto' ? '' : targetLang,
+          activeVoiceName: '',
+          warning: 'No readable text found on this page. Try OCR Read for scanned Telugu, Hindi, or Tamil pages.',
+        });
+        return;
+      }
+
+      await speechControllerRef.current?.start({
+        text,
+        rate: targetRate,
+        lang: targetLang,
+        preferredVoiceURI: targetVoice,
+      });
+    },
+    [pdfDoc, currentPage, speechLang, speechRate, selectedVoiceURI, extractPageTextForSpeech],
+  );
+
+  const handleToggleReadAloud = useCallback(async () => {
+    if (isReadingAloud) {
+      speechControllerRef.current?.stop();
+      return;
+    }
+    setShowReadAloudBar(true);
+    await startReadingCurrentPage();
+  }, [isReadingAloud, startReadingCurrentPage]);
+
+  const handleSpeechRateChange = useCallback((nextRate: number) => {
+    setSpeechRate(nextRate);
+    saveSpeechRate(nextRate);
+    speechControllerRef.current?.setRate(nextRate);
+  }, []);
+
+  const handleSpeechLangChange = useCallback(
+    (nextLang: SpeechLangCode) => {
+      setSpeechLang(nextLang);
+      saveSpeechLang(nextLang);
+      setSelectedVoiceURI('');
+      if (isReadingAloud) {
+        void startReadingCurrentPage({ langOverride: nextLang, voiceOverride: '' });
+      }
+    },
+    [isReadingAloud, startReadingCurrentPage],
+  );
+
+  const handleSpeechVoiceChange = useCallback(
+    (uri: string) => {
+      setSelectedVoiceURI(uri);
+      if (isReadingAloud) {
+        speechControllerRef.current?.setLanguage(speechLang, uri);
+      }
+    },
+    [isReadingAloud, speechLang],
+  );
+
+  const filteredSpeechVoices = useMemo(() => {
+    if (speechLang === 'auto') {
+      // Show Telugu, Hindi, Tamil, and English voices first for quick picking
+      const priority = speechVoices.filter((v) =>
+        ['te-IN', 'hi-IN', 'ta-IN', 'en-IN'].some((code) => voiceMatchesLang(v, code)),
+      );
+      return priority.length > 0 ? priority : speechVoices;
+    }
+    return speechVoices.filter((v) => voiceMatchesLang(v, speechLang));
+  }, [speechVoices, speechLang]);
 
   // Export current page as crisp high-DPI PNG image
   const handleExportCurrentPagePng = useCallback(async () => {
@@ -2727,9 +2888,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       result = await flattenAnnotationsToPdf(result, hydrated, hasRotations ? pageRotations : undefined);
     }
     if (pendingCertRequest && certPlacedPage !== null) {
-      if (pendingCertRequest.usbTokenMeta) {
-        const meta = pendingCertRequest.usbTokenMeta;
-        result = await signPdfWithCertificate(result, pendingCertRequest, (signedAttrsDer) =>
+      const requestWithPage: CertificateSigningRequest = {
+        ...pendingCertRequest,
+        pageNumber: certPlacedPage,
+      };
+      if (requestWithPage.usbTokenMeta) {
+        const meta = requestWithPage.usbTokenMeta;
+        result = await signPdfWithCertificate(result, requestWithPage, (signedAttrsDer) =>
           signAttrsWithUsbTokenBridge({
             thumbprint: meta.thumbprint,
             dataToSign: signedAttrsDer,
@@ -2739,7 +2904,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           }),
         );
       } else {
-        result = await signPdfWithCertificate(result, pendingCertRequest);
+        result = await signPdfWithCertificate(result, requestWithPage);
       }
     }
     return result;
@@ -2748,15 +2913,23 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const handleSaveDraft = async () => {
     if (!docItem) return;
     setEditingAnnId(null);
+    setSavingError('');
     setSavingStatus('Saving editable draft...');
-    await onSaveDraftAnnotations(docItem.id, getHydratedAnnotations());
-    setSavingStatus('Editable draft saved');
-    setTimeout(() => setSavingStatus(''), 2500);
+    try {
+      await onSaveDraftAnnotations(docItem.id, getHydratedAnnotations());
+      setSavingStatus('Editable draft saved');
+      setTimeout(() => setSavingStatus(''), 2500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save draft.';
+      setSavingStatus('');
+      setSavingError(msg);
+    }
   };
 
   const handleFlattenAndDownload = async () => {
     if (!docItem || !pdfBytes) return;
     setEditingAnnId(null);
+    setSavingError('');
     setSavingStatus(
       pendingCertRequest && certPlacedPage !== null
         ? 'Signing & exporting PDF...'
@@ -2773,22 +2946,29 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           ? 'Downloaded certificate-signed PDF'
           : 'Downloaded PDF',
       );
-      setTimeout(() => setSavingStatus(''), 2800);
+      setTimeout(() => setSavingStatus(''), 3000);
     } catch (err) {
-      setSavingStatus(err instanceof Error ? err.message : 'Unable to export PDF.');
+      const msg = err instanceof Error ? err.message : 'Unable to export PDF.';
+      setSavingStatus('');
+      setSavingError(msg);
     }
   };
 
   const handleFlattenAndSaveToLibrary = async () => {
     if (!docItem || !pdfBytes) return;
     setEditingAnnId(null);
+    setSavingError('');
     setSavingStatus(
       pendingCertRequest && certPlacedPage !== null
         ? 'Embedding certificate signature...'
-        : 'Saving changes to document...',
+        : 'Saving changes locally...',
     );
     try {
       const baked = await buildFinalPdfBytes();
+      const native = getDocFlowNative();
+      if (native && nativeFilePath && native.savePdfDirect) {
+        await native.savePdfDirect(nativeFilePath, baked);
+      }
       await onSaveFlattenedPdf(docItem.id, baked);
       setAnnotations([]);
       setUndoStack([]);
@@ -2797,10 +2977,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setPendingCertRequest(null);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
-      setSavingStatus('Saved permanently');
-      setTimeout(() => setSavingStatus(''), 2500);
+      setSavingStatus(native && nativeFilePath ? 'Saved to disk' : 'Saved locally');
+      setTimeout(() => setSavingStatus(''), 3000);
     } catch (err) {
-      setSavingStatus(err instanceof Error ? err.message : 'Unable to save PDF.');
+      const msg = err instanceof Error ? err.message : 'Unable to save PDF.';
+      setSavingStatus('');
+      setSavingError(msg);
     }
   };
 
@@ -2897,17 +3079,86 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     handleSaveAsNative,
   ]);
 
+  const triggerBrowserPrintNow = useCallback((pages: string[]) => {
+    if (typeof document === 'undefined' || pages.length === 0) return;
+    let printRoot = document.getElementById('docflow-print-root');
+    if (!printRoot) {
+      printRoot = document.createElement('div');
+      printRoot.id = 'docflow-print-root';
+      document.body.appendChild(printRoot);
+    }
+    printRoot.innerHTML = '';
+    const imgElements: HTMLImageElement[] = [];
+    pages.forEach((src, idx) => {
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = `Page ${idx + 1}`;
+      img.className = 'docflow-print-page';
+      printRoot!.appendChild(img);
+      imgElements.push(img);
+    });
+
+    const cleanupPrintClass = () => {
+      document.body.classList.remove('docflow-printing');
+      window.removeEventListener('afterprint', cleanupPrintClass);
+    };
+    document.body.classList.add('docflow-printing');
+    window.addEventListener('afterprint', cleanupPrintClass);
+
+    void Promise.all(
+      imgElements.map((img) =>
+        img.complete
+          ? img.decode?.().catch(() => {}) ?? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              img.onload = () => resolve();
+              img.onerror = () => resolve();
+            }),
+      ),
+    ).finally(() => {
+      try {
+        window.print();
+      } catch {
+        // User can retry via Print Now button in Print Preview modal
+      }
+      // Fallback cleanup in browsers that don't fire afterprint reliably
+      setTimeout(cleanupPrintClass, 4000);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.body.classList.remove('docflow-printing');
+        const pr = document.getElementById('docflow-print-root');
+        if (pr) pr.innerHTML = '';
+      }
+    };
+  }, []);
+
   const handlePrintPdf = useCallback(async () => {
     if (!pdfBytes) return;
+    setSavingError('');
     setSavingStatus('Preparing pages for print...');
     try {
-      const finalBytes = await buildFinalPdfBytes();
+      let finalBytes: Uint8Array = pdfBytes;
+      let usedFallbackOriginal = false;
+      try {
+        finalBytes = await buildFinalPdfBytes();
+      } catch {
+        // Gracefully fall back to original loaded PDF bytes so printing still works on restricted/unsigned docs
+        finalBytes = pdfBytes;
+        usedFallbackOriginal = true;
+      }
+
       const printDoc = await loadPdfJsDocument(finalBytes, pdfPassword || undefined);
       const pageImgs: string[] = [];
+      const renderScale = printDoc.numPages > 25 ? 1.35 : 1.7;
       try {
         for (let p = 1; p <= printDoc.numPages; p++) {
           const page = await printDoc.getPage(p);
-          const vp = page.getViewport({ scale: 1.8 });
+          const rotDelta = usedFallbackOriginal ? pageRotations[p] || 0 : 0;
+          const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
+          const vp = page.getViewport({ scale: renderScale, rotation: effRot });
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.floor(vp.width));
           canvas.height = Math.max(1, Math.floor(vp.height));
@@ -2916,7 +3167,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
-            pageImgs.push(canvas.toDataURL('image/jpeg', 0.92));
+            pageImgs.push(canvas.toDataURL('image/jpeg', 0.9));
           }
         }
       } finally {
@@ -2924,8 +3175,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       }
 
       if (pageImgs.length === 0) {
-        setSavingStatus('No printable pages found.');
-        setTimeout(() => setSavingStatus(''), 2500);
+        setSavingStatus('');
+        setSavingError('No printable pages found.');
         return;
       }
 
@@ -2948,60 +3199,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         return;
       }
 
-      // Online browser print via HTML srcdoc iframe (reliable across Chrome, Edge, Firefox, Safari)
-      const iframe = document.createElement('iframe');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '1px';
-      iframe.style.height = '1px';
-      iframe.style.opacity = '0';
-      iframe.style.border = '0';
-      iframe.srcdoc = html;
-
-      const cleanup = () => {
-        try {
-          iframe.remove();
-        } catch {
-          // ignore
-        }
-      };
-
-      iframe.onload = () => {
-        const win = iframe.contentWindow;
-        if (!win) {
-          cleanup();
-          return;
-        }
-        const imgs = Array.from(win.document.images);
-        Promise.all(
-          imgs.map((img) =>
-            img.complete
-              ? img.decode?.().catch(() => {}) ?? Promise.resolve()
-              : new Promise<void>((resolve) => {
-                  img.onload = () => resolve();
-                  img.onerror = () => resolve();
-                }),
-          ),
-        ).finally(() => {
-          setTimeout(() => {
-            try {
-              win.focus();
-              win.print();
-            } catch {
-              // ignore print fallback error
-            }
-            setTimeout(cleanup, 60_000);
-          }, 100);
-        });
-      };
-
-      document.body.appendChild(iframe);
+      // Online browser print: open visible Print Preview modal AND trigger clean @media print on #docflow-print-root
       setSavingStatus('');
+      setPrintPreview({
+        title: safeTitle,
+        pages: pageImgs,
+        pdfBytes: finalBytes,
+      });
+      setTimeout(() => triggerBrowserPrintNow(pageImgs), 120);
     } catch (err) {
-      setSavingStatus(err instanceof Error ? err.message : 'Print failed.');
+      setSavingStatus('');
+      setSavingError(err instanceof Error ? err.message : 'Print failed.');
     }
-  }, [pdfBytes, buildFinalPdfBytes, pdfPassword, docItem?.title]);
+  }, [pdfBytes, buildFinalPdfBytes, pdfPassword, docItem?.title, pageRotations, triggerBrowserPrintNow]);
 
   const handlePrintPdfRef = useRef<(() => Promise<void>) | null>(null);
   handlePrintPdfRef.current = handlePrintPdf;
@@ -3414,14 +3624,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           <button
             type="button"
             onClick={() => void handleToggleReadAloud()}
-            title={isReadingAloud ? 'Stop reading aloud' : 'Read current page aloud (offline speech)'}
-            className={`p-1.5 rounded-lg border ${
+            title={
               isReadingAloud
+                ? 'Stop reading aloud'
+                : 'Read current page aloud (English, Telugu, Hindi, Tamil + speed controls)'
+            }
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium ${
+              isReadingAloud || showReadAloudBar
                 ? 'border-blue-600 bg-blue-50 text-blue-700'
                 : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
             }`}
           >
             {isReadingAloud ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span className="hidden xl:inline">{isReadingAloud ? 'Stop' : 'Read'}</span>
           </button>
 
           <button
@@ -3496,6 +3711,188 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         onChange={handlePickInsertImage}
         className="hidden"
       />
+
+      {/* Actionable Error Banner for Save / Download / Print / USB Token errors */}
+      {savingError && (
+        <div className="bg-red-50 border-b border-red-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-red-900">
+          <span className="font-medium">{savingError}</span>
+          <div className="flex items-center gap-2">
+            {pendingCertRequest && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingCertRequest(null);
+                  setCertPlacedPage(null);
+                  setPendingImageUrl(null);
+                  setSavingError('');
+                }}
+                className="px-2.5 py-1 rounded-md bg-white border border-red-300 text-red-800 hover:bg-red-100 font-semibold"
+              >
+                Clear Pending Certificate
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSavingError('')}
+              className="p-1 rounded-md text-red-700 hover:bg-red-100"
+              title="Dismiss error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Language Read Aloud Bar (Telugu, Hindi, Tamil, English + Voice Speed Controls) */}
+      {showReadAloudBar && (
+        <div className="bg-blue-50/80 border-b border-blue-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-blue-950">
+              <Volume2 className="w-4 h-4 text-blue-600" />
+              Read Aloud
+            </span>
+
+            {/* Play / Pause / Stop */}
+            <div className="flex items-center gap-1">
+              {speechState.status === 'speaking' ? (
+                <button
+                  type="button"
+                  onClick={() => speechControllerRef.current?.pause()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  title="Pause reading"
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                  Pause
+                </button>
+              ) : speechState.status === 'paused' ? (
+                <button
+                  type="button"
+                  onClick={() => speechControllerRef.current?.resume()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  title="Resume reading"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Resume
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void startReadingCurrentPage()}
+                  disabled={speechOcrBusy}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
+                  title="Read current page aloud"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {speechOcrBusy ? 'Reading OCR...' : `Read Page ${currentPage}`}
+                </button>
+              )}
+
+              {isReadingAloud && (
+                <button
+                  type="button"
+                  onClick={() => speechControllerRef.current?.stop()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium"
+                  title="Stop reading"
+                >
+                  <Square className="w-3 h-3" />
+                  Stop
+                </button>
+              )}
+            </div>
+
+            {/* Language Selector (Auto, Telugu, Hindi, Tamil, English) */}
+            <label className="inline-flex items-center gap-1 text-slate-700">
+              <span className="font-medium hidden sm:inline">Language:</span>
+              <select
+                value={speechLang}
+                onChange={(e) => handleSpeechLangChange(e.target.value as SpeechLangCode)}
+                className="px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-900 font-medium outline-none focus:border-blue-500"
+              >
+                {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Voice Speed Controls (0.5x to 2.0x) */}
+            <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-md px-1.5 py-0.5">
+              <span className="text-[11px] font-semibold text-slate-600 px-1">Speed:</span>
+              {SPEECH_SPEED_OPTIONS.map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => handleSpeechRateChange(spd)}
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums transition-colors ${
+                    speechRate === spd
+                      ? 'bg-blue-600 text-white font-bold'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                  title={`Set voice speed to ${spd}x`}
+                >
+                  {spd}x
+                </button>
+              ))}
+            </div>
+
+            {/* Voice Selector when matching voices exist */}
+            {filteredSpeechVoices.length > 0 && (
+              <select
+                value={selectedVoiceURI}
+                onChange={(e) => handleSpeechVoiceChange(e.target.value)}
+                title="Choose voice"
+                className="max-w-[180px] px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-800 outline-none focus:border-blue-500 truncate"
+              >
+                <option value="">Auto Best Voice</option>
+                {filteredSpeechVoices.map((v) => (
+                  <option key={v.voiceURI} value={v.voiceURI}>
+                    {v.name} ({v.lang})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* OCR Read button for scanned / legacy-font Telugu, Hindi, Tamil PDFs */}
+            <button
+              type="button"
+              onClick={() => void startReadingCurrentPage({ forceOcr: true })}
+              disabled={speechOcrBusy}
+              title="Run offline OCR on this page to read scanned or legacy-font Telugu, Hindi, or Tamil PDFs"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 font-medium disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              OCR Read
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isReadingAloud && speechState.totalChunks > 0 && (
+              <span className="text-[11px] font-mono tabular-nums text-blue-800 bg-white/80 border border-blue-200 px-2 py-0.5 rounded-md">
+                {getLangDisplayName(speechState.activeLang || 'en-IN')} · {speechRate}x ·{' '}
+                {Math.min(speechState.chunkIndex + 1, speechState.totalChunks)}/{speechState.totalChunks}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                speechControllerRef.current?.stop();
+                setShowReadAloudBar(false);
+              }}
+              className="p-1 rounded-md text-slate-500 hover:bg-blue-100 hover:text-slate-900"
+              title="Close Read Aloud bar"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {speechState.warning && (
+            <div className="w-full text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+              {speechState.warning}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Full-Text Search Bar (Ctrl+F) */}
       {showSearchBar && (
@@ -4624,6 +5021,67 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setTimeout(() => setSavingStatus(''), 3000);
         }}
       />
+
+      {/* Online Browser Print Preview Modal (reliable synchronous Print trigger across all browsers) */}
+      {printPreview && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex flex-col">
+          <div className="bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800">
+            <div className="flex items-center gap-2 min-w-0">
+              <Printer className="w-4 h-4 text-blue-400 shrink-0" />
+              <span className="text-sm font-semibold truncate">
+                Print Preview — {printPreview.title} ({printPreview.pages.length} page
+                {printPreview.pages.length === 1 ? '' : 's'})
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => triggerBrowserPrintNow(printPreview.pages)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print Now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fname = printPreview.title.toLowerCase().endsWith('.pdf')
+                    ? printPreview.title
+                    : `${printPreview.title}.pdf`;
+                  triggerDownload(printPreview.pdfBytes, fname);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  document.body.classList.remove('docflow-printing');
+                  const pr = document.getElementById('docflow-print-root');
+                  if (pr) pr.innerHTML = '';
+                  setPrintPreview(null);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
+              >
+                <X className="w-3.5 h-3.5" />
+                Close
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-200 space-y-4">
+            {printPreview.pages.map((src, idx) => (
+              <div
+                key={idx}
+                className="max-w-3xl mx-auto bg-white shadow-lg rounded-sm overflow-hidden border border-slate-300"
+              >
+                <img src={src} alt={`Page ${idx + 1}`} className="w-full h-auto block" />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -39,6 +39,12 @@ export interface DocFlowNativeBridge {
     pdfBytes?: Uint8Array;
   }) => Promise<boolean>;
   checkForUpdates?: () => Promise<void>;
+  speakText?: (payload: {
+    text: string;
+    lang: string;
+    rate?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  stopSpeak?: () => Promise<void>;
   usbTokens: {
     listCertificates: () => Promise<{
       ok: boolean;
