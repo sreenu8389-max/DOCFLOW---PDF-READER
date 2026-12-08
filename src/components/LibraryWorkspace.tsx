@@ -25,6 +25,7 @@ import {
 import type { DocFlowDocument, DocFlowFolder, WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from './LegalPages';
 import { GoogleAdSlot } from './GoogleAdSlot';
+import { downloadLatestReaderAsset } from './DownloadReaderButton';
 
 interface LibraryWorkspaceProps {
   documents: DocFlowDocument[];
@@ -142,19 +143,19 @@ const PDF_TOOL_CARDS: ToolCardDef[] = [
 
 const DOCFLOW_FAQS: Array<{ question: string; answer: string }> = [
   {
-    question: 'Is DocFlow PDF free to use?',
+    question: 'Is 123PDFWORLD free to use?',
     answer:
-      'Yes. DocFlow PDF is free to use in your browser with no account required for viewing, editing, signing, scanning, organizing, OCR, and converting PDF files.',
+      'Yes. 123PDFWORLD is free to use in your browser with no account required for viewing, editing, signing, scanning, organizing, OCR, and converting PDF files.',
   },
   {
     question: 'Are my PDF files uploaded to a third-party server?',
     answer:
-      'No. PDF viewing, editing, signing, camera scanning, compression, offline OCR, and Office conversions run locally inside your browser and cache on your device. If you choose to sign in with Google, files sync directly to your own Google Drive DocFlow folder.',
+      'No. PDF viewing, editing, signing, camera scanning, compression, offline OCR, and Office conversions run locally inside your browser and cache on your device. If you choose to sign in with Google, files sync directly to your own Google Drive folder.',
   },
   {
-    question: 'Can I use DocFlow PDF offline on Windows, Linux, or mobile?',
+    question: 'Can I use 123PDFWORLD offline on Windows, Linux, or Android?',
     answer:
-      'Yes. DocFlow PDF is an installable Progressive Web App (PWA). Once opened or installed, your PDF viewer, editor, scanner, organizer, offline OCR, and local library continue working without an internet connection.',
+      'Yes. 123PDFWORLD is available as an installable Progressive Web App (PWA) and standalone offline Reader apps for Windows, Linux, and Android so your PDF viewer, voice reader, highlighter, offline OCR, and signing tools work without internet.',
   },
   {
     question: 'How does the live camera PDF scanner work on laptops and phones?',
@@ -162,9 +163,9 @@ const DOCFLOW_FAQS: Array<{ question: string; answer: string }> = [
       'Open the Scanner tab and click Open Live Camera to stream directly from your laptop webcam or mobile camera in vertical portrait mode. Capture one or more pages, adjust the 4 document corners, rotate 90°, apply Flat Paper or B&W Ink filters, and save a multi-page A4 PDF.',
   },
   {
-    question: 'Which formats can DocFlow convert PDFs into?',
+    question: 'Which formats can 123PDFWORLD convert PDFs into?',
     answer:
-      "DocFlow's OCR & Convert tool extracts searchable text locally and exports PDFs to editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files directly in your browser.",
+      "123PDFWORLD's OCR & Convert tool extracts searchable text locally and exports PDFs to editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files directly in your browser.",
   },
 ];
 
@@ -287,7 +288,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
 
   const isStaticPublicHost =
     typeof window !== 'undefined' &&
-    (window.location.hostname === 'docflowpdf.online' ||
+    (window.location.hostname === '123pdfworld.com' ||
+      window.location.hostname === 'www.123pdfworld.com' ||
+      window.location.hostname === 'docflowpdf.online' ||
       window.location.hostname === 'www.docflowpdf.online' ||
       window.location.hostname.endsWith('.web.app') ||
       window.location.hostname.endsWith('.firebaseapp.com'));
@@ -309,7 +312,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       if (bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
         const ct = resp.headers.get('content-type') || 'unknown';
         throw new Error(
-          `Received ${ct} from ${window.location.hostname} instead of a ZIP. Open the AI Studio preview tab (not docflowpdf.online) and click Download Hosting ZIP there.`,
+          `Received ${ct} from ${window.location.hostname} instead of a ZIP. Open the AI Studio preview tab (not 123pdfworld.com) and click Download Hosting ZIP there.`,
         );
       }
       let hasEocd = false;
@@ -640,7 +643,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
           <div className="rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/90 p-10 text-center">
             <Upload className="w-8 h-8 text-blue-600 mx-auto mb-2" />
             <p className="font-display text-base font-bold text-slate-900">
-              Drop PDFs or photos here to open in DocFlow &amp; Google Drive
+              Drop PDFs or photos here to open in 123PDFWORLD &amp; Google Drive
             </p>
           </div>
         )}
@@ -668,7 +671,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             </div>
           ) : (
             <section
-              aria-label="DocFlow PDF Workspace Overview"
+              aria-label="123PDFWORLD Workspace Overview"
               className="rounded-3xl bg-gradient-to-br from-blue-50/90 via-white to-indigo-50/75 border border-slate-200 p-6 sm:p-10 shadow-sm"
             >
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
@@ -754,7 +757,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       <div className="aspect-[4/3] rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-sky-500 p-8 flex flex-col items-center justify-center text-white gap-4">
                         <FileText className="w-16 h-16 text-white/90" />
                         <p className="font-display text-xl font-bold text-center">
-                          DocFlow A-to-Z PDF Studio
+                          123PDFWORLD A-to-Z PDF Studio
                         </p>
                       </div>
                     )}
@@ -1026,8 +1029,16 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
 
         {/* Clean SaaS Footer */}
         <footer className="mt-auto pt-6 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <span>DocFlow PDF &copy; 2026 &middot; All processing stays local in your browser</span>
+          <span>123PDFWORLD &copy; 2026 &middot; All processing stays local in your browser</span>
           <div className="flex flex-wrap items-center gap-5">
+            <button
+              type="button"
+              onClick={() => void downloadLatestReaderAsset('android')}
+              className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold hover:underline"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Android Reader (.apk)
+            </button>
             {showHostingZipButton && (
               <button
                 type="button"

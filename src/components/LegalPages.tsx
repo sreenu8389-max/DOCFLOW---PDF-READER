@@ -67,7 +67,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Back to DocFlow
+              Back to 123PDFWORLD
             </a>
           </nav>
         </div>
@@ -87,7 +87,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 <strong className="text-slate-900">Effective Date:</strong> December 5, 2026
               </span>
               <span>
-                <strong className="text-slate-900">Last Updated:</strong> December 6, 2026
+                <strong className="text-slate-900">Last Updated:</strong> December 8, 2026
               </span>
             </div>
           </div>
@@ -97,19 +97,19 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
             {isPrivacy
               ? 'This policy applies to '
               : 'These Terms & Conditions apply to '}
-            <strong>DocFlow Web</strong> (
+            <strong>123PDFWORLD</strong> (
             <a
-              href="https://docflowpdf.online/"
+              href="https://123pdfworld.com/"
               className="text-[#2563EB] underline underline-offset-2"
             >
-              docflowpdf.online
+              123pdfworld.com
             </a>
-            ), operated by <strong>GUNTURU SRINIVASA REDDY</strong>, 6-1-51, RD NO 4, BHAGYA LAXMI COLONY, MANIKONDA, HYDERABAD - 500089. Contact:{' '}
+            ), operated by <strong>123pdfworld.com</strong>, Address: HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089. Contact:{' '}
             <a
-              href="mailto:sreenu8389@gmail.com"
+              href="mailto:ceo@123pdfworld.com"
               className="text-[#2563EB] underline underline-offset-2"
             >
-              sreenu8389@gmail.com
+              ceo@123pdfworld.com
             </a>
             .
           </div>
@@ -119,7 +119,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">1. Scope &amp; Overview</h2>
                 <p>
-                  DocFlow Web (&ldquo;DocFlow&rdquo;) is a browser-based PDF workspace for viewing, uploading, scanning, editing, signing, organizing, running offline OCR, and converting PDF files. This Privacy Policy explains how your information and documents are handled across these features.
+                  123PDFWORLD (123pdfworld.com) is a browser-based and standalone offline PDF workspace for viewing, uploading, scanning, editing, signing, organizing, running offline OCR, voice reading, and converting PDF files. This Privacy Policy explains how your information and documents are handled across these features.
                 </p>
               </section>
 
@@ -127,10 +127,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 <h2 className="font-display text-lg font-bold text-slate-900">2. PDF Uploads &amp; URL Imports</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Local Uploads:</strong> Uploaded PDFs and images are processed inside your browser and cached locally in IndexedDB for offline access.
+                    <strong>Local Uploads:</strong> Uploaded PDFs and images are processed inside your browser or standalone 123PDFWORLD Reader app and cached locally in IndexedDB for offline access.
                   </li>
                   <li>
-                    <strong>Public URL Imports:</strong> Importing a public PDF link sends the URL to DocFlow&rsquo;s <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">/api/proxy-pdf</code> endpoint solely to retrieve the file and stream it to your browser. Imported files are not stored permanently on DocFlow&rsquo;s servers; standard infrastructure HTTP access logs may record request metadata temporarily for operational security and reliability.
+                    <strong>Public URL Imports:</strong> Importing a public PDF link sends the URL to 123PDFWORLD&rsquo;s <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">/api/proxy-pdf</code> endpoint solely to retrieve the file and stream it to your browser. Imported files are not stored permanently on 123PDFWORLD&rsquo;s servers; standard infrastructure HTTP access logs may record request metadata temporarily for operational security and reliability.
                   </li>
                 </ul>
               </section>
@@ -138,7 +138,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">3. Photo &amp; Document Scanning</h2>
                 <p>
-                  Images captured via your device or laptop camera (with your browser permission) or selected from your device are cropped, filtered, and assembled into PDFs locally in your browser.
+                  Images captured via your device or laptop camera (with your browser permission) or selected from your device are cropped, filtered, and assembled into PDFs locally on your device.
                 </p>
               </section>
 
@@ -146,10 +146,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 <h2 className="font-display text-lg font-bold text-slate-900">4. PDF Editing &amp; Electronic Signatures</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Editing &amp; Annotations:</strong> Text edits, highlights, drawings, shapes, whiteouts, stamps, merging, splitting, and compression happen locally in your browser.
+                    <strong>Editing &amp; Annotations:</strong> Text edits, highlights, drawings, shapes, whiteouts, stamps, merging, splitting, and compression happen locally on your device.
                   </li>
                   <li>
-                    <strong>Electronic Signatures:</strong> Drawn or uploaded signature images are placed locally onto your selected PDF pages. DocFlow does not maintain a centralized signature database on its own servers.
+                    <strong>Electronic &amp; Digital Signatures:</strong> Drawn or uploaded signature images, X.509 certificates, and USB DSC token signatures are applied locally onto your selected PDF pages. 123PDFWORLD does not maintain a centralized signature or private key database on its servers.
                   </li>
                 </ul>
               </section>
@@ -157,7 +157,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">5. File Conversion &amp; Offline OCR</h2>
                 <p>
-                  PDF-to-Word (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.docx</code>), PDF-to-Excel (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.xlsx</code>), PDF-to-PowerPoint (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.pptx</code>), OCR text extraction, and document summaries execute locally on your device using open-source libraries.
+                  PDF-to-Word (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.docx</code>), PDF-to-Excel (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.xlsx</code>), PDF-to-PowerPoint (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.pptx</code>), OCR text extraction, voice reading, and document summaries execute locally on your device using open-source libraries.
                 </p>
               </section>
 
@@ -168,10 +168,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                     <strong>Local Device Cache:</strong> Without signing in, your PDFs, folders, OCR text, summaries, and draft annotations remain solely in your browser&rsquo;s local IndexedDB storage.
                   </li>
                   <li>
-                    <strong>Optional Google Drive Storage:</strong> If you choose to sign in with Google, DocFlow accesses your basic Google profile (name, email, avatar) and requests the limited <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">https://www.googleapis.com/auth/drive.file</code> scope to store PDFs and workspace metadata (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">docflow-workspace.json</code>) exclusively inside your own <strong>My Drive / DocFlow</strong> folder.
+                    <strong>Optional Google Drive Storage:</strong> If you choose to sign in with Google, 123PDFWORLD accesses your basic Google profile (name, email, avatar) and requests the limited <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">https://www.googleapis.com/auth/drive.file</code> scope to store PDFs and workspace metadata exclusively inside your own Google Drive folder.
                   </li>
                   <li>
-                    <strong>In-Memory Tokens &amp; Confirmations:</strong> OAuth access tokens are stored strictly in browser memory (never in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> or <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">sessionStorage</code>) and cleared on sign-out. DocFlow prompts for explicit confirmation before overwriting or deleting existing Google Drive files.
+                    <strong>In-Memory Tokens &amp; Confirmations:</strong> OAuth access tokens are stored strictly in browser memory (never in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> or <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">sessionStorage</code>) and cleared on sign-out. 123PDFWORLD prompts for explicit confirmation before overwriting or deleting existing Google Drive files.
                   </li>
                 </ul>
               </section>
@@ -186,7 +186,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">8. Data Deletion &amp; Revoking Access</h2>
                 <p>
-                  You can delete documents from your device and (after confirmation) from your Google Drive <strong>DocFlow</strong> folder inside the app, clear your browser&rsquo;s site data for <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">docflowpdf.online</code>, or revoke Google access anytime at{' '}
+                  You can delete documents from your device and (after confirmation) from your Google Drive folder inside the app, clear your browser&rsquo;s site data for <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">123pdfworld.com</code>, or revoke Google access anytime at{' '}
                   <a
                     href="https://myaccount.google.com/permissions"
                     target="_blank"
@@ -202,10 +202,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, Advertising &amp; Local Storage</h2>
                 <p>
-                  DocFlow uses IndexedDB, PWA Cache Storage, and a local device identifier in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality. Firebase Authentication may use browser storage or cookies required for sign-in state.
+                  123PDFWORLD uses IndexedDB, PWA Cache Storage, and a local device identifier in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality. Firebase Authentication may use browser storage or cookies required for sign-in state.
                 </p>
                 <p>
-                  <strong>Google AdSense Advertising Cookies:</strong> To keep DocFlow Web free, we display advertisements served by Google AdSense. Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites. You may opt out of personalized advertising anytime at{' '}
+                  <strong>Google AdSense Advertising Cookies:</strong> To keep 123PDFWORLD free, we display advertisements served by Google AdSense. Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites. You may opt out of personalized advertising anytime at{' '}
                   <a
                     href="https://www.google.com/settings/ads"
                     target="_blank"
@@ -270,11 +270,11 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">12. User Privacy Rights</h2>
                 <p>
-                  Depending on your jurisdiction, you may have rights to access, correct, export, or delete personal information, or withdraw consent for optional integrations. Because files are stored locally on your device and in your personal Google Drive, you control them directly. For privacy requests, contact <strong>GUNTURU SRINIVASA REDDY</strong> at{' '}
-                  <a href="mailto:sreenu8389@gmail.com" className="text-[#2563EB] underline underline-offset-2">
-                    sreenu8389@gmail.com
+                  Depending on your jurisdiction, you may have rights to access, correct, export, or delete personal information, or withdraw consent for optional integrations. Because files are stored locally on your device and in your personal Google Drive, you control them directly. For privacy requests, contact <strong>123pdfworld.com</strong> at{' '}
+                  <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">
+                    ceo@123pdfworld.com
                   </a>{' '}
-                  or 6-1-51, RD NO 4, BHAGYA LAXMI COLONY, MANIKONDA, HYDERABAD - 500089.
+                  or HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089.
                 </p>
               </section>
             </div>
@@ -283,35 +283,35 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">1. User Accounts &amp; Access</h2>
                 <p>
-                  DocFlow&rsquo;s local PDF tools can be used without signing in. If you voluntarily sign in with your Google account to sync files with your Google Drive, you are responsible for safeguarding your account credentials, connected devices, and activity performed during your session.
+                  123PDFWORLD&rsquo;s local PDF tools and standalone offline reader can be used without signing in. If you voluntarily sign in with your Google account to sync files with your Google Drive, you are responsible for safeguarding your account credentials, connected devices, and activity performed during your session.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">2. Acceptable Use</h2>
                 <p>
-                  You agree to use DocFlow only for lawful personal, educational, or business purposes and to ensure you have full legal authorization to upload, import, edit, convert, or distribute any document processed through the application.
+                  You agree to use 123PDFWORLD only for lawful personal, educational, or business purposes and to ensure you have full legal authorization to upload, import, edit, convert, or distribute any document processed through the application.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">3. Document Ownership</h2>
                 <p>
-                  You retain complete ownership and intellectual property rights over all PDFs, scanned images, annotations, signatures, and converted files. DocFlow claims no ownership over your documents.
+                  You retain complete ownership and intellectual property rights over all PDFs, scanned images, annotations, signatures, and converted files. 123PDFWORLD claims no ownership over your documents.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">4. File Processing &amp; Google Drive Sync</h2>
                 <p>
-                  Document viewing, editing, camera scanning, compression, OCR, and Office conversions run locally in your browser. Automated OCR and format conversions may contain recognition or layout inaccuracies, so you should verify output files before relying on them. Optional Google Drive sync stores files in your personal <strong>My Drive / DocFlow</strong> folder subject to Google&rsquo;s terms, and you remain responsible for maintaining backups of important documents.
+                  Document viewing, editing, camera scanning, compression, OCR, voice reading, and Office conversions run locally on your device. Automated OCR and format conversions may contain recognition or layout inaccuracies, so you should verify output files before relying on them. Optional Google Drive sync stores files in your personal Google Drive folder subject to Google&rsquo;s terms, and you remain responsible for maintaining backups of important documents.
                 </p>
               </section>
 
               <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">5. Electronic Signatures</h2>
+                <h2 className="font-display text-lg font-bold text-slate-900">5. Electronic &amp; Digital Signatures</h2>
                 <p>
-                  DocFlow provides visual signature placement tools for PDF documents and does not act as a certificate authority, identity verifier, or legal advisor. You are responsible for confirming whether a visually signed PDF satisfies legal or contractual requirements for your jurisdiction and use case.
+                  123PDFWORLD provides visual signature placement tools and local X.509 / USB DSC token signing utilities for PDF documents and does not act as a certificate authority, identity verifier, or legal advisor. You are responsible for confirming whether a signed PDF satisfies legal or contractual requirements for your jurisdiction and use case.
                 </p>
               </section>
 
@@ -328,39 +328,39 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">7. Subscriptions &amp; Pricing</h2>
                 <p>
-                  DocFlow Web is currently available free of charge without paid subscriptions or recurring billing. If optional paid features are introduced in the future, applicable terms will be disclosed clearly prior to purchase.
+                  123PDFWORLD is currently available free of charge without paid subscriptions or recurring billing. If optional paid features are introduced in the future, applicable terms will be disclosed clearly prior to purchase.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">8. Disclaimers &amp; Limitation of Liability</h2>
                 <p>
-                  DocFlow Web is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without express or implied warranties. To the maximum extent permitted by law, <strong>GUNTURU SRINIVASA REDDY</strong> is not liable for indirect, incidental, consequential, or punitive damages or loss of data or documents arising from use of the service.
+                  123PDFWORLD is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without express or implied warranties. To the maximum extent permitted by law, <strong>123pdfworld.com</strong> is not liable for indirect, incidental, consequential, or punitive damages or loss of data or documents arising from use of the service.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">9. Termination</h2>
                 <p>
-                  You may stop using DocFlow, clear local browser storage, and revoke Google Drive access at any time. We may restrict or terminate access to the hosted service for violations of these Terms or service abuse, or update/discontinue features where needed.
+                  You may stop using 123PDFWORLD, clear local browser storage, and revoke Google Drive access at any time. We may restrict or terminate access to the hosted service for violations of these Terms or service abuse, or update/discontinue features where needed.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h2 className="font-display text-lg font-bold text-slate-900">10. Governing Law &amp; Contact</h2>
                 <p>
-                  These Terms are governed by the laws of India, and disputes shall be resolved in the competent courts of Hyderabad, Telangana, India. Contact <strong>GUNTURU SRINIVASA REDDY</strong> at{' '}
-                  <a href="mailto:sreenu8389@gmail.com" className="text-[#2563EB] underline underline-offset-2">
-                    sreenu8389@gmail.com
+                  These Terms are governed by the laws of India, and disputes shall be resolved in the competent courts of Hyderabad, Telangana, India. Contact <strong>123pdfworld.com</strong> at{' '}
+                  <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">
+                    ceo@123pdfworld.com
                   </a>{' '}
-                  or 6-1-51, RD NO 4, BHAGYA LAXMI COLONY, MANIKONDA, HYDERABAD - 500089.
+                  or HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089.
                 </p>
               </section>
             </div>
           )}
 
           <footer className="pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-            <span>DocFlow PDF &middot; GUNTURU SRINIVASA REDDY</span>
+            <span>123PDFWORLD &middot; 123pdfworld.com</span>
             <div className="flex flex-wrap items-center gap-4">
               <a
                 href="/"

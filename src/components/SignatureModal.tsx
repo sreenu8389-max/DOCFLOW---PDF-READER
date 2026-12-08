@@ -802,8 +802,8 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                           <p className="leading-relaxed">
                             Browsers sandbox USB smart-card private keys. To auto-detect{' '}
                             <strong>ePass2003, ProxKey, Watchdata, SafeNet &amp; YubiKey</strong>{' '}
-                            tokens directly on <span className="font-mono text-[11px]">docflowpdf.online</span>,
-                            either keep the <strong>DocFlow Desktop Reader</strong> app open or run the
+                            tokens directly on <span className="font-mono text-[11px]">123pdfworld.com</span>,
+                            either keep the <strong>123PDFWORLD Reader</strong> desktop app open or run the
                             lightweight <strong>USB Token Service</strong> (loopback{' '}
                             <span className="font-mono text-[11px]">127.0.0.1:47219</span>) below:
                           </p>
@@ -812,7 +812,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                               type="button"
                               onClick={() =>
                                 downloadTextFile(
-                                  'Enable-DocFlow-USB-Token-Windows.cmd',
+                                  'Enable-123PDFWORLD-USB-Token-Windows.cmd',
                                   buildWindowsUsbBridgeScript(),
                                 )
                               }
@@ -825,7 +825,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                               type="button"
                               onClick={() =>
                                 downloadTextFile(
-                                  'enable-docflow-usb-token-linux.sh',
+                                  'enable-123pdfworld-usb-token-linux.sh',
                                   buildLinuxUsbBridgeScript(),
                                   'application/x-sh;charset=utf-8',
                                 )

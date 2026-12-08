@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from '../components/LegalPages';
 
-const CANONICAL_ORIGIN = 'https://docflowpdf.online';
+const CANONICAL_ORIGIN = 'https://123pdfworld.com';
 
 export interface RouteSeoMeta {
   path: string;
@@ -13,31 +13,31 @@ export interface RouteSeoMeta {
 const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
   library: {
     path: '/',
-    title: 'DocFlow PDF – Free Online A-to-Z PDF Editor, Converter & Merger',
+    title: '123PDFWORLD – Free Online A-to-Z PDF Editor, Converter & Merger',
     description:
-      'Manage all your PDF tasks in one place. Merge, split, compress, convert, edit, sign, and protect PDF files online for free—fast, secure, and no installation required.',
+      'Manage all your PDF tasks in one place with 123PDFWORLD. Merge, split, compress, convert, edit, sign, and protect PDF files online for free—fast, secure, and no installation required.',
   },
   viewer: {
     path: '/editor',
-    title: 'Free Online PDF Viewer, Editor & Signer | DocFlow Web',
+    title: 'Free Online PDF Viewer, Editor & Signer | 123PDFWORLD',
     description:
       'Open, read, edit text in-place, highlight, whiteout, draw, add stamps, and sign PDF documents directly in your browser with offline support.',
   },
   scanner: {
     path: '/scanner',
-    title: 'Live Camera & Photo-to-PDF Scanner | DocFlow Web',
+    title: 'Live Camera & Photo-to-PDF Scanner | 123PDFWORLD',
     description:
       'Scan paper documents into multi-page A4 PDFs using your laptop webcam or phone camera with 4-corner perspective flattening and Flat Paper filters.',
   },
   organizer: {
     path: '/organize',
-    title: 'Merge, Split, Rotate & Compress PDFs Free | DocFlow Web',
+    title: 'Merge, Split, Rotate & Compress PDFs Free | 123PDFWORLD',
     description:
       'Combine multiple PDFs, split page ranges, drag to reorder or rotate pages, and compress large PDF files locally in your browser with zero uploads.',
   },
   'ai-studio': {
     path: '/convert',
-    title: 'Offline PDF OCR & Word, Excel, PPT Converter | DocFlow Web',
+    title: 'Offline PDF OCR & Word, Excel, PPT Converter | 123PDFWORLD',
     description:
       'Run local browser OCR on scanned PDFs and export editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files free without uploading files.',
   },
@@ -46,15 +46,15 @@ const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
 const LEGAL_SEO: Record<LegalPageKind, RouteSeoMeta> = {
   'privacy-policy': {
     path: '/privacy',
-    title: 'Privacy Policy | DocFlow Web',
+    title: 'Privacy Policy | 123PDFWORLD',
     description:
-      'Read how DocFlow Web keeps your PDF files private on your device, handles optional Google Drive sync, and discloses Google AdSense usage.',
+      'Read how 123PDFWORLD keeps your PDF files private on your device, handles optional Google Drive sync, and discloses Google AdSense usage.',
   },
   'terms-and-conditions': {
     path: '/terms',
-    title: 'Terms & Conditions | DocFlow Web',
+    title: 'Terms & Conditions | 123PDFWORLD',
     description:
-      'Review the Terms and Conditions for using DocFlow Web, including offline local PDF processing, optional Google Drive integration, and acceptable use.',
+      'Review the Terms and Conditions for using 123PDFWORLD, including offline local PDF processing, optional Google Drive integration, and acceptable use.',
   },
 };
 
@@ -101,8 +101,8 @@ export function usePageSeo(
     if (typeof document === 'undefined') return;
     if (readerMode && !legalPage) {
       document.title = readerDocTitle
-        ? `${readerDocTitle}.pdf — DocFlow PDF Reader`
-        : 'DocFlow PDF Reader';
+        ? `${readerDocTitle}.pdf — 123PDFWORLD Reader`
+        : '123PDFWORLD Reader';
       return;
     }
     const meta = legalPage ? LEGAL_SEO[legalPage] : SECTION_SEO[section];

@@ -17,7 +17,7 @@ try {
 }
 
 const RENDERER_DIST_DIR = path.resolve(__dirname, 'renderer-dist');
-const ONLINE_STUDIO_URL = 'https://docflowpdf.online/';
+const ONLINE_STUDIO_URL = 'https://123pdfworld.com/';
 const PREFERRED_PORTS = [47221, 47222, 47223, 47224, 47225, 47226, 47227, 47228, 47229, 47230, 0];
 
 const MIME_TYPES = {
@@ -50,11 +50,11 @@ const pendingPrintJobs = new Map();
 
 const USB_BRIDGE_PORT = 47219;
 const USB_BRIDGE_ORIGIN_RE =
-  /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$|^https:\/\/(www\.)?docflowpdf\.online$|^https:\/\/[a-z0-9-]+\.(run\.app|web\.app|firebaseapp\.com)$/i;
+  /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$|^https:\/\/(www\.)?(123pdfworld\.com|docflowpdf\.online)$|^https:\/\/[a-z0-9-]+\.(run\.app|web\.app|firebaseapp\.com)$/i;
 
 /**
- * Exposes DocFlow's native USB DSC Token engine on loopback 127.0.0.1:47219 so
- * https://docflowpdf.online/?mode=reader in Chrome/Edge automatically detects
+ * Exposes 123PDFWORLD's native USB DSC Token engine on loopback 127.0.0.1:47219 so
+ * https://123pdfworld.com/?mode=reader in Chrome/Edge automatically detects
  * connected USB DSC tokens while the Desktop Reader is open.
  */
 function startUsbBridgeLoopbackServer() {
@@ -62,7 +62,7 @@ function startUsbBridgeLoopbackServer() {
   const server = http.createServer(async (req, res) => {
     const origin = String(req.headers.origin || '');
     const allowOrigin =
-      origin && USB_BRIDGE_ORIGIN_RE.test(origin) ? origin : 'https://docflowpdf.online';
+      origin && USB_BRIDGE_ORIGIN_RE.test(origin) ? origin : 'https://123pdfworld.com';
     const corsHeaders = {
       'Access-Control-Allow-Origin': allowOrigin,
       Vary: 'Origin',
@@ -527,7 +527,7 @@ function buildNativeMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Open Online DocFlowpdf.online Studio',
+          label: 'Open Online 123pdfworld.com Studio',
           click: () => void shell.openExternal(ONLINE_STUDIO_URL),
         },
         { type: 'separator' },
@@ -567,7 +567,7 @@ function buildNativeMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Visit DocFlowpdf.online',
+          label: 'Visit 123pdfworld.com',
           click: () => void shell.openExternal(ONLINE_STUDIO_URL),
         },
       ],
@@ -605,7 +605,7 @@ function fetchLatestGithubRelease(owner, repo) {
         hostname: 'api.github.com',
         path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
         headers: {
-          'User-Agent': `DocFlow-PDF-Reader/${app.getVersion()}`,
+          'User-Agent': `123PDFWORLD-Reader/${app.getVersion()}`,
           Accept: 'application/vnd.github+json',
         },
         timeout: 8000,
@@ -653,7 +653,7 @@ function initAutoUpdater() {
       defaultId: 0,
       cancelId: 1,
       title: 'Update Available',
-      message: `DocFlow PDF Reader v${version} is available.`,
+      message: `123PDFWORLD Reader v${version} is available.`,
       detail: `You are currently using v${app.getVersion()}. Download and install the update in the background?`,
     });
     if (res.response === 0) {
@@ -667,7 +667,7 @@ function initAutoUpdater() {
       void dialog.showMessageBox(mainWindow, {
         type: 'info',
         title: 'Up to Date',
-        message: `DocFlow PDF Reader v${app.getVersion()} is already the latest version.`,
+        message: `123PDFWORLD Reader v${app.getVersion()} is already the latest version.`,
       });
     }
     manualUpdateCheck = false;
@@ -682,7 +682,7 @@ function initAutoUpdater() {
       defaultId: 0,
       cancelId: 1,
       title: 'Update Ready to Install',
-      message: `DocFlow PDF Reader v${version} has been downloaded.`,
+      message: `123PDFWORLD Reader v${version} has been downloaded.`,
       detail: 'Restart the app now to apply the update.',
     });
     if (res.response === 0) {
@@ -738,8 +738,8 @@ async function checkForDesktopUpdates(isManual = false) {
       void dialog.showMessageBox(mainWindow, {
         type: 'info',
         title: 'Check for Updates',
-        message: `DocFlow PDF Reader v${app.getVersion()}`,
-        detail: 'Visit DocFlowpdf.online or your GitHub Releases page to check for newer .deb packages.',
+        message: `123PDFWORLD Reader v${app.getVersion()}`,
+        detail: 'Visit 123pdfworld.com or your GitHub Releases page to check for newer .deb packages.',
       });
     }
     return;
@@ -759,7 +759,7 @@ async function checkForDesktopUpdates(isManual = false) {
           defaultId: 0,
           cancelId: 1,
           title: 'Update Available',
-          message: `DocFlow PDF Reader v${latestVer} is available.`,
+          message: `123PDFWORLD Reader v${latestVer} is available.`,
           detail: `You are running v${app.getVersion()}. Download the updated .deb package to upgrade.`,
         });
         if (res.response === 0 && downloadUrl) {
@@ -770,7 +770,7 @@ async function checkForDesktopUpdates(isManual = false) {
       void dialog.showMessageBox(mainWindow, {
         type: 'info',
         title: 'Up to Date',
-        message: `DocFlow PDF Reader v${app.getVersion()} is already the latest version.`,
+        message: `123PDFWORLD Reader v${app.getVersion()} is already the latest version.`,
       });
     }
   } catch {
@@ -801,7 +801,7 @@ function createMainWindow() {
     height: 860,
     minWidth: 860,
     minHeight: 600,
-    title: 'DocFlow PDF Reader',
+    title: '123PDFWORLD Reader',
     backgroundColor: '#0F172A',
     icon: iconPath,
     webPreferences: {
@@ -1094,7 +1094,7 @@ function registerIpcHandlers() {
   });
 }
 
-app.setName('DocFlow PDF Reader');
+app.setName('123PDFWORLD Reader');
 
 app.whenReady().then(async () => {
   await startLocalReaderServer();

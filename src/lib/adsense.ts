@@ -1,6 +1,6 @@
 // Google AdSense client loader & configuration helper
 
-const DEFAULT_ADSENSE_CLIENT_ID = 'ca-pub-6659345935296959';
+const DEFAULT_ADSENSE_CLIENT_ID = 'ca-pub-6143720767085940';
 const RAW_CLIENT_ID = (import.meta.env.VITE_ADSENSE_CLIENT_ID || DEFAULT_ADSENSE_CLIENT_ID).trim();
 const RAW_SLOT_LIBRARY = (import.meta.env.VITE_ADSENSE_SLOT_LIBRARY || '').trim();
 const RAW_SLOT_TOOL = (import.meta.env.VITE_ADSENSE_SLOT_TOOL || '').trim();

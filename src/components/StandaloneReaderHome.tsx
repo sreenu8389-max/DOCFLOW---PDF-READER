@@ -3,19 +3,24 @@ import {
   Award,
   BookOpen,
   CloudUpload,
+  Download,
   ExternalLink,
   FileText,
   FolderOpen,
   Highlighter,
+  Laptop,
   Lock,
   PenTool,
   ShieldCheck,
+  Smartphone,
+  Terminal,
   Usb,
   WifiOff,
 } from 'lucide-react';
 import type { DocFlowDocument } from '../types/docflow';
 import { getDocFlowNative } from '../types/docflowNative';
 import { useUsbTokenAutoDetect } from '../lib/usbTokenBridge';
+import { downloadLatestReaderAsset } from './DownloadReaderButton';
 
 interface StandaloneReaderHomeProps {
   documents: DocFlowDocument[];
@@ -76,11 +81,16 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               : 'border-slate-300 hover:border-blue-400'
           }`}
         >
-          <div className="w-14 h-14 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-blue-600/20 mb-4">
-            <BookOpen className="w-7 h-7" />
+          <div className="w-16 h-16 rounded-2xl bg-white ring-1 ring-slate-200 p-1.5 flex items-center justify-center mx-auto shadow-md shadow-blue-600/10 mb-4 overflow-hidden">
+            <img
+              src="./logo-123pdfworld.png"
+              alt="123PDFWORLD"
+              className="w-full h-full object-contain"
+              draggable={false}
+            />
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            DocFlow Offline PDF Reader
+            123PDFWORLD Offline PDF Reader
           </h1>
           <p className="text-sm text-slate-600 max-w-xl mx-auto mt-2">
             Lightweight standalone reader for local PDFs — view, highlight, lock with 128-bit password,
@@ -119,7 +129,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold"
             >
               <ExternalLink className="w-4 h-4 text-emerald-600" />
-              Open Online DocFlowpdf.online Studio
+              Open Online 123pdfworld.com Studio
             </button>
           </div>
 
@@ -136,6 +146,39 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               </span>
             )}
           </div>
+
+          {!isNativeDesktop && (
+            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2">
+              <span className="text-xs font-medium text-slate-500 mr-1">Download Offline App:</span>
+              <button
+                type="button"
+                onClick={() => void downloadLatestReaderAsset('windows')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors"
+              >
+                <Laptop className="w-3.5 h-3.5 text-blue-600" />
+                Windows (.exe)
+                <Download className="w-3 h-3 opacity-70" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadLatestReaderAsset('android')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold border border-emerald-200 transition-colors"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                Android (.apk)
+                <Download className="w-3 h-3 opacity-70" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadLatestReaderAsset('appimage')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors"
+              >
+                <Terminal className="w-3.5 h-3.5 text-slate-600" />
+                Linux (.AppImage)
+                <Download className="w-3 h-3 opacity-70" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Core Built-In Offline Capabilities */}
@@ -164,8 +207,8 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               iconClass: 'bg-emerald-100 text-emerald-700',
               title: isNativeDesktop ? 'Open in Online Studio' : 'Upload to Drive',
               desc: isNativeDesktop
-                ? 'Launch DocFlowpdf.online in your browser anytime for Google Drive sync, OCR, Merge & Office Convert.'
-                : '1-click upload to Google Drive and open in DocFlowpdf.online for OCR, Edit & Convert.',
+                ? 'Launch 123pdfworld.com in your browser anytime for Google Drive sync, OCR, Merge & Office Convert.'
+                : '1-click upload to Google Drive and open in 123pdfworld.com for OCR, Edit & Convert.',
             },
           ].map((card) => {
             const Icon = card.icon;

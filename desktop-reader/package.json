@@ -1,10 +1,10 @@
 {
   "name": "docflow-pdf-reader-desktop",
-  "productName": "DocFlow PDF Reader",
-  "version": "1.1.4",
-  "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to DocFlowpdf.online.",
-  "author": "workflowpdf.online <sreenu8389@gmail.com>",
-  "homepage": "https://workflowpdf.online",
+  "productName": "123PDFWORLD Reader",
+  "version": "1.1.5",
+  "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to 123pdfworld.com.",
+  "author": "123pdfworld.com <ceo@123pdfworld.com>",
+  "homepage": "https://123pdfworld.com",
   "license": "MIT",
   "main": "main.cjs",
   "scripts": {
@@ -23,8 +23,8 @@
   },
   "build": {
     "appId": "online.docflowpdf.reader",
-    "productName": "DocFlow PDF Reader",
-    "copyright": "Copyright © 2026 workflowpdf.online",
+    "productName": "123PDFWORLD Reader",
+    "copyright": "Copyright © 2026 123pdfworld.com",
     "asar": true,
     "directories": {
       "output": "release",
@@ -70,8 +70,8 @@
         }
       ],
       "icon": "build/icon.ico",
-      "legalTrademarks": "workflowpdf.online",
-      "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
+      "legalTrademarks": "123pdfworld.com",
+      "artifactName": "123PDFWORLD-Reader-Setup-${version}-x64.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -79,11 +79,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "DocFlow PDF Reader",
+      "shortcutName": "123PDFWORLD Reader",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "include": "build/installer.nsh",
-      "artifactName": "DocFlow-PDF-Reader-Setup-${version}-x64.${ext}"
+      "artifactName": "123PDFWORLD-Reader-Setup-${version}-x64.${ext}"
     },
     "linux": {
       "target": [
@@ -96,18 +96,18 @@
           "arch": ["x64"]
         }
       ],
-      "icon": "build/icon.png",
+      "icon": "build/icons",
       "category": "Office;Viewer;",
       "mimeTypes": ["application/pdf"]
     },
     "appImage": {
-      "artifactName": "DocFlow-PDF-Reader-${version}-x86_64.${ext}"
+      "artifactName": "123PDFWORLD-Reader-${version}-x86_64.${ext}"
     },
     "deb": {
       "packageName": "docflow-pdf-reader",
       "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils"],
       "recommends": ["opensc", "pcscd", "libccid", "espeak-ng"],
-      "artifactName": "docflow-pdf-reader_${version}_amd64.${ext}"
+      "artifactName": "123pdfworld-reader_${version}_amd64.${ext}"
     }
   }
 }

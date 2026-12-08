@@ -1,12 +1,12 @@
-name: Build Native DocFlow PDF Reader (.exe, .AppImage, .deb, .apk)
+name: Build Native 123PDFWORLD Reader (.exe, .AppImage, .deb, .apk)
 
 on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.4). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.5). Leave empty for artifacts only.'
         required: false
-        default: '1.1.4'
+        default: '1.1.5'
         type: string
   push:
     tags:
@@ -70,7 +70,7 @@ jobs:
       - name: Upload Windows .exe installer & latest.yml
         uses: actions/upload-artifact@v4
         with:
-          name: DocFlow-PDF-Reader-Windows-exe
+          name: 123PDFWORLD-Reader-Windows-exe
           path: |
             desktop-reader/release/*.exe
             desktop-reader/release/*.blockmap
@@ -131,7 +131,7 @@ jobs:
       - name: Upload Linux .AppImage, .deb & latest-linux.yml
         uses: actions/upload-artifact@v4
         with:
-          name: DocFlow-PDF-Reader-Linux-AppImage-deb
+          name: 123PDFWORLD-Reader-Linux-AppImage-deb
           path: |
             desktop-reader/release/*.AppImage
             desktop-reader/release/*.deb
@@ -196,7 +196,7 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass docflow-reader-release \
               -keypass docflow-reader-release \
-              -dname "CN=DocFlow PDF Reader, O=docflowpdf.online, C=IN"
+              -dname "CN=123PDFWORLD Reader, O=123pdfworld.com, C=IN"
           fi
           echo "DOCFLOW_ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
 
@@ -211,12 +211,12 @@ jobs:
             -PDOCFLOW_VERSION_NAME="${{ steps.ver.outputs.name }}" \
             -PDOCFLOW_VERSION_CODE="${{ steps.ver.outputs.code }}"
           mkdir -p release
-          cp app/build/outputs/apk/release/app-release.apk "release/DocFlow-PDF-Reader-Android-${{ steps.ver.outputs.name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release/123PDFWORLD-Reader-Android-${{ steps.ver.outputs.name }}.apk"
 
       - name: Upload Android Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: DocFlow-PDF-Reader-Android-apk
+          name: 123PDFWORLD-Reader-Android-apk
           path: android-reader/release/*.apk
 
   publish-release:
@@ -249,14 +249,14 @@ jobs:
           cd release-artifacts
           EXE_FILE=$(ls -1 *.exe | head -n 1)
           if [ -n "$EXE_FILE" ]; then
-            zip -9 "DocFlow-PDF-Reader-Windows-Setup.zip" "$EXE_FILE"
+            zip -9 "123PDFWORLD-Reader-Windows-Setup.zip" "$EXE_FILE"
           fi
 
       - name: Publish Release with .exe, .zip, .AppImage, .deb, .apk, and OTA update manifests
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
-          name: DocFlow PDF Reader ${{ steps.rel.outputs.tag }}
+          name: 123PDFWORLD Reader ${{ steps.rel.outputs.tag }}
           generate_release_notes: true
           files: |
             release-artifacts/*.exe

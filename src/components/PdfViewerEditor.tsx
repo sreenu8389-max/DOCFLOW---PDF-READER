@@ -4202,12 +4202,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           {isNativeDesktop ? (
             <button
               type="button"
-              onClick={() => void getDocFlowNative()?.openExternal('https://docflowpdf.online/')}
-              title="Open DocFlowpdf.online in your web browser for Google Drive sync, OCR, Merge, Split & Office Conversion"
+              onClick={() => void getDocFlowNative()?.openExternal('https://123pdfworld.com/')}
+              title="Open 123pdfworld.com in your web browser for Google Drive sync, OCR, Merge, Split & Office Conversion"
               className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              Open Online Studio · DocFlowpdf.online
+              Open Online Studio · 123pdfworld.com
             </button>
           ) : (
             onUploadToDriveAndOpenOnline && (
@@ -4215,13 +4215,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 type="button"
                 onClick={handleUploadToDriveClick}
                 disabled={uploadingToDrive}
-                title="Upload this PDF to Google Drive and open with DocFlowpdf.online for OCR, Editing, Organizing & Office Conversion"
+                title="Upload this PDF to Google Drive and open with 123pdfworld.com for OCR, Editing, Organizing & Office Conversion"
                 className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <CloudUpload className="w-3.5 h-3.5" />
                 {uploadingToDrive
                   ? 'Uploading to Drive...'
-                  : 'Upload to Drive · Open with DocFlowpdf.online'}
+                  : 'Upload to Drive · Open with 123pdfworld.com'}
                 <ExternalLink className="w-3 h-3 opacity-90" />
               </button>
             )

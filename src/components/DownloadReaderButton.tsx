@@ -20,13 +20,13 @@ interface ReleaseInfo {
 
 const DEFAULT_GITHUB_REPO = 'sreenu8389-max/DOCFLOW---PDF-READER';
 const FALLBACK_WINDOWS_URL =
-  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.0/DocFlow-PDF-Reader-Setup-1.1.0-x64.exe';
+  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.4/DocFlow-PDF-Reader-Windows-Setup.zip';
 const FALLBACK_ANDROID_URL =
-  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/latest';
+  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.4/DocFlow-PDF-Reader-Android-1.1.4.apk';
 const FALLBACK_APPIMAGE_URL =
-  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.0/DocFlow-PDF-Reader-1.1.0-x86_64.AppImage';
+  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.4/DocFlow-PDF-Reader-1.1.4-x86_64.AppImage';
 const FALLBACK_DEB_URL =
-  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.0/docflow-pdf-reader_1.1.0_amd64.deb';
+  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.4/docflow-pdf-reader_1.1.4_amd64.deb';
 
 const GITHUB_REPO = (
   (import.meta.env.VITE_GITHUB_REPO as string | undefined) || DEFAULT_GITHUB_REPO
@@ -94,6 +94,39 @@ async function fetchLatestRelease(repoSlug: string): Promise<ReleaseInfo | null>
   return cachedReleasePromise;
 }
 
+export async function downloadLatestReaderAsset(
+  target: 'windows' | 'android' | 'appimage' | 'deb',
+): Promise<void> {
+  const info = await fetchLatestRelease(GITHUB_REPO);
+  if (target === 'windows') {
+    const asset = info?.windowsZip || info?.windowsExe;
+    triggerDirectFileDownload(
+      asset?.browser_download_url || FALLBACK_WINDOWS_URL,
+      asset?.name || 'DocFlow-PDF-Reader-Windows-Setup.zip',
+    );
+  } else if (target === 'android') {
+    const asset = info?.androidApk;
+    triggerDirectFileDownload(
+      asset?.browser_download_url || FALLBACK_ANDROID_URL,
+      asset?.name || 'DocFlow-PDF-Reader-Android-1.1.4.apk',
+    );
+  } else if (target === 'appimage') {
+    const asset = info?.linuxAppImage;
+    triggerDirectFileDownload(
+      asset?.browser_download_url || FALLBACK_APPIMAGE_URL,
+      asset?.name || 'DocFlow-PDF-Reader-1.1.4-x86_64.AppImage',
+    );
+  } else {
+    const asset = info?.linuxDeb;
+    triggerDirectFileDownload(
+      asset?.browser_download_url || FALLBACK_DEB_URL,
+      asset?.name || 'docflow-pdf-reader_1.1.4_amd64.deb',
+    );
+  }
+}
+
+export const DIRECT_ANDROID_APK_FALLBACK_URL = FALLBACK_ANDROID_URL;
+
 interface DownloadReaderButtonProps {
   variant?: 'header' | 'sidebar';
   collapsed?: boolean;
@@ -156,31 +189,10 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
     setOpen(false);
     setDownloading(true);
     try {
-      const info = await resolveRelease();
-      if (target === 'windows') {
-        const asset = info?.windowsZip || info?.windowsExe;
-        triggerDirectFileDownload(
-          asset?.browser_download_url || FALLBACK_WINDOWS_URL,
-          asset?.name || 'DocFlow-PDF-Reader-Setup-1.1.4-x64.exe',
-        );
-      } else if (target === 'android') {
-        const asset = info?.androidApk;
-        triggerDirectFileDownload(
-          asset?.browser_download_url || info?.htmlUrl || FALLBACK_ANDROID_URL,
-          asset?.name || 'DocFlow-PDF-Reader-Android.apk',
-        );
-      } else if (target === 'appimage') {
-        const asset = info?.linuxAppImage;
-        triggerDirectFileDownload(
-          asset?.browser_download_url || FALLBACK_APPIMAGE_URL,
-          asset?.name || 'DocFlow-PDF-Reader-1.1.4-x86_64.AppImage',
-        );
-      } else {
-        const asset = info?.linuxDeb;
-        triggerDirectFileDownload(
-          asset?.browser_download_url || FALLBACK_DEB_URL,
-          asset?.name || 'docflow-pdf-reader_1.1.4_amd64.deb',
-        );
+      await downloadLatestReaderAsset(target);
+      if (!release) {
+        const info = await resolveRelease();
+        if (info) setRelease(info);
       }
     } finally {
       setTimeout(() => setDownloading(false), 900);
@@ -266,13 +278,20 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
               <Download className="w-3.5 h-3.5 shrink-0" />
             )}
             <span className="hidden sm:inline">
-              {downloading ? 'Downloading...' : 'Download Reader'}
+              {downloading
+                ? 'Downloading...'
+                : detectedOs === 'android'
+                  ? 'Download Android App'
+                  : 'Download Reader'}
+            </span>
+            <span className="sm:hidden">
+              {downloading ? '...' : detectedOs === 'android' ? 'Android App' : 'App'}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            title="Choose Windows (.exe) or Linux (.AppImage / .deb)"
+            title="Choose Windows (.exe), Android (.apk), or Linux (.AppImage / .deb)"
             aria-label="Choose installer platform"
             className="px-2 border-l border-blue-500/70 text-white hover:bg-blue-700 transition-colors flex items-center justify-center"
           >

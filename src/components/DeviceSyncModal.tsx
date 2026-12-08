@@ -18,6 +18,7 @@ import { DOCFLOW_DRIVE_FOLDER_NAME, DOCFLOW_WORKSPACE_INDEX_FILE } from '../lib/
 import type { ConnectedDevice } from '../types/docflow';
 import { triggerDownload } from '../lib/pdfEngine';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { downloadLatestReaderAsset } from './DownloadReaderButton';
 
 interface DeviceSyncModalProps {
   open: boolean;
@@ -639,6 +640,29 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({
 
           {tab === 'mobile-web' && (
             <div className="space-y-4">
+              <div className="p-4 border border-emerald-200 rounded-xl bg-emerald-50/70 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                    <Smartphone className="w-4 h-4 text-emerald-600" />
+                    Standalone Offline Android Reader App (.apk)
+                  </div>
+                  <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md">
+                    100% Offline
+                  </span>
+                </div>
+                <p className="text-xs text-emerald-900/80 leading-relaxed">
+                  Install the standalone Android app for offline PDF viewing, highlighting, 128-bit password lock, eSign &amp; certificate signing, fast Google Tesseract OCR, and Telugu/Hindi/Tamil voice reading aloud.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void downloadLatestReaderAsset('android')}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Android Offline Reader (.apk)
+                </button>
+              </div>
+
               <div className="p-4 border border-slate-200 rounded-xl bg-slate-50 space-y-2">
                 <div className="text-xs font-semibold text-slate-900">
                   Instant Android Browser &amp; Home Screen Google Drive Sync

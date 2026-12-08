@@ -15,6 +15,7 @@ export default defineConfig(() => {
         includeAssets: [
           'favicon.ico',
           'apple-touch-icon.png',
+          'logo-123pdfworld.png',
           'icon.svg',
           'pwa-192x192.png',
           'pwa-512x512.png',
@@ -33,10 +34,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'DocFlow PDF Reader',
-          short_name: 'DocFlow Reader',
+          name: '123PDFWORLD Reader',
+          short_name: '123PDFWORLD',
           description:
-            'Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 & USB DSC token digital signatures, and Google Drive handoff to DocFlowpdf.online.',
+            'Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 & USB DSC token digital signatures, and Google Drive handoff to 123pdfworld.com.',
           theme_color: '#2563EB',
           background_color: '#F8FAFC',
           display: 'standalone',
@@ -66,7 +67,7 @@ export default defineConfig(() => {
           ],
           file_handlers: [
             {
-              name: 'DocFlow Offline PDF Reader',
+              name: '123PDFWORLD Offline PDF Reader',
               action: '/?mode=reader',
               accept: {
                 'application/pdf': ['.pdf'],
@@ -103,14 +104,14 @@ export default defineConfig(() => {
           ] as unknown as Array<{action: string; accept: Record<string, string[]>}>,
           shortcuts: [
             {
-              name: 'DocFlow Offline Reader',
+              name: '123PDFWORLD Offline Reader',
               short_name: 'Offline Reader',
               description: 'View, highlight, lock, eSign & USB DSC certificate-sign local PDFs offline',
               url: '/?mode=reader',
               icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
             },
             {
-              name: 'Open DocFlowpdf.online (Online)',
+              name: 'Open 123pdfworld.com (Online)',
               short_name: 'Online Studio',
               description: 'Online-only OCR, photo scanner, organizer & Office converter',
               url: '/',

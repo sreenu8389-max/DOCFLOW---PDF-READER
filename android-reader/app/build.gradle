@@ -3,8 +3,8 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-def resolvedVersionName = (project.findProperty('DOCFLOW_VERSION_NAME') ?: '1.1.4').toString()
-def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '10104').toString().toInteger()
+def resolvedVersionName = (project.findProperty('DOCFLOW_VERSION_NAME') ?: '1.1.5').toString()
+def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '10105').toString().toInteger()
 
 android {
     namespace 'online.docflowpdf.reader'

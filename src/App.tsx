@@ -250,7 +250,7 @@ function DocFlowShell() {
     (targetSection?: WorkspaceSection) => {
       const native = getDocFlowNative();
       if (native) {
-        void native.openExternal('https://docflowpdf.online/');
+        void native.openExternal('https://123pdfworld.com/');
         return;
       }
       setReaderMode(false);
@@ -712,7 +712,7 @@ function DocFlowShell() {
     let cancelled = false;
 
     const loadFromDriveHandoff = async () => {
-      showToast('Loading PDF from Google Drive into DocFlow Studio...');
+      showToast('Loading PDF from Google Drive into 123PDFWORLD Studio...');
       try {
         const [meta, bytes] = await Promise.all([
           getDriveFileMeta(driveAccessToken, pendingDriveFileId),
@@ -757,7 +757,7 @@ function DocFlowShell() {
         setReaderMode(false);
         setSection('viewer');
         window.history.replaceState({}, '', '/viewer');
-        showToast(`Opened "${docRecord.title}" from Google Drive in DocFlow Studio`);
+        showToast(`Opened "${docRecord.title}" from Google Drive in 123PDFWORLD Studio`);
       } catch (err) {
         if (!cancelled) {
           handleDriveError(err, 'Unable to open PDF from Google Drive');
@@ -772,10 +772,10 @@ function DocFlowShell() {
     };
   }, [pendingDriveFileId, driveAccessToken, isOnline, refreshLocalLibrary, handleDriveError, showToast]);
 
-  // Reader -> Google Drive non-destructive upload + "Open with DocFlowpdf.online" handoff
+  // Reader -> Google Drive non-destructive upload + "Open with 123pdfworld.com" handoff
   const handleUploadReaderPdfToDrive = async (bytes: Uint8Array, title: string) => {
     if (!isOnline) {
-      showToast('You are offline. Reconnect to upload to Google Drive and open in DocFlowpdf.online.');
+      showToast('You are offline. Reconnect to upload to Google Drive and open in 123pdfworld.com.');
       return;
     }
 
@@ -1317,8 +1317,8 @@ function DocFlowShell() {
   // Standalone Offline PDF Reader Shell (Adobe Acrobat Reader-style local desktop/PWA experience)
   if (readerMode) {
     const openOnlineUrl = driveHandoffInfo
-      ? `https://docflowpdf.online/?driveFileId=${encodeURIComponent(driveHandoffInfo.driveFileId)}`
-      : 'https://docflowpdf.online/';
+      ? `https://123pdfworld.com/?driveFileId=${encodeURIComponent(driveHandoffInfo.driveFileId)}`
+      : 'https://123pdfworld.com/';
 
     return (
       <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-900">
@@ -1347,7 +1347,7 @@ function DocFlowShell() {
                 setActiveBytes(null);
               }}
               className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 shrink-0"
-              title="DocFlow Offline PDF Reader Home"
+              title="123PDFWORLD Offline PDF Reader Home"
             >
               <DocFlowLogo size="sm" tone="dark" />
             </button>
@@ -1392,11 +1392,11 @@ function DocFlowShell() {
             <button
               type="button"
               onClick={() => exitReaderModeToStudio()}
-              title="Switch to full DocFlowpdf.online Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)"
+              title="Switch to full 123pdfworld.com Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">DocFlowpdf.online Studio</span>
+              <span className="hidden md:inline">123pdfworld.com Studio</span>
               <span className="md:hidden">Full Studio</span>
             </button>
 
@@ -1552,7 +1552,7 @@ function DocFlowShell() {
 
               <div className="p-5 space-y-3">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Your PDF (with all highlights, signatures, or lock applied) is safely uploaded to your Google Drive. Open it in <strong>DocFlowpdf.online</strong> for full Sejda text editing, multi-language OCR, page organizer, compression, and Office conversion.
+                  Your PDF (with all highlights, signatures, or lock applied) is safely uploaded to your Google Drive. Open it in <strong>123pdfworld.com</strong> for full in-place text editing, multi-language OCR, page organizer, compression, and Office conversion.
                 </p>
 
                 <button
@@ -1564,7 +1564,7 @@ function DocFlowShell() {
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs"
                 >
                   <LayoutGrid className="w-4 h-4" />
-                  Continue in DocFlow Full Studio Now
+                  Continue in 123PDFWORLD Full Studio Now
                 </button>
 
                 <a
@@ -1575,7 +1575,7 @@ function DocFlowShell() {
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs"
                 >
                   <ExternalLink className="w-4 h-4" />
-                  Open with DocFlowpdf.online in Browser
+                  Open with 123pdfworld.com in Browser
                 </a>
 
                 {driveHandoffInfo.webViewLink && (
@@ -1903,7 +1903,7 @@ function DocFlowShell() {
           {pendingDriveFileId && !driveAccessToken && authReady && (
             <div className="bg-blue-50 border-b border-blue-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950 shrink-0">
               <span className="font-medium">
-                A PDF from Google Drive is ready to open in DocFlow Studio. Sign in with Google to load it.
+                A PDF from Google Drive is ready to open in 123PDFWORLD Studio. Sign in with Google to load it.
               </span>
               <div className="flex items-center gap-2">
                 <button

@@ -132,9 +132,9 @@ class MainActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
             }
-            info.versionName ?: "1.1.4"
+            info.versionName ?: "1.1.5"
         } catch (_: Exception) {
-            "1.1.4"
+            "1.1.5"
         }
     }
 
@@ -709,7 +709,7 @@ class MainActivity : AppCompatActivity() {
                     resolveJsCallback(callbackId, "false")
                     return@post
                 }
-                val jobName = title.ifBlank { "DocFlow PDF Document" }
+                val jobName = title.ifBlank { "123PDFWORLD PDF Document" }
                 printManager.print(jobName, LocalPdfPrintAdapter(pdfFile, jobName), null)
                 resolveJsCallback(callbackId, "true")
             } catch (_: Exception) {
@@ -727,7 +727,7 @@ class MainActivity : AppCompatActivity() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager
                         if (printManager != null && view != null) {
-                            val jobName = title.ifBlank { "DocFlow PDF Document" }
+                            val jobName = title.ifBlank { "123PDFWORLD PDF Document" }
                             val adapter = view.createPrintDocumentAdapter(jobName)
                             printManager.print(jobName, adapter, null)
                             resolveJsCallback(callbackId, "true")

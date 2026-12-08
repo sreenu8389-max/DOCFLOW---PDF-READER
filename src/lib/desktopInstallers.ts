@@ -1,5 +1,5 @@
 function getAppOrigin(): string {
-  if (typeof window === 'undefined') return 'https://docflowpdf.online';
+  if (typeof window === 'undefined') return 'https://123pdfworld.com';
   return window.location.origin;
 }
 
@@ -74,9 +74,9 @@ function windowsPdfRegistryBlock(): string[] {
     '      $AppNameVal = (Get-ItemProperty $AppKey -ErrorAction SilentlyContinue).ApplicationName',
     '    }',
     '    $SupportsPdf = Test-Path (Join-Path $FullKey "SupportedTypes\\.pdf")',
-    '    $IsDocFlowKey = ($Name -eq "DocFlow.PDF") -or ($AppNameVal -match "DocFlow") -or ($CmdVal -match "docflowpdf\\.online")',
-    '    $IsUserChoicePwa = $UserChoiceProgId -and ($Name -eq $UserChoiceProgId) -and (($CmdVal -match "pwa_launcher|msedge_proxy|--app-id|docflow") -or ($Name -match "_crx_|pwa_launcher|msedge_proxy"))',
-    '    $IsCrxPdfHandler = ($Name -match "_crx_") -and $SupportsPdf -and (($AppNameVal -match "DocFlow") -or ($Name -eq $UserChoiceProgId))',
+    '    $IsDocFlowKey = ($Name -eq "DocFlow.PDF") -or ($AppNameVal -match "DocFlow|123PDFWORLD") -or ($CmdVal -match "123pdfworld\\.com|docflowpdf\\.online")',
+    '    $IsUserChoicePwa = $UserChoiceProgId -and ($Name -eq $UserChoiceProgId) -and (($CmdVal -match "pwa_launcher|msedge_proxy|--app-id|docflow|123pdfworld") -or ($Name -match "_crx_|pwa_launcher|msedge_proxy"))',
+    '    $IsCrxPdfHandler = ($Name -match "_crx_") -and $SupportsPdf -and (($AppNameVal -match "DocFlow|123PDFWORLD") -or ($Name -eq $UserChoiceProgId))',
     '    if ($IsDocFlowKey -or $IsUserChoicePwa -or $IsCrxPdfHandler) {',
     '      if ($CmdVal -and ($CmdVal -match "--app-id=" -or $CmdVal -match "pwa_launcher|msedge_proxy") -and -not $DetectedPwaCommand) {',
     '        $DetectedPwaCommand = $CmdVal',
@@ -101,11 +101,11 @@ function windowsPdfRegistryBlock(): string[] {
     '  # Register clean DocFlow.PDF ProgID pointing directly to Standalone Offline Reader (/?mode=reader)',
     '  $DocFlowProgKey = Join-Path $ClassesRoot "DocFlow.PDF"',
     '  New-Item -Path $DocFlowProgKey -Force | Out-Null',
-    '  Set-ItemProperty -Path $DocFlowProgKey -Name "(default)" -Value "DocFlow PDF Document"',
+    '  Set-ItemProperty -Path $DocFlowProgKey -Name "(default)" -Value "123PDFWORLD PDF Document"',
     '  New-Item -Path (Join-Path $DocFlowProgKey "DefaultIcon") -Force | Out-Null',
     '  Set-ItemProperty -Path (Join-Path $DocFlowProgKey "DefaultIcon") -Name "(default)" -Value "$PdfIconIco,0"',
     '  New-Item -Path (Join-Path $DocFlowProgKey "Application") -Force | Out-Null',
-    '  Set-ItemProperty -Path (Join-Path $DocFlowProgKey "Application") -Name "ApplicationName" -Value "DocFlow PDF Reader"',
+    '  Set-ItemProperty -Path (Join-Path $DocFlowProgKey "Application") -Name "ApplicationName" -Value "123PDFWORLD Reader"',
     '  Set-ItemProperty -Path (Join-Path $DocFlowProgKey "Application") -Name "ApplicationIcon" -Value "$PdfIconIco,0"',
     '  New-Item -Path (Join-Path $DocFlowProgKey "SupportedTypes") -Force | Out-Null',
     '  New-ItemProperty -Path (Join-Path $DocFlowProgKey "SupportedTypes") -Name ".pdf" -Value "" -PropertyType String -Force | Out-Null',
@@ -167,10 +167,10 @@ function windowsUsbBridgePs1Content(): string {
     '',
     'function Set-CorsHeaders($ctx) {',
     '  $origin = $ctx.Request.Headers["Origin"]',
-    '  if ($origin -and ($origin -match "^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?docflowpdf\\.online$|^https://[a-z0-9-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$")) {',
+    '  if ($origin -and ($origin -match "^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?(123pdfworld\\.com|docflowpdf\\.online)$|^https://[a-z0-9-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$")) {',
     '    $ctx.Response.Headers["Access-Control-Allow-Origin"] = $origin',
     '  } else {',
-    '    $ctx.Response.Headers["Access-Control-Allow-Origin"] = "https://docflowpdf.online"',
+    '    $ctx.Response.Headers["Access-Control-Allow-Origin"] = "https://123pdfworld.com"',
     '  }',
     '  $ctx.Response.Headers["Vary"] = "Origin"',
     '  $ctx.Response.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"',
@@ -374,7 +374,7 @@ export function buildWindowsReaderInstallerScript(appUrl = getAppOrigin()): stri
     '# DocFlow Standalone Offline PDF Reader Installer for Windows (10 / 11)',
     '# Installs ONLY the lightweight Offline PDF Reader (View, Highlight, Lock, eSign, Certificate & USB Token Sign)',
     '$ErrorActionPreference = "Stop"',
-    '$AppName = "DocFlow PDF Reader"',
+    '$AppName = "123PDFWORLD Reader"',
     `$AppUrl = "${safeUrl}"`,
     '$ReaderUrl = "$AppUrl/?mode=reader"',
     '$InstallDir = Join-Path $env:LOCALAPPDATA "DocFlowReader"',
@@ -401,7 +401,7 @@ export function buildWindowsReaderInstallerScript(appUrl = getAppOrigin()): stri
     '',
     '$BrowserExe = $Candidates | Where-Object { Test-Path $_ } | Select-Object -First 1',
     'if (-not $BrowserExe) {',
-    '  Write-Host "Microsoft Edge, Google Chrome, or Brave is required to run DocFlow PDF Reader in standalone offline window mode." -ForegroundColor Red',
+    '  Write-Host "Microsoft Edge, Google Chrome, or Brave is required to run 123PDFWORLD Reader in standalone offline window mode." -ForegroundColor Red',
     '  exit 1',
     '}',
     '',
@@ -413,28 +413,28 @@ export function buildWindowsReaderInstallerScript(appUrl = getAppOrigin()): stri
     '$WshShell = New-Object -ComObject WScript.Shell',
     '',
     '# 1. Start Menu Shortcut',
-    '$StartMenuPath = Join-Path $env:APPDATA "Microsoft\\Windows\\Start Menu\\Programs\\DocFlow PDF Reader.lnk"',
+    '$StartMenuPath = Join-Path $env:APPDATA "Microsoft\\Windows\\Start Menu\\Programs\\123PDFWORLD Reader.lnk"',
     '$StartShortcut = $WshShell.CreateShortcut($StartMenuPath)',
     '$StartShortcut.TargetPath = $BrowserExe',
     '$StartShortcut.Arguments = $Arguments',
     '$StartShortcut.WorkingDirectory = $InstallDir',
-    '$StartShortcut.Description = "DocFlow Standalone Offline PDF Reader (View, Highlight, Lock, eSign, Certificate & USB Token Sign)"',
+    '$StartShortcut.Description = "123PDFWORLD Standalone Offline PDF Reader (View, Highlight, Lock, eSign, Certificate & USB Token Sign)"',
     'if (Test-Path $IconIco) { $StartShortcut.IconLocation = "$IconIco,0" }',
     '$StartShortcut.Save()',
     '',
     '# 2. Desktop Shortcut',
-    '$DesktopPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "DocFlow PDF Reader.lnk"',
+    '$DesktopPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "123PDFWORLD Reader.lnk"',
     '$DesktopShortcut = $WshShell.CreateShortcut($DesktopPath)',
     '$DesktopShortcut.TargetPath = $BrowserExe',
     '$DesktopShortcut.Arguments = $Arguments',
     '$DesktopShortcut.WorkingDirectory = $InstallDir',
-    '$DesktopShortcut.Description = "DocFlow Standalone Offline PDF Reader (View, Highlight, Lock, eSign, Certificate & USB Token Sign)"',
+    '$DesktopShortcut.Description = "123PDFWORLD Standalone Offline PDF Reader (View, Highlight, Lock, eSign, Certificate & USB Token Sign)"',
     'if (Test-Path $IconIco) { $DesktopShortcut.IconLocation = "$IconIco,0" }',
     '$DesktopShortcut.Save()',
     '',
     'Write-Host ""',
-    'Write-Host "DocFlow Standalone Offline PDF Reader + USB DSC Token Auto-Detect are ready!" -ForegroundColor Green',
-    'Write-Host "Plug in any USB DSC token (ePass2003, ProxKey, Watchdata, SafeNet, YubiKey) and DocFlow Reader will auto-detect its certificates." -ForegroundColor Cyan',
+    'Write-Host "123PDFWORLD Standalone Offline PDF Reader + USB DSC Token Auto-Detect are ready!" -ForegroundColor Green',
+    'Write-Host "Plug in any USB DSC token (ePass2003, ProxKey, Watchdata, SafeNet, YubiKey) and 123PDFWORLD Reader will auto-detect its certificates." -ForegroundColor Cyan',
     'Start-Process -FilePath $BrowserExe -ArgumentList $Arguments',
     '',
   ];
@@ -518,7 +518,7 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALLOWED_ORIGIN_RE = re.compile(
-    r"^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?docflowpdf\\.online$|^https://[a-z0-9-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$"
+    r"^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https://(www\\.)?(123pdfworld\\.com|docflowpdf\\.online)$|^https://[a-z0-9-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$"
 )
 
 PKCS11_CANDIDATES = [
@@ -657,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
         if origin and ALLOWED_ORIGIN_RE.match(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
         else:
-            self.send_header("Access-Control-Allow-Origin", "https://docflowpdf.online")
+            self.send_header("Access-Control-Allow-Origin", "https://123pdfworld.com")
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Access-Control-Request-Private-Network")
@@ -755,7 +755,7 @@ export function buildLinuxReaderInstallerScript(appUrl = getAppOrigin()): string
 
 set -euo pipefail
 
-APP_NAME="DocFlow PDF Reader"
+APP_NAME="123PDFWORLD Reader"
 APP_ID="docflow-reader"
 APP_URL="${safeUrl}"
 READER_URL="$APP_URL/?mode=reader"
@@ -792,7 +792,7 @@ if [ -z "$BROWSER_CMD" ] && command -v flatpak >/dev/null 2>&1; then
 fi
 
 if [ -z "$BROWSER_CMD" ]; then
-  echo "Error: Please install Chromium, Google Chrome, Brave, or Microsoft Edge to run DocFlow PDF Reader in standalone offline window mode." >&2
+  echo "Error: Please install Chromium, Google Chrome, Brave, or Microsoft Edge to run 123PDFWORLD Reader in standalone offline window mode." >&2
   exit 1
 fi
 
@@ -814,7 +814,7 @@ chmod +x "$BRIDGE_SCRIPT"
 cat > "$AUTOSTART_DIR/docflow-usb-bridge.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=DocFlow USB Token Auto-Detect Bridge
+Name=123PDFWORLD USB Token Auto-Detect Bridge
 Exec=python3 $BRIDGE_SCRIPT
 Hidden=false
 NoDisplay=true
@@ -831,9 +831,9 @@ cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=DocFlow PDF Reader
+Name=123PDFWORLD Reader
 GenericName=Offline PDF Reader
-Comment=Standalone offline PDF reader: view, highlight, lock, eSign, USB token certificate signing & Drive handoff to DocFlowpdf.online
+Comment=Standalone offline PDF reader: view, highlight, lock, eSign, USB token certificate signing & Drive handoff to 123pdfworld.com
 Exec=$BROWSER_CMD --app=$READER_URL --user-data-dir=$PROFILE_DIR --class=DocFlowReader %U
 Icon=$ICON_PATH
 Terminal=false
@@ -846,16 +846,16 @@ EOF
 chmod +x "$DESKTOP_FILE"
 
 if [ -d "$HOME/Desktop" ]; then
-  cp "$DESKTOP_FILE" "$HOME/Desktop/DocFlow-PDF-Reader.desktop"
-  chmod +x "$HOME/Desktop/DocFlow-PDF-Reader.desktop"
+  cp "$DESKTOP_FILE" "$HOME/Desktop/123PDFWORLD-Reader.desktop"
+  chmod +x "$HOME/Desktop/123PDFWORLD-Reader.desktop"
 fi
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" || true
 
 echo ""
-echo "DocFlow Standalone Offline PDF Reader installed!"
-echo "Launching DocFlow PDF Reader once to cache offline reader files..."
+echo "123PDFWORLD Standalone Offline PDF Reader installed!"
+echo "Launching 123PDFWORLD Reader once to cache offline reader files..."
 nohup $BROWSER_CMD --app="$READER_URL" --user-data-dir="$PROFILE_DIR" --class=DocFlowReader >/dev/null 2>&1 &
 `;
 }

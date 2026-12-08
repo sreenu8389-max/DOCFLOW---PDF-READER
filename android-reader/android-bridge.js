@@ -93,9 +93,9 @@
     platform: 'android',
     appVersion: (function () {
       try {
-        return String(bridge.getAppVersion() || '1.1.4');
+        return String(bridge.getAppVersion() || '1.1.5');
       } catch (_) {
-        return '1.1.4';
+        return '1.1.5';
       }
     })(),
 
@@ -169,7 +169,7 @@
 
     printHtml: function (html) {
       return callAsync(function (cbId) {
-        bridge.printHtml(cbId, String(html || ''), 'DocFlow PDF Document');
+        bridge.printHtml(cbId, String(html || ''), '123PDFWORLD PDF Document');
       }).then(function (ok) {
         return Boolean(ok);
       });
@@ -180,7 +180,7 @@
         try {
           var uploadId = uploadBytes(payload.pdfBytes);
           return callAsync(function (cbId) {
-            bridge.commitPrintPdf(cbId, uploadId, String(payload.title || 'DocFlow PDF Document'));
+            bridge.commitPrintPdf(cbId, uploadId, String(payload.title || '123PDFWORLD PDF Document'));
           }).then(function (ok) {
             return Boolean(ok);
           });
@@ -189,7 +189,7 @@
         }
       }
       return callAsync(function (cbId) {
-        bridge.printHtml(cbId, String((payload && payload.html) || ''), String((payload && payload.title) || 'DocFlow PDF Document'));
+        bridge.printHtml(cbId, String((payload && payload.html) || ''), String((payload && payload.title) || '123PDFWORLD PDF Document'));
       }).then(function (ok) {
         return Boolean(ok);
       });

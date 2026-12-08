@@ -61,7 +61,7 @@ export default defineConfig(() => {
         transformIndexHtml(html) {
           return html
             // Update window title for native desktop/mobile app
-            .replace(/<title>[\s\S]*?<\/title>/i, '<title>DocFlow PDF Reader</title>')
+            .replace(/<title>[\s\S]*?<\/title>/i, '<title>123PDFWORLD Reader</title>')
             // Inject synchronous Android WebView native bridge shim (no-op on Desktop/Electron)
             .replace(
               /<\/head>/i,
@@ -110,7 +110,7 @@ export default defineConfig(() => {
           const nshPath = path.join(desktopBuildDir, 'installer.nsh');
           fs.writeFileSync(
             nshPath,
-            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "workflowpdf.online"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://workflowpdf.online"\n!macroend\n',
+            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "123pdfworld.com"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://123pdfworld.com"\n!macroend\n',
           );
 
           // Keep offline OCR traineddata (ocr/) and offline Indic TTS WASM (tts/) so standalone

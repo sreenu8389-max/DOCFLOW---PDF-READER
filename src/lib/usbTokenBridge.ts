@@ -362,7 +362,7 @@ export async function signAttrsWithUsbTokenBridge(params: {
     });
   } catch {
     throw new Error(
-      'Cannot reach DocFlow USB Token Service on http://127.0.0.1:47219. Start the USB Token Service (or open DocFlow Desktop Reader) and try again.',
+      'Cannot reach 123PDFWORLD USB Token Service on http://127.0.0.1:47219. Start the USB Token Service (or open 123PDFWORLD Reader) and try again.',
     );
   }
 
