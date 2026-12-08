@@ -10,4 +10,9 @@ coverage/
 desktop-reader/node_modules/
 desktop-reader/renderer-dist/
 desktop-reader/release/
+android-reader/.gradle/
+android-reader/app/build/
+android-reader/app/src/main/assets/reader/
+android-reader/release/
+android-reader/local.properties
 

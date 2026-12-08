@@ -564,7 +564,7 @@ export async function extractPageTextRegions(
 
       const shouldSplit =
         !mustStayAttached &&
-        (gap > avgFont * 1.35 ||
+        (gap > avgFont * 1.05 ||
           fontDiff > 0.18 ||
           prev.bold !== it.bold ||
           prev.italic !== it.italic ||

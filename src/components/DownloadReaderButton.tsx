@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, Laptop, Loader2, Terminal } from 'lucide-react';
+import { ChevronDown, Download, Laptop, Loader2, Smartphone, Terminal } from 'lucide-react';
 import { getDocFlowNative } from '../types/docflowNative';
 
 interface GithubAsset {
@@ -13,6 +13,7 @@ interface ReleaseInfo {
   htmlUrl: string;
   windowsZip?: GithubAsset;
   windowsExe?: GithubAsset;
+  androidApk?: GithubAsset;
   linuxAppImage?: GithubAsset;
   linuxDeb?: GithubAsset;
 }
@@ -20,6 +21,8 @@ interface ReleaseInfo {
 const DEFAULT_GITHUB_REPO = 'sreenu8389-max/DOCFLOW---PDF-READER';
 const FALLBACK_WINDOWS_URL =
   'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.0/DocFlow-PDF-Reader-Setup-1.1.0-x64.exe';
+const FALLBACK_ANDROID_URL =
+  'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/latest';
 const FALLBACK_APPIMAGE_URL =
   'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.1.0/DocFlow-PDF-Reader-1.1.0-x86_64.AppImage';
 const FALLBACK_DEB_URL =
@@ -32,11 +35,12 @@ const GITHUB_REPO = (
   .replace(/^https?:\/\/github\.com\//i, '')
   .replace(/\/+$/, '');
 
-function detectDesktopOs(): 'windows' | 'linux' | 'other' {
+function detectClientOs(): 'windows' | 'linux' | 'android' | 'other' {
   if (typeof navigator === 'undefined') return 'windows';
   const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('android')) return 'android';
   if (ua.includes('win')) return 'windows';
-  if (ua.includes('linux') && !ua.includes('android')) return 'linux';
+  if (ua.includes('linux')) return 'linux';
   return 'other';
 }
 
@@ -80,6 +84,7 @@ async function fetchLatestRelease(repoSlug: string): Promise<ReleaseInfo | null>
             return lower.endsWith('.zip') && (lower.includes('win') || lower.includes('setup') || lower.includes('exe'));
           }),
           windowsExe: assets.find((a) => a.name.toLowerCase().endsWith('.exe')),
+          androidApk: assets.find((a) => a.name.toLowerCase().endsWith('.apk')),
           linuxAppImage: assets.find((a) => a.name.toLowerCase().endsWith('.appimage')),
           linuxDeb: assets.find((a) => a.name.toLowerCase().endsWith('.deb')),
         };
@@ -102,7 +107,7 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
   const [downloading, setDownloading] = useState(false);
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const detectedOs = detectDesktopOs();
+  const detectedOs = detectClientOs();
   const isNativeDesktop = Boolean(getDocFlowNative()?.isNativeDesktop);
 
   // Preload latest GitHub release asset URLs silently on mount so downloads start instantly
@@ -147,7 +152,7 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
     return info;
   };
 
-  const startPlatformDownload = async (target: 'windows' | 'appimage' | 'deb') => {
+  const startPlatformDownload = async (target: 'windows' | 'android' | 'appimage' | 'deb') => {
     setOpen(false);
     setDownloading(true);
     try {
@@ -156,19 +161,25 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
         const asset = info?.windowsZip || info?.windowsExe;
         triggerDirectFileDownload(
           asset?.browser_download_url || FALLBACK_WINDOWS_URL,
-          asset?.name || 'DocFlow-PDF-Reader-Setup-1.1.0-x64.exe',
+          asset?.name || 'DocFlow-PDF-Reader-Setup-1.1.4-x64.exe',
+        );
+      } else if (target === 'android') {
+        const asset = info?.androidApk;
+        triggerDirectFileDownload(
+          asset?.browser_download_url || info?.htmlUrl || FALLBACK_ANDROID_URL,
+          asset?.name || 'DocFlow-PDF-Reader-Android.apk',
         );
       } else if (target === 'appimage') {
         const asset = info?.linuxAppImage;
         triggerDirectFileDownload(
           asset?.browser_download_url || FALLBACK_APPIMAGE_URL,
-          asset?.name || 'DocFlow-PDF-Reader-1.1.0-x86_64.AppImage',
+          asset?.name || 'DocFlow-PDF-Reader-1.1.4-x86_64.AppImage',
         );
       } else {
         const asset = info?.linuxDeb;
         triggerDirectFileDownload(
           asset?.browser_download_url || FALLBACK_DEB_URL,
-          asset?.name || 'docflow-pdf-reader_1.1.0_amd64.deb',
+          asset?.name || 'docflow-pdf-reader_1.1.4_amd64.deb',
         );
       }
     } finally {
@@ -177,6 +188,10 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
   };
 
   const handlePrimaryDownload = () => {
+    if (detectedOs === 'android') {
+      void startPlatformDownload('android');
+      return;
+    }
     void startPlatformDownload(detectedOs === 'linux' ? 'appimage' : 'windows');
   };
 
@@ -273,7 +288,7 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
           <div className="flex items-center justify-between px-1 pb-2 mb-2 border-b border-slate-100">
             <div>
               <p className="text-xs font-bold text-slate-900">Direct Installer Download</p>
-              <p className="text-[11px] text-slate-500">100% offline Windows &amp; Linux app</p>
+              <p className="text-[11px] text-slate-500">100% offline Windows, Android &amp; Linux</p>
             </div>
             {release?.tagName && (
               <span className="font-mono text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-md">
@@ -306,6 +321,31 @@ export const DownloadReaderButton: React.FC<DownloadReaderButtonProps> = ({
                 </span>
               </span>
               <Download className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void startPlatformDownload('android')}
+              className={`w-full text-left flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-colors ${
+                detectedOs === 'android'
+                  ? 'bg-emerald-50/90 border-emerald-300 hover:bg-emerald-100/70'
+                  : 'bg-slate-50/70 border-slate-200/80 hover:bg-slate-100'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-900 truncate">
+                    Android Offline App (.apk)
+                  </span>
+                  <span className="block text-[10px] text-slate-500">
+                    {release?.androidApk
+                      ? `Android 7+ · ${formatMb(release.androidApk.size)}`
+                      : 'Android 7+ · Offline OCR & Voice'}
+                  </span>
+                </span>
+              </span>
+              <Download className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             </button>
 
             <button

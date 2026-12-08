@@ -1,0 +1,75 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def resolvedVersionName = (project.findProperty('DOCFLOW_VERSION_NAME') ?: '1.1.4').toString()
+def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '10104').toString().toInteger()
+
+android {
+    namespace 'online.docflowpdf.reader'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "online.docflowpdf.reader"
+        minSdk 24
+        targetSdk 34
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('DOCFLOW_ANDROID_KEYSTORE_PATH') ?: (project.findProperty('DOCFLOW_KEYSTORE_PATH') ?: '')
+            if (ksPath && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv('DOCFLOW_ANDROID_KEYSTORE_PASSWORD') ?: 'docflow-reader-release'
+                keyAlias System.getenv('DOCFLOW_ANDROID_KEY_ALIAS') ?: 'docflow-reader'
+                keyPassword System.getenv('DOCFLOW_ANDROID_KEY_PASSWORD') ?: 'docflow-reader-release'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
+        debug {
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    androidResources {
+        // Keep pre-compressed OCR traineddata (.gz) and WASM binaries uncompressed for fast mmap/streaming
+        noCompress 'gz', 'wasm', 'mjs'
+    }
+
+    packaging {
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}']
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity-ktx:1.9.1'
+    implementation 'androidx.webkit:webkit:1.11.0'
+}

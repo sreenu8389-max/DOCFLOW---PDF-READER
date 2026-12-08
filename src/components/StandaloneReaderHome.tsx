@@ -42,7 +42,9 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
 }) => {
   const [dragging, setDragging] = useState(false);
   const usbTokens = useUsbTokenAutoDetect(true);
-  const isNativeDesktop = Boolean(getDocFlowNative()?.isNativeDesktop);
+  const nativeBridge = getDocFlowNative();
+  const isNativeDesktop = Boolean(nativeBridge?.isNativeDesktop);
+  const isNativeAndroid = nativeBridge?.platform === 'android';
 
   const offlineDocs = documents.filter((d) => d.cachedOffline).slice(0, 8);
   const hardwareCerts = usbTokens.certificates.filter((c) => c.isHardwareToken);
@@ -109,7 +111,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm"
             >
               <FolderOpen className="w-4 h-4" />
-              Open PDF from Computer
+              {isNativeAndroid ? 'Open PDF from Phone' : 'Open PDF from Computer'}
             </button>
             <button
               type="button"
@@ -122,7 +124,11 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
-            <span>Drop any .pdf file here or press Ctrl+O</span>
+            <span>
+              {isNativeAndroid
+                ? 'Open any PDF from Files, WhatsApp, Gmail, or Downloads'
+                : 'Drop any .pdf file here or press Ctrl+O'}
+            </span>
             {!isOnline && (
               <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
                 <WifiOff className="w-3.5 h-3.5" />

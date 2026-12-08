@@ -1,12 +1,12 @@
-name: Build Native DocFlow PDF Reader (.exe, .AppImage, .deb)
+name: Build Native DocFlow PDF Reader (.exe, .AppImage, .deb, .apk)
 
 on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.1). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.4). Leave empty for artifacts only.'
         required: false
-        default: '1.1.1'
+        default: '1.1.4'
         type: string
   push:
     tags:
@@ -137,13 +137,95 @@ jobs:
             desktop-reader/release/*.deb
             desktop-reader/release/latest-linux.yml
 
+  build-android:
+    name: Android Standalone Offline Reader (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Resolve Android version metadata
+        id: ver
+        shell: bash
+        run: |
+          VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('desktop-reader/package.json','utf8')).version)")
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.release_version }}" ]]; then
+            VER="${{ inputs.release_version }}"
+            VER="${VER#v}"
+          fi
+          IFS='.' read -r MAJ MIN PAT <<< "${VER}"
+          MAJ=${MAJ:-1}; MIN=${MIN:-1}; PAT=${PAT:-4}
+          CODE=$(( MAJ * 10000 + MIN * 100 + PAT ))
+          echo "name=${VER}" >> "$GITHUB_OUTPUT"
+          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Install root build dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build offline Reader renderer & sync into Android assets
+        run: npm run build:reader
+
+      - name: Prepare Android APK signing keystore
+        shell: bash
+        run: |
+          KS_PATH="$RUNNER_TEMP/docflow-release.keystore"
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "$KS_PATH"
+          else
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias docflow-reader \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass docflow-reader-release \
+              -keypass docflow-reader-release \
+              -dname "CN=DocFlow PDF Reader, O=docflowpdf.online, C=IN"
+          fi
+          echo "DOCFLOW_ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Build signed Android Release APK
+        working-directory: android-reader
+        env:
+          DOCFLOW_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'docflow-reader-release' }}
+          DOCFLOW_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'docflow-reader' }}
+          DOCFLOW_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'docflow-reader-release' }}
+        run: |
+          gradle assembleRelease --no-daemon \
+            -PDOCFLOW_VERSION_NAME="${{ steps.ver.outputs.name }}" \
+            -PDOCFLOW_VERSION_CODE="${{ steps.ver.outputs.code }}"
+          mkdir -p release
+          cp app/build/outputs/apk/release/app-release.apk "release/DocFlow-PDF-Reader-Android-${{ steps.ver.outputs.name }}.apk"
+
+      - name: Upload Android Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DocFlow-PDF-Reader-Android-apk
+          path: android-reader/release/*.apk
+
   publish-release:
     name: Publish GitHub Release & Push OTA Updates
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-android]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_version != ''
     runs-on: ubuntu-latest
     steps:
-      - name: Download all built desktop installers & update manifests
+      - name: Download all built desktop & Android installers
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
@@ -170,7 +252,7 @@ jobs:
             zip -9 "DocFlow-PDF-Reader-Windows-Setup.zip" "$EXE_FILE"
           fi
 
-      - name: Publish Release with .exe, .zip, .AppImage, .deb, and OTA update manifests
+      - name: Publish Release with .exe, .zip, .AppImage, .deb, .apk, and OTA update manifests
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
@@ -182,5 +264,6 @@ jobs:
             release-artifacts/*.blockmap
             release-artifacts/*.AppImage
             release-artifacts/*.deb
+            release-artifacts/*.apk
             release-artifacts/latest.yml
             release-artifacts/latest-linux.yml

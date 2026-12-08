@@ -60,14 +60,19 @@ export default defineConfig(() => {
         name: 'clean-native-reader-html',
         transformIndexHtml(html) {
           return html
-            // Update window title for native desktop app
+            // Update window title for native desktop/mobile app
             .replace(/<title>[\s\S]*?<\/title>/i, '<title>DocFlow PDF Reader</title>')
-            // Remove online Google AdSense script from native offline desktop reader
+            // Inject synchronous Android WebView native bridge shim (no-op on Desktop/Electron)
+            .replace(
+              /<\/head>/i,
+              '  <script src="./android-bridge.js"></script>\n</head>',
+            )
+            // Remove online Google AdSense script from native offline reader
             .replace(
               /<script[^>]*googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[\s\S]*?<\/script>/gi,
               '',
             )
-            // Remove static web SEO fallback inside #root so the desktop window launches cleanly
+            // Remove static web SEO fallback inside #root so the native window launches cleanly
             .replace(/<div id="root">[\s\S]*?<\/div>/i, '<div id="root"></div>');
         },
       },
@@ -109,7 +114,7 @@ export default defineConfig(() => {
           );
 
           // Keep offline OCR traineddata (ocr/) and offline Indic TTS WASM (tts/) so standalone
-          // desktop reader reads native and scanned Telugu/Hindi/Tamil PDFs 100% offline.
+          // desktop & Android readers read native and scanned Telugu/Hindi/Tamil PDFs 100% offline.
           // Only prune web-only SEO/ads assets.
           for (const rel of [
             'og-card.jpg',
@@ -122,6 +127,18 @@ export default defineConfig(() => {
             if (fs.existsSync(target)) {
               fs.rmSync(target, { recursive: true, force: true });
             }
+          }
+
+          // Copy Android WebView native bridge shim into renderer output and sync into Android assets
+          const bridgeSrc = path.resolve(rootDir, 'android-reader/android-bridge.js');
+          if (fs.existsSync(bridgeSrc)) {
+            fs.copyFileSync(bridgeSrc, path.join(outDir, 'android-bridge.js'));
+          }
+          const androidReaderDir = path.resolve(rootDir, 'android-reader/app/src/main/assets/reader');
+          if (fs.existsSync(path.resolve(rootDir, 'android-reader/app/src/main'))) {
+            fs.rmSync(androidReaderDir, { recursive: true, force: true });
+            fs.mkdirSync(androidReaderDir, { recursive: true });
+            fs.cpSync(outDir, androidReaderDir, { recursive: true, force: true });
           }
         },
       },

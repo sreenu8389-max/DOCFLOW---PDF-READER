@@ -202,13 +202,98 @@ function prepareFastOcrCanvas(source: HTMLCanvasElement): {
 }
 
 /**
+ * Detects page-level vertical column gutters by projecting inter-word gaps across all OCR lines.
+ * Even when two sections have a narrow gap (0.8%–1.5% of page width), aligned word gaps across
+ * multiple stacked lines reveal the exact vertical seam so zero lines bleed across sections.
+ */
+function detectPageColumnGutters(lines: TesseractLineLike[], canvasWidth: number): number[] {
+  if (lines.length < 3 || canvasWidth < 100) return [];
+  const BINS = 200; // 0.5% page width resolution
+  const gapHits = new Int32Array(BINS);
+  const wordCoverage = new Int32Array(BINS);
+  let multiWordLines = 0;
+
+  for (const ln of lines) {
+    const words = (ln.words || [])
+      .filter((w) => w.text && w.text.trim() && w.bbox)
+      .sort((a, b) => a.bbox!.x0 - b.bbox!.x0);
+    if (words.length < 2) continue;
+    multiWordLines++;
+
+    const lineH = ln.bbox ? Math.max(8, ln.bbox.y1 - ln.bbox.y0) : 16;
+    const minGutterPx = Math.max(canvasWidth * 0.006, lineH * 0.45);
+
+    const lineGapBins = new Set<number>();
+    const lineWordBins = new Set<number>();
+
+    for (let i = 0; i < words.length; i++) {
+      const wb = words[i].bbox!;
+      const wb0 = Math.max(0, Math.min(BINS - 1, Math.floor((wb.x0 / canvasWidth) * BINS)));
+      const wb1 = Math.max(0, Math.min(BINS - 1, Math.floor((wb.x1 / canvasWidth) * BINS)));
+      for (let b = wb0; b <= wb1; b++) lineWordBins.add(b);
+
+      if (i > 0) {
+        const prevB = words[i - 1].bbox!;
+        const gapPx = wb.x0 - prevB.x1;
+        if (gapPx >= minGutterPx) {
+          const g0 = Math.max(0, Math.min(BINS - 1, Math.floor((prevB.x1 / canvasWidth) * BINS)));
+          const g1 = Math.max(0, Math.min(BINS - 1, Math.floor((wb.x0 / canvasWidth) * BINS)));
+          for (let b = g0; b <= g1; b++) lineGapBins.add(b);
+        }
+      }
+    }
+
+    for (const b of lineGapBins) gapHits[b]++;
+    for (const b of lineWordBins) wordCoverage[b]++;
+  }
+
+  if (multiWordLines < 3) return [];
+
+  // A true column gutter has repeated gaps AND very few words crossing that X bin
+  const minRequiredHits = Math.max(3, Math.ceil(multiWordLines * 0.3));
+  const gutters: number[] = [];
+  const startBin = Math.floor(BINS * 0.16);
+  const endBin = Math.floor(BINS * 0.84);
+
+  let b = startBin;
+  while (b <= endBin) {
+    if (gapHits[b] >= minRequiredHits && wordCoverage[b] <= Math.max(2, Math.floor(gapHits[b] * 0.35))) {
+      let peakBin = b;
+      let peakHits = gapHits[b];
+      let endRun = b;
+      while (
+        endRun + 1 <= endBin &&
+        gapHits[endRun + 1] >= minRequiredHits &&
+        wordCoverage[endRun + 1] <= Math.max(2, Math.floor(gapHits[endRun + 1] * 0.35))
+      ) {
+        endRun++;
+        if (gapHits[endRun] > peakHits) {
+          peakHits = gapHits[endRun];
+          peakBin = endRun;
+        }
+      }
+      gutters.push((peakBin + 0.5) / BINS);
+      b = endRun + 8; // skip at least 4% width before searching next gutter
+    } else {
+      b++;
+    }
+  }
+
+  return gutters;
+}
+
+/**
  * Splits a single OCR line into column-separated segments whenever a wide horizontal gap
- * exists between words, so tables on scanned documents remain genuine multi-column tables!
+ * or a detected page-level vertical column gutter exists between words.
  */
 function splitOcrLineIntoCellSegments(
   ln: TesseractLineLike,
+  canvasWidth = 1000,
+  detectedGutters: number[] = [],
 ): Array<{ text: string; bbox: { x0: number; y0: number; x1: number; y1: number } }> {
-  const words = (ln.words || []).filter((w) => w.text && w.text.trim() && w.bbox);
+  const words = (ln.words || [])
+    .filter((w) => w.text && w.text.trim() && w.bbox)
+    .sort((a, b) => a.bbox!.x0 - b.bbox!.x0);
   if (words.length <= 1) {
     const clean = (ln.text || '').replace(/\s+/g, ' ').trim();
     if (!clean || !ln.bbox) return [];
@@ -219,8 +304,9 @@ function splitOcrLineIntoCellSegments(
   const totalChars = words.reduce((acc, w) => acc + (w.text?.trim().length || 1), 0);
   const totalWordW = words.reduce((acc, w) => acc + Math.max(2, w.bbox!.x1 - w.bbox!.x0), 0);
   const avgCharW = Math.max(4, totalWordW / Math.max(1, totalChars));
-  // Split whenever words are separated by a clear column/section gutter (wider than a normal word space)
-  const columnGapThreshold = Math.max(avgCharW * 2.4, lineH * 1.2);
+  // Split whenever words are separated by a column/section gutter (wider than normal word spacing)
+  const columnGapThreshold = Math.max(avgCharW * 2.0, lineH * 0.95);
+  const narrowGutterMinPx = Math.max(avgCharW * 0.85, lineH * 0.4);
 
   const segments: Array<{
     words: string[];
@@ -234,7 +320,16 @@ function splitOcrLineIntoCellSegments(
     const txt = (w.text || '').trim();
     const b = w.bbox!;
     const prev = segments[segments.length - 1];
-    if (prev && b.x0 - prev.x1 <= columnGapThreshold) {
+    let crossesDetectedGutter = false;
+    if (prev && detectedGutters.length > 0 && canvasWidth > 0) {
+      const gapPx = b.x0 - prev.x1;
+      if (gapPx >= narrowGutterMinPx) {
+        const gStart = prev.x1 / canvasWidth - 0.004;
+        const gEnd = b.x0 / canvasWidth + 0.004;
+        crossesDetectedGutter = detectedGutters.some((gx) => gx >= gStart && gx <= gEnd);
+      }
+    }
+    if (prev && !crossesDetectedGutter && b.x0 - prev.x1 <= columnGapThreshold) {
       prev.words.push(txt);
       prev.x1 = Math.max(prev.x1, b.x1);
       prev.y0 = Math.min(prev.y0, b.y0);
@@ -291,11 +386,12 @@ export async function ocrCanvasToRegions(
 
     const cw = Math.max(1, ocrCanvas.width);
     const ch = Math.max(1, ocrCanvas.height);
+    const detectedGutters = detectPageColumnGutters(collectedLines, cw);
     const rawRegions: DetectedTextRegion[] = [];
     let segIdx = 0;
 
     for (const ln of collectedLines) {
-      const segs = splitOcrLineIntoCellSegments(ln);
+      const segs = splitOcrLineIntoCellSegments(ln, cw, detectedGutters);
       for (const seg of segs) {
         const text = normalizeIndicText(seg.text.replace(/\s+/g, ' ').trim());
         if (!text) continue;

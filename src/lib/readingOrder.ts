@@ -12,9 +12,10 @@ interface LayoutBox {
   midY: number;
 }
 
-const MIN_SECTION_SPAN_W = 0.12;
-const MIN_GUTTER_MULTILINE = 0.018;
-const MIN_GUTTER_SINGLELINE = 0.032;
+const MIN_SECTION_SPAN_W = 0.11;
+const MIN_GUTTER_MULTILINE_WIDE = 0.016;
+const MIN_GUTTER_MULTILINE_NARROW = 0.0065;
+const MIN_GUTTER_SINGLELINE = 0.028;
 
 function toBoxes(regions: DetectedTextRegion[]): LayoutBox[] {
   return regions.map((r) => {
@@ -99,10 +100,36 @@ interface VerticalCutCandidate {
 }
 
 /**
- * Finds the cleanest vertical gutter separating two multi-line sections/columns.
- * When `allowCrossingSpan` is false, requires zero non-noise items crossing the gutter.
- * When `allowCrossingSpan` is true, allows a minority of wide spanning items (headers/footers/banners)
- * to cross the gutter so we can isolate them as horizontal barriers first.
+ * Checks whether a group of boxes shares a consistent left or right margin (strong signal
+ * of an intentional text column/section even when the vertical gutter between sections is narrow).
+ */
+function hasAlignedColumnMargin(boxes: LayoutBox[]): boolean {
+  if (boxes.length < 2) return false;
+  // Deduplicate to earliest box per visual row
+  const sorted = [...boxes].sort((a, b) => a.midY - b.midY);
+  const rowLefts: number[] = [];
+  let lastY = -Infinity;
+  let lastH = 0.02;
+  for (const b of sorted) {
+    const tol = Math.max(0.005, Math.min(lastH, b.h) * 0.55);
+    if (Math.abs(b.midY - lastY) > tol) {
+      rowLefts.push(b.x0);
+      lastY = b.midY;
+      lastH = b.h;
+    } else if (rowLefts.length > 0) {
+      rowLefts[rowLefts.length - 1] = Math.min(rowLefts[rowLefts.length - 1], b.x0);
+    }
+  }
+  if (rowLefts.length < 2) return false;
+  const sortedLefts = [...rowLefts].sort((a, b) => a - b);
+  const medianLeft = sortedLefts[Math.floor(sortedLefts.length / 2)];
+  const alignedCount = rowLefts.filter((x) => Math.abs(x - medianLeft) <= 0.028).length;
+  return alignedCount / rowLefts.length >= 0.6;
+}
+
+/**
+ * Finds the cleanest vertical gutter separating two multi-line sections/columns,
+ * including sections with narrow empty space in between when columns share aligned margins.
  */
 function findBestVerticalCut(
   boxes: LayoutBox[],
@@ -116,12 +143,12 @@ function findBestVerticalCut(
   const minX = Math.min(...usable.map((b) => b.x0));
   const maxX = Math.max(...usable.map((b) => b.x1));
   const totalW = maxX - minX;
-  if (totalW < 0.28) return null;
+  if (totalW < 0.26) return null;
 
   // Build candidate X split coordinates from right edges of boxes
   const edgeSet = new Set<number>();
   for (const b of usable) {
-    if (b.x1 > minX + 0.08 && b.x1 < maxX - 0.08) {
+    if (b.x1 > minX + 0.07 && b.x1 < maxX - 0.07) {
       edgeSet.add(Number(b.x1.toFixed(4)));
     }
   }
@@ -139,9 +166,9 @@ function findBestVerticalCut(
       if (isVerticalRuleNoise(b)) {
         continue;
       }
-      if (b.x1 <= edgeX + 0.002) {
+      if (b.x1 <= edgeX + 0.004) {
         left.push(b);
-      } else if (b.x0 >= edgeX - 0.002) {
+      } else if (b.x0 >= edgeX - 0.004) {
         right.push(b);
       } else {
         crossing.push(b);
@@ -167,7 +194,7 @@ function findBestVerticalCut(
     const leftRows = countVisualRows(left);
     const rightRows = countVisualRows(right);
 
-    // Must have multi-row section structure (at least 2 rows on one side and >=2 total multi-row structure)
+    // Must have multi-row section structure
     const isMultiLineBoth = leftRows >= 2 && rightRows >= 2;
     const isMultiLineOne = (leftRows >= 2 && rightRows >= 1) || (rightRows >= 2 && leftRows >= 1);
     if (!isMultiLineOne) continue;
@@ -180,7 +207,13 @@ function findBestVerticalCut(
     const yOverlap = Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY);
     if (yOverlap <= 0) continue;
 
-    const minGap = isMultiLineBoth ? MIN_GUTTER_MULTILINE : MIN_GUTTER_SINGLELINE;
+    const rightAligned = hasAlignedColumnMargin(right);
+    const leftAligned = hasAlignedColumnMargin(left);
+    const minGap = isMultiLineBoth
+      ? rightAligned || leftAligned
+        ? MIN_GUTTER_MULTILINE_NARROW
+        : MIN_GUTTER_MULTILINE_WIDE
+      : MIN_GUTTER_SINGLELINE;
     if (gapWidth < minGap) continue;
 
     // Guard against splitting numbered lists / bullet columns ("1.", "2.", "3.") from their text
@@ -189,10 +222,12 @@ function findBestVerticalCut(
     const cutX = (leftMaxX + rightMinX) / 2;
     const balance = Math.min(leftRows, rightRows) / Math.max(leftRows, rightRows);
     const coverage = (left.length + right.length) / boxes.length;
+    const alignBonus = (rightAligned ? 1.2 : 0) + (leftAligned ? 0.8 : 0);
     const score =
       gapWidth * 10 +
       balance * 1.5 +
       coverage * 2.0 +
+      alignBonus +
       (isMultiLineBoth ? 2.5 : 0) -
       crossing.length * 0.35;
 
