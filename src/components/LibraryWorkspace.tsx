@@ -285,12 +285,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       window.location.hostname.endsWith('.web.app') ||
       window.location.hostname.endsWith('.firebaseapp.com'));
   const showHostingZipButton = isOwner && !isStaticPublicHost;
+  const [downloadingChromeZip, setDownloadingChromeZip] = useState(false);
+  const [downloadingStoreAssetsZip, setDownloadingStoreAssetsZip] = useState(false);
 
-  const handleDownloadHostingZip = async () => {
-    setDownloadingZip(true);
+  const handleDownloadStoreAssetsZip = async () => {
+    setDownloadingStoreAssetsZip(true);
     setZipError('');
     try {
-      const resp = await fetch(`/api/download-hosting-zip?t=${Date.now()}`, {
+      const resp = await fetch(`/api/download-store-assets-zip?t=${Date.now()}`, {
         cache: 'no-store',
         credentials: 'include',
       });
@@ -300,10 +302,89 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       const buf = await resp.arrayBuffer();
       const bytes = new Uint8Array(buf);
       if (bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
-        const ct = resp.headers.get('content-type') || 'unknown';
+        throw new Error('Open the AI Studio preview tab and click Store Graphics ZIP there.');
+      }
+      const { triggerDownload } = await import('../lib/pdfEngine');
+      triggerDownload(bytes, '123pdfworld-store-assets.zip', 'application/zip');
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'Failed to download Store Graphics ZIP.');
+    } finally {
+      setDownloadingStoreAssetsZip(false);
+    }
+  };
+
+  const handleDownloadChromeExtZip = async () => {
+    setDownloadingChromeZip(true);
+    setZipError('');
+    try {
+      const resp = await fetch(`/api/download-chrome-extension-zip?t=${Date.now()}`, {
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        throw new Error(`Download failed (HTTP ${resp.status}).`);
+      }
+      const buf = await resp.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+        throw new Error('Open the AI Studio preview tab and click Download Chrome Extension ZIP there.');
+      }
+      const { triggerDownload } = await import('../lib/pdfEngine');
+      triggerDownload(bytes, '123pdfworld-chrome-extension.zip', 'application/zip');
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'Failed to download Chrome Extension ZIP.');
+    } finally {
+      setDownloadingChromeZip(false);
+    }
+  };
+
+  const handleDownloadHostingZip = async () => {
+    setDownloadingZip(true);
+    setZipError('');
+    try {
+      const ts = Date.now();
+      const metaResp = await fetch(`/api/download-hosting-zip/meta?t=${ts}`, {
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      if (!metaResp.ok) {
+        throw new Error(`Download metadata failed (HTTP ${metaResp.status}).`);
+      }
+      const metaCt = metaResp.headers.get('content-type') || '';
+      if (!metaCt.includes('application/json')) {
         throw new Error(
-          `Received ${ct} from ${window.location.hostname} instead of a ZIP. Open the AI Studio preview tab (not 123pdfworld.com) and click Download Hosting ZIP there.`,
+          `Received ${metaCt || 'HTML'} from ${window.location.hostname} instead of bundle metadata. Open the AI Studio preview tab (not 123pdfworld.com) and click Download Hosting ZIP there.`,
         );
+      }
+      const meta = (await metaResp.json()) as {
+        size: number;
+        chunks: number;
+        filename?: string;
+      };
+      if (!meta || !Number.isFinite(meta.size) || meta.size < 22 || !Number.isFinite(meta.chunks) || meta.chunks < 1) {
+        throw new Error('Invalid hosting bundle metadata.');
+      }
+
+      const bytes = new Uint8Array(meta.size);
+      let offset = 0;
+      for (let i = 0; i < meta.chunks; i++) {
+        const partResp = await fetch(`/api/download-hosting-zip/chunk/${i}?t=${ts}`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (!partResp.ok) {
+          throw new Error(`Chunk ${i + 1}/${meta.chunks} failed (HTTP ${partResp.status}).`);
+        }
+        const partBuf = new Uint8Array(await partResp.arrayBuffer());
+        if (offset + partBuf.byteLength > bytes.byteLength) {
+          throw new Error('Hosting bundle size changed during download. Please try again.');
+        }
+        bytes.set(partBuf, offset);
+        offset += partBuf.byteLength;
+      }
+
+      if (offset !== meta.size || bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+        throw new Error('Downloaded ZIP was incomplete. Please try again.');
       }
       let hasEocd = false;
       const searchStart = Math.max(0, bytes.byteLength - 65557);
@@ -317,7 +398,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
         throw new Error('Downloaded ZIP was incomplete. Please try again.');
       }
       const { triggerDownload } = await import('../lib/pdfEngine');
-      triggerDownload(bytes, 'docflow-firebase-hosting.zip', 'application/zip');
+      triggerDownload(bytes, meta.filename || 'docflow-firebase-hosting.zip', 'application/zip');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to download hosting ZIP.';
       setZipError(msg);
@@ -1132,15 +1213,35 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               Android Reader (.apk)
             </button>
             {showHostingZipButton && (
-              <button
-                type="button"
-                onClick={handleDownloadHostingZip}
-                disabled={downloadingZip}
-                className="inline-flex items-center gap-1.5 text-blue-600 font-semibold hover:underline disabled:opacity-50"
-              >
-                <Download className="w-3.5 h-3.5" />
-                {downloadingZip ? 'Preparing ZIP...' : 'Download Hosting ZIP'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadHostingZip}
+                  disabled={downloadingZip}
+                  className="inline-flex items-center gap-1.5 text-blue-600 font-semibold hover:underline disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingZip ? 'Preparing ZIP...' : 'Download Hosting ZIP'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadChromeExtZip}
+                  disabled={downloadingChromeZip}
+                  className="inline-flex items-center gap-1.5 text-indigo-600 font-semibold hover:underline disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingChromeZip ? 'Preparing Extension...' : 'Chrome Extension ZIP'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadStoreAssetsZip}
+                  disabled={downloadingStoreAssetsZip}
+                  className="inline-flex items-center gap-1.5 text-violet-600 font-semibold hover:underline disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingStoreAssetsZip ? 'Preparing Graphics...' : 'Store Graphics ZIP'}
+                </button>
+              </>
             )}
             <a
               href="/privacy"

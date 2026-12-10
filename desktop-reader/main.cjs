@@ -303,7 +303,19 @@ function speakNativeText({ text, lang, rate = 1.0 }) {
   const shortLang = String(lang || 'en').toLowerCase().split(/[-_]/)[0];
 
   if (process.platform === 'linux') {
-    const voiceMap = { te: 'te', hi: 'hi', ta: 'ta', kn: 'kn', ml: 'ml', bn: 'bn', gu: 'gu', mr: 'mr', en: 'en' };
+    const voiceMap = {
+      en: 'en', hi: 'hi', te: 'te', ta: 'ta', kn: 'kn', ml: 'ml', bn: 'bn',
+      mr: 'mr', gu: 'gu', pa: 'pa', or: 'or', as: 'as', ur: 'ur', ne: 'ne',
+      sd: 'sd', kok: 'kok', bpy: 'bpy', sa: 'hi', mai: 'hi', doi: 'hi',
+      brx: 'hi', ks: 'ur', mni: 'bpy', sat: 'hi', si: 'si',
+      ar: 'ar', zh: 'cmn', ja: 'ja', ko: 'ko', es: 'es', fr: 'fr-fr',
+      de: 'de', pt: 'pt-br', ru: 'ru', it: 'it', nl: 'nl', tr: 'tr',
+      pl: 'pl', vi: 'vi', th: 'th', id: 'id', ms: 'ms', fa: 'fa',
+      he: 'he', el: 'el', uk: 'uk', cs: 'cs', ro: 'ro', hu: 'hu',
+      sv: 'sv', nb: 'nb', da: 'da', fi: 'fi', bg: 'bg', hr: 'hr',
+      sr: 'sr', sk: 'sk', sl: 'sl', lt: 'lt', lv: 'lv', et: 'et',
+      sw: 'sw', am: 'am', my: 'my', ca: 'ca', af: 'af',
+    };
     const espeakVoice = voiceMap[shortLang] || 'en';
     const wpm = Math.round(155 * clampedRate);
     return new Promise((resolve) => {
@@ -319,7 +331,7 @@ function speakNativeText({ text, lang, rate = 1.0 }) {
         if (activeTtsProc === proc) activeTtsProc = null;
         resolve({
           ok: false,
-          error: 'Install espeak-ng (sudo apt install espeak-ng) for offline Telugu, Hindi, and Tamil speech on Linux.',
+          error: 'Install espeak-ng (sudo apt install espeak-ng) for native Linux speech; bundled offline voice will be used automatically.',
         });
       });
       proc.on('close', (code) => {

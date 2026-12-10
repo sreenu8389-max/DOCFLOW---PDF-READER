@@ -3,6 +3,7 @@ import express, { type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import dns from 'node:dns/promises';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,16 +15,20 @@ const PORT = Number(process.env.PORT) || 3000;
 
 // Fast, high-availability Gemini model chain (automatically fails over on 503/429 high-demand spikes)
 const MODEL_FALLBACK_CHAIN: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-  { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
   { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
 ];
 
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedTtsAiClient: GoogleGenAI | null = null;
+
 function getGeminiClient(): GoogleGenAI {
+  if (cachedAiClient) return cachedAiClient;
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
   }
-  return new GoogleGenAI({
+  cachedAiClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -31,6 +36,26 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+  return cachedAiClient;
+}
+
+// Dedicated v1beta client for Gemini 3.8 TTS (speechMetadata & speechConfig require v1beta on SDK 3.x)
+function getGeminiTtsClient(): GoogleGenAI {
+  if (cachedTtsAiClient) return cachedTtsAiClient;
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
+  }
+  cachedTtsAiClient = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+  return cachedTtsAiClient;
 }
 
 function isRetryableAiError(err: unknown): boolean {
@@ -250,13 +275,86 @@ async function startServer() {
   );
 
   // Download pre-built Firebase Hosting ZIP (contains dist/, firebase.json, .firebaserc)
+  // Supports 8 MB chunked streaming so >32 MB bundles (with all Indian OCR + TTS models) never hit Cloud Run's 32 MB response cap.
+  const HOSTING_ZIP_CHUNK_BYTES = 8 * 1024 * 1024;
+  const getHostingZipPath = () => path.resolve(__dirname, 'hosting-bundle', 'docflow-firebase-hosting.zip');
+
+  app.get('/api/download-hosting-zip/meta', (_req: Request, res: Response) => {
+    const zipPath = getHostingZipPath();
+    if (!fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
+      return;
+    }
+    const stat = fs.statSync(zipPath);
+    const chunks = Math.max(1, Math.ceil(stat.size / HOSTING_ZIP_CHUNK_BYTES));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      filename: 'docflow-firebase-hosting.zip',
+      size: stat.size,
+      chunkSize: HOSTING_ZIP_CHUNK_BYTES,
+      chunks,
+    });
+  });
+
+  app.get('/api/download-hosting-zip/chunk/:index', (req: Request, res: Response) => {
+    const zipPath = getHostingZipPath();
+    if (!fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
+      return;
+    }
+    const stat = fs.statSync(zipPath);
+    const totalChunks = Math.max(1, Math.ceil(stat.size / HOSTING_ZIP_CHUNK_BYTES));
+    const idx = Number.parseInt(String(req.params.index ?? ''), 10);
+    if (!Number.isFinite(idx) || idx < 0 || idx >= totalChunks) {
+      res.status(400).json({ error: 'Invalid chunk index.' });
+      return;
+    }
+    const start = idx * HOSTING_ZIP_CHUNK_BYTES;
+    const end = Math.min(stat.size - 1, start + HOSTING_ZIP_CHUNK_BYTES - 1);
+    const len = end - start + 1;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(len));
+    const stream = fs.createReadStream(zipPath, { start, end });
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to read hosting bundle chunk.' });
+      }
+    });
+    stream.pipe(res);
+  });
+
   app.get('/api/download-hosting-zip', (_req: Request, res: Response) => {
-    const zipPath = path.resolve(__dirname, 'hosting-bundle', 'docflow-firebase-hosting.zip');
+    const zipPath = getHostingZipPath();
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/zip');
     res.download(zipPath, 'docflow-firebase-hosting.zip', (err) => {
       if (err && !res.headersSent) {
         res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
+      }
+    });
+  });
+
+  // Download pre-built Manifest V3 Chrome Web Store Extension ZIP
+  app.get('/api/download-chrome-extension-zip', (_req: Request, res: Response) => {
+    const zipPath = path.resolve(__dirname, 'hosting-bundle', '123pdfworld-chrome-extension.zip');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/zip');
+    res.download(zipPath, '123pdfworld-chrome-extension.zip', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Chrome Extension ZIP not found.' });
+      }
+    });
+  });
+
+  // Download Store Listing Graphics ZIP (Icon 128x128, 3x 1280x800 Screenshots, 440x280 & 1400x560 Promo Tiles)
+  app.get('/api/download-store-assets-zip', (_req: Request, res: Response) => {
+    const zipPath = path.resolve(__dirname, 'hosting-bundle', '123pdfworld-store-assets.zip');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/zip');
+    res.download(zipPath, '123pdfworld-store-assets.zip', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Store Graphics ZIP not found.' });
       }
     });
   });
@@ -338,12 +436,14 @@ async function startServer() {
     }
   });
 
-  // Gemini AI: Full OCR extraction & executive summary
+  // Gemini AI: Full multi-language OCR extraction & executive summary (All Indian + All World languages)
   app.post('/api/ai/ocr', async (req: Request, res: Response) => {
     try {
-      const { pages, title } = req.body as {
+      const { pages, title, language, languageLabel } = req.body as {
         pages?: Array<{ pageNumber: number; imageBase64: string }>;
         title?: string;
+        language?: string;
+        languageLabel?: string;
       };
       if (!Array.isArray(pages) || pages.length === 0) {
         res.status(400).json({ error: 'At least one rendered page image is required for OCR.' });
@@ -352,9 +452,14 @@ async function startServer() {
 
       const limitedPages = pages.slice(0, 16);
       const ai = getGeminiClient();
+      const langInstruction =
+        languageLabel && language !== 'auto'
+          ? `Expected primary language/script: ${languageLabel}. Preserve the original script(s) verbatim in clean Unicode NFC without transliterating or dropping diacritics/matras.`
+          : 'Auto-detect any world or Indian language(s) present (including Devanagari, Telugu, Tamil, Kannada, Malayalam, Bengali, Gujarati, Gurmukhi, Odia, Assamese, Urdu, Arabic, Chinese, Japanese, Korean, Cyrillic, European, and mixed scripts). Preserve every script verbatim in clean Unicode NFC.';
+
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
         {
-          text: `You are an expert OCR and document analysis engine. Extract all readable text accurately from these ${limitedPages.length} pages of "${title || 'Document'}" in reading order, preserving tables as clean markdown or aligned text. Also write a concise, structured executive summary highlighting key facts, numbers, dates, and takeaways.`,
+          text: `You are an expert multilingual OCR and document analysis engine. ${langInstruction} Extract all readable text accurately from these ${limitedPages.length} pages of "${title || 'Document'}" in natural multi-column reading order, preserving tables as clean aligned text. Also write a concise, structured executive summary highlighting key facts, numbers, dates, and takeaways.`,
         },
       ];
 
@@ -392,6 +497,70 @@ async function startServer() {
       res.json(parsed);
     } catch (error) {
       sendApiError(res, error, 'OCR processing failed.');
+    }
+  });
+
+  // Gemini AI: Multilingual Read Aloud TTS (All Indian + All World languages via gemini-3.8-flash-lite-tts)
+  app.post('/api/ai/tts', async (req: Request, res: Response) => {
+    try {
+      const { text, langLabel, voiceName } = req.body as {
+        text?: string;
+        lang?: string;
+        langLabel?: string;
+        voiceName?: string;
+      };
+      const cleanText = typeof text === 'string' ? text.trim().slice(0, 1000) : '';
+      if (!cleanText) {
+        res.status(400).json({ error: 'Text is required for speech generation.' });
+        return;
+      }
+
+      const allowedVoices = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+      const selectedVoice = voiceName && allowedVoices.has(voiceName) ? voiceName : 'Kore';
+      const safeLangLabel =
+        typeof langLabel === 'string' && langLabel.trim().length > 0
+          ? langLabel.trim().slice(0, 80)
+          : 'the text language';
+
+      const ttsAi = getGeminiTtsClient();
+      const response = await ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: {
+                  style: `Clear, articulate, natural native ${safeLangLabel} document narrator`,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: selectedVoice },
+            },
+          },
+        },
+      });
+
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!base64Audio) {
+        res.status(502).json({ error: 'AI TTS did not return audio.' });
+        return;
+      }
+
+      // Unary Gemini 3.8 TTS returns a complete 24kHz mono 16-bit WAV file directly
+      const wavBuffer = Buffer.from(base64Audio, 'base64');
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(wavBuffer);
+    } catch (error) {
+      sendApiError(res, error, 'AI Read Aloud generation failed.');
     }
   });
 
@@ -450,7 +619,10 @@ async function startServer() {
   // Gemini AI: Detect editable text blocks on a PDF page image (for Sejda-style click-to-edit)
   app.post('/api/ai/detect-text-regions', async (req: Request, res: Response) => {
     try {
-      const { pageImageBase64 } = req.body as { pageImageBase64?: string };
+      const { pageImageBase64, languageLabel } = req.body as {
+        pageImageBase64?: string;
+        languageLabel?: string;
+      };
       if (!pageImageBase64 || typeof pageImageBase64 !== 'string') {
         res.status(400).json({ error: 'pageImageBase64 is required.' });
         return;
@@ -458,13 +630,14 @@ async function startServer() {
 
       const ai = getGeminiClient();
       const { mimeType, data } = stripDataUrlPrefix(pageImageBase64);
+      const langNote = languageLabel ? ` Expected language/script: ${languageLabel}. Preserve exact original Unicode script.` : '';
 
       const response = await generateWithFallback(ai, {
         contents: {
           parts: [
             { inlineData: { mimeType, data } },
             {
-              text: 'Detect all distinct readable text lines or cohesive text blocks on this PDF page so a user can click and edit them in-place. Return normalized percentage coordinates (0 to 100) for xPct, yPct, widthPct, heightPct relative to page width and height, along with the exact text, approximate fontSizePt, hex text colorHex, hex background color bgHex behind the text, fontFamily (Helvetica, Times, or Courier), bold, and italic.',
+              text: `Detect all distinct readable text lines or cohesive text blocks on this PDF page so a user can click and edit them in-place.${langNote} Return normalized percentage coordinates (0 to 100) for xPct, yPct, widthPct, heightPct relative to page width and height, along with the exact text, approximate fontSizePt, hex text colorHex, hex background color bgHex behind the text, fontFamily (Helvetica, Times, or Courier), bold, and italic.`,
             },
           ],
         },

@@ -82,20 +82,26 @@ import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
 import { regionsToReadingOrderOutput } from '../lib/readingOrder';
 import {
   INDIC_FONT_FALLBACK,
-  OCR_LANGUAGE_OPTIONS,
   detectDocumentLanguages,
+  getOcrLanguageOption,
+  getVisibleOcrLanguages,
+  isOcrLangBundledOffline,
   useOcrLanguage,
   type OcrLanguageId,
 } from '../lib/ocrLanguages';
+import { callOnlineGeminiDetectRegions } from '../lib/onlineAiClient';
 import {
   DocFlowSpeechController,
-  SPEECH_LANGUAGE_OPTIONS,
   SPEECH_SPEED_OPTIONS,
   buildSpeechChunksFromPositionedLines,
   getLangDisplayName,
+  getSavedAiVoiceEnabled,
   getSavedSpeechLang,
   getSavedSpeechRate,
+  getSpeechLangOption,
+  getVisibleSpeechLanguages,
   loadSpeechVoices,
+  saveAiVoiceEnabled,
   saveSpeechLang,
   saveSpeechRate,
   textNeedsIndicOcr,
@@ -2016,6 +2022,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [showReadAloudBar, setShowReadAloudBar] = useState(() => isMobileReader);
   const [speechRate, setSpeechRate] = useState<number>(() => getSavedSpeechRate());
   const [speechLang, setSpeechLang] = useState<SpeechLangCode>(() => getSavedSpeechLang());
+  const [useOnlineAiVoice, setUseOnlineAiVoice] = useState<boolean>(() => getSavedAiVoiceEnabled());
   const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
   const [speechOcrBusy, setSpeechOcrBusy] = useState(false);
@@ -2672,11 +2679,33 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     speechRateRef.current = speechRate;
   }, [speechRate]);
 
+  const visibleSpeechLangs = useMemo(
+    () => getVisibleSpeechLanguages({ isOnline, offlineReaderOnly: isReader }),
+    [isOnline, isReader],
+  );
+  const visibleOcrLangs = useMemo(
+    () => getVisibleOcrLanguages({ isOnline, offlineReaderOnly: isReader }),
+    [isOnline, isReader],
+  );
+
+  // If offline or in Offline Reader mode, keep language selectors on an offline-ready Indian language
+  useEffect(() => {
+    const speechOpt = getSpeechLangOption(speechLang);
+    if ((!isOnline || isReader) && !speechOpt.offlineSupported) {
+      setSpeechLang('auto');
+    }
+  }, [isOnline, isReader, speechLang]);
+
+  useEffect(() => {
+    if ((!isOnline || isReader) && !isOcrLangBundledOffline(ocrLang)) {
+      setOcrLang('eng+hin+tel+tam');
+    }
+  }, [isOnline, isReader, ocrLang, setOcrLang]);
+
   // Pre-warm the fast SIMD Google Tesseract OCR worker when Read Aloud bar opens
   useEffect(() => {
     if (!showReadAloudBar) return;
-    const langOpt =
-      SPEECH_LANGUAGE_OPTIONS.find((o) => o.code === speechLang) || SPEECH_LANGUAGE_OPTIONS[0];
+    const langOpt = getSpeechLangOption(speechLang);
     const warmLang: OcrLanguageId =
       speechLang === 'auto' && ocrLang !== 'eng+hin+tel+tam' ? ocrLang : langOpt.ocrLang;
     prewarmOcrWorker(warmLang);
@@ -2691,7 +2720,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   }, [docItem?.id]);
 
   // Extract section-ordered readable text + normalized bounding boxes for live Read Aloud highlighting,
-  // automatically falling back to fast SIMD Google Tesseract OCR for scanned or legacy-font Indic PDFs
+  // automatically falling back to fast SIMD Indian OCR offline or Gemini AI World OCR online
   const extractPageSpeechData = useCallback(
     async (
       pageNum: number,
@@ -2716,18 +2745,25 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       const shouldOcr = forceOcr || textNeedsIndicOcr(nativeText, lang);
       if (!shouldOcr) return { text: nativeText, chunkItems: nativeChunks };
 
-      const langOpt =
-        SPEECH_LANGUAGE_OPTIONS.find((o) => o.code === lang) || SPEECH_LANGUAGE_OPTIONS[0];
-      // Narrow Auto OCR language pack when a clear script hint or user OCR language is already known
+      const langOpt = getSpeechLangOption(lang);
+      // Narrow Auto OCR language pack when a clear Indian/World script hint is already present
       let resolvedOcrLang: OcrLanguageId = langOpt.ocrLang;
       if (lang === 'auto') {
         if (/[\u0C00-\u0C7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+tel';
         else if (/[\u0900-\u097F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+hin';
         else if (/[\u0B80-\u0BFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+tam';
+        else if (/[\u0C80-\u0CFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+kan';
+        else if (/[\u0D00-\u0D7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+mal';
+        else if (/[\u0980-\u09FF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+ben';
+        else if (/[\u0A80-\u0AFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+guj';
+        else if (/[\u0A00-\u0A7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+pan';
+        else if (/[\u0B00-\u0B7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+ori';
+        else if (/[\u0600-\u06FF]{3,}/.test(nativeText)) resolvedOcrLang = isOnline && !isReader ? 'world+auto' : 'eng+urd';
         else if (ocrLang !== 'eng+hin+tel+tam') resolvedOcrLang = ocrLang;
+        else if (isOnline && !isReader) resolvedOcrLang = 'world+auto';
       }
 
-      const ocrKey = `${pageNum}_${resolvedOcrLang}`;
+      const ocrKey = `${pageNum}_${resolvedOcrLang}_${isOnline && !isReader ? 'ai' : 'loc'}`;
       const cachedOcr = ocrPageTextCacheRef.current[ocrKey];
       const cachedOcrChunks = ocrSpeechChunksCacheRef.current[ocrKey];
       if (cachedOcr && cachedOcrChunks !== undefined) {
@@ -2735,13 +2771,16 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       }
 
       setSpeechOcrBusy(true);
-      setSavingStatus(`Fast Tesseract OCR (${langOpt.shortLabel}) scanning page ${pageNum}...`);
+      setSavingStatus(
+        isOnline && !isReader
+          ? `AI & Fast OCR (${langOpt.shortLabel}) scanning page ${pageNum}...`
+          : `Offline OCR (${langOpt.shortLabel}) scanning page ${pageNum}...`,
+      );
       try {
         const page = await pdfDoc.getPage(pageNum);
         const rotDelta = pageRotations[pageNum] || 0;
         const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
         const vp1 = page.getViewport({ scale: 1.0, rotation: effRot });
-        // Optimal ~180 DPI scale capped at 1800px max side for fast & crisp Google Tesseract LSTM OCR
         const optimalScale = Math.max(
           1.35,
           Math.min(1.85, 1800 / Math.max(1, vp1.width, vp1.height)),
@@ -2756,7 +2795,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
 
-        const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp1.height, resolvedOcrLang);
+        const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp1.height, resolvedOcrLang, {
+          preferOnlineAi: isOnline && !isReader,
+          title: docItem?.title,
+        });
         const ocrOrdered =
           ocrResult.regions && ocrResult.regions.length > 0
             ? regionsToReadingOrderOutput(ocrResult.regions)
@@ -2764,7 +2806,6 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         const ocrChunks = ocrOrdered
           ? buildSpeechChunksFromPositionedLines(ocrOrdered.positionedLines, pageNum)
           : [];
-        // Preserve section & line breaks (\n / \n\n) so Read Aloud reads Section 1 completely before Section 2
         const ocrText = ((ocrOrdered ? ocrOrdered.text : '') || ocrResult.text || '')
           .replace(/\r\n?/g, '\n')
           .replace(/[ \t]+/g, ' ')
@@ -2783,7 +2824,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setSavingStatus('');
       }
     },
-    [pdfDoc, pageRotations, ocrLang],
+    [pdfDoc, pageRotations, ocrLang, isOnline, isReader, docItem?.title],
   );
 
   const startReadingCurrentPage = useCallback(
@@ -2805,7 +2846,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           totalChunks: 0,
           activeLang: targetLang === 'auto' ? '' : targetLang,
           activeVoiceName: '',
-          warning: 'No readable text found on this page. Try OCR Read for scanned Telugu, Hindi, or Tamil pages.',
+          warning: 'No readable text found on this page. Try OCR Read for scanned pages in any Indian or world language.',
           activePage: null,
           activeRects: [],
           activeText: '',
@@ -2813,7 +2854,6 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         return;
       }
 
-      // Read the latest speed AFTER async OCR finishes in case the user changed speed while OCR ran
       const targetRate = opts?.rateOverride ?? speechRateRef.current;
       await speechControllerRef.current?.start({
         text,
@@ -2821,9 +2861,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         rate: targetRate,
         lang: targetLang,
         preferredVoiceURI: targetVoice,
+        useOnlineAiVoice: isOnline && !isReader && useOnlineAiVoice,
       });
     },
-    [pdfDoc, currentPage, speechLang, selectedVoiceURI, extractPageSpeechData],
+    [pdfDoc, currentPage, speechLang, selectedVoiceURI, extractPageSpeechData, isOnline, isReader, useOnlineAiVoice],
   );
 
   const handleToggleReadAloud = useCallback(async () => {
@@ -2864,11 +2905,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     [isReadingAloud, speechLang],
   );
 
+  const handleToggleAiVoice = useCallback(() => {
+    setUseOnlineAiVoice((prev) => {
+      const next = !prev;
+      saveAiVoiceEnabled(next);
+      if (next) {
+        setSelectedVoiceURI('');
+      }
+      speechControllerRef.current?.setUseOnlineAiVoice(next);
+      return next;
+    });
+  }, []);
+
   const filteredSpeechVoices = useMemo(() => {
     if (speechLang === 'auto') {
-      // Show Telugu, Hindi, Tamil, and English voices first for quick picking
       const priority = speechVoices.filter((v) =>
-        ['te-IN', 'hi-IN', 'ta-IN', 'en-IN'].some((code) => voiceMatchesLang(v, code)),
+        ['hi-IN', 'te-IN', 'ta-IN', 'kn-IN', 'ml-IN', 'bn-IN', 'mr-IN', 'gu-IN', 'pa-IN', 'en-IN'].some((code) =>
+          voiceMatchesLang(v, code),
+        ),
       );
       return priority.length > 0 ? priority : speechVoices;
     }
@@ -3017,10 +3071,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }
 
     setDetectingAiText(true);
+    const selectedLangOpt = getOcrLanguageOption(ocrLang);
     setSavingStatus(
       useGoogleAi
-        ? `Scanning page with your Google Account AI (${userEmail || 'Google'})...`
-        : 'Running free offline OCR on this page...',
+        ? `Scanning page with your Google Account AI (${selectedLangOpt.shortLabel})...`
+        : isOnline && !isReader
+          ? `Running online AI OCR (${selectedLangOpt.shortLabel}) on this page...`
+          : `Running offline OCR (${selectedLangOpt.shortLabel}) on this page...`,
     );
     try {
       const page = await pdfDoc.getPage(currentPage);
@@ -3035,19 +3092,42 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
 
-      const regions =
-        useGoogleAi && token
-          ? (
-              await detectEditableRegionsWithGoogleAccount(
-                token,
-                canvas,
-                currentPage,
-                vp1.height,
-                ocrLang,
-                docItem?.title || 'Document',
-              )
-            ).regions
-          : (await ocrCanvasToRegions(canvas, currentPage, vp1.height, ocrLang)).regions;
+      let regions: DetectedTextRegion[] = [];
+      let usedGeminiVision = false;
+
+      if (useGoogleAi && token) {
+        regions = (
+          await detectEditableRegionsWithGoogleAccount(
+            token,
+            canvas,
+            currentPage,
+            vp1.height,
+            ocrLang,
+            docItem?.title || 'Document',
+          )
+        ).regions;
+      } else {
+        if (isOnline && !isReader) {
+          const aiRegions = await callOnlineGeminiDetectRegions({
+            pageImageBase64: canvas.toDataURL('image/jpeg', 0.88),
+            pageNumber: currentPage,
+            pageHeightPt: vp1.height,
+            lang: ocrLang,
+          });
+          if (aiRegions && aiRegions.length > 0) {
+            regions = sampleRegionColorsFromCanvas(canvas, aiRegions);
+            usedGeminiVision = true;
+          }
+        }
+        if (regions.length === 0) {
+          regions = (
+            await ocrCanvasToRegions(canvas, currentPage, vp1.height, ocrLang, {
+              preferOnlineAi: isOnline && !isReader,
+              title: docItem?.title,
+            })
+          ).regions;
+        }
+      }
 
       if (regions.length === 0) {
         setSavingStatus('No additional text blocks detected on this page.');
@@ -3062,7 +3142,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setSavingStatus(
         useGoogleAi
           ? `Detected ${regions.length} editable blocks via your Google Account AI`
-          : `Detected ${regions.length} editable text regions offline`,
+          : usedGeminiVision
+            ? `Detected ${regions.length} editable blocks via Online Gemini AI (${selectedLangOpt.shortLabel})`
+            : `Detected ${regions.length} editable text regions (${selectedLangOpt.shortLabel})`,
       );
       setTimeout(() => setSavingStatus(''), 3000);
     } catch (err) {
@@ -4095,22 +4177,54 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               )}
             </div>
 
-            {/* Language Selector (Auto, Telugu, Hindi, Tamil, English) */}
+            {/* Language Selector (All Indian Languages Offline + All World Languages Online) */}
             <label className="inline-flex items-center gap-1 text-slate-700">
               {!isMobileReader && <span className="font-medium hidden sm:inline">Language:</span>}
               <select
                 value={speechLang}
                 onChange={(e) => handleSpeechLangChange(e.target.value as SpeechLangCode)}
                 aria-label="Read aloud language"
-                className="px-1.5 sm:px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-900 font-medium outline-none focus:border-blue-500 max-w-[110px] sm:max-w-none"
+                className="px-1.5 sm:px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-900 font-medium outline-none focus:border-blue-500 max-w-[130px] sm:max-w-[210px]"
               >
-                {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {isMobileReader ? opt.shortLabel : opt.label}
-                  </option>
-                ))}
+                <optgroup label="Indian Languages (Offline & Online)">
+                  {visibleSpeechLangs.indian.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {isMobileReader ? opt.shortLabel : opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+                {visibleSpeechLangs.world.length > 0 && (
+                  <optgroup label="World Languages (Online AI)">
+                    {visibleSpeechLangs.world.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {isMobileReader ? opt.shortLabel : opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
+
+            {/* Online AI Voice Toggle (Web App Online Mode) */}
+            {isOnline && !isReader && (
+              <button
+                type="button"
+                onClick={handleToggleAiVoice}
+                title={
+                  useOnlineAiVoice
+                    ? 'Online Gemini AI Voice active for all Indian & World languages (click to use browser/offline voice)'
+                    : 'Using browser/offline voice (click to enable Online Gemini AI Voice)'
+                }
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                  useOnlineAiVoice
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                AI Voice
+              </button>
+            )}
 
             {/* Voice Speed Controls (compact dropdown on mobile reader, direct pills on desktop) */}
             {isMobileReader ? (
@@ -4610,14 +4724,29 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 value={ocrLang}
                 onChange={(e) => setOcrLang(e.target.value as typeof ocrLang)}
                 aria-label="OCR language for scanned PDFs"
-                title="Select language pack (Telugu, Tamil, Hindi, English) for scanned PDF text recognition"
-                className="px-2 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 max-w-[165px]"
+                title={
+                  isOnline && !isReader
+                    ? 'All Indian Languages (Offline & Online) + All World Languages (Online AI)'
+                    : 'All Indian Languages + English (100% Offline)'
+                }
+                className="px-2 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 max-w-[185px]"
               >
-                {OCR_LANGUAGE_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.shortLabel}
-                  </option>
-                ))}
+                <optgroup label="Indian Languages (Offline & Online)">
+                  {visibleOcrLangs.indian.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.shortLabel}
+                    </option>
+                  ))}
+                </optgroup>
+                {visibleOcrLangs.world.length > 0 && (
+                  <optgroup label="World Languages (Online AI)">
+                    {visibleOcrLangs.world.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <button
                 type="button"

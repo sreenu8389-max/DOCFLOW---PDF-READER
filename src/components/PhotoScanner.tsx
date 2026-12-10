@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -31,8 +31,10 @@ import {
 import { createPdfFromScannedCanvases, triggerDownload } from '../lib/pdfEngine';
 import { ocrImageDataUrl } from '../lib/localOcrQa';
 import {
-  OCR_LANGUAGE_OPTIONS,
   detectDocumentLanguages,
+  getOcrLanguageOption,
+  getVisibleOcrLanguages,
+  isOcrLangBundledOffline,
   useOcrLanguage,
 } from '../lib/ocrLanguages';
 import { getDriveAccessToken } from '../lib/firebase';
@@ -104,6 +106,15 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
   onConnectGoogle,
 }) => {
   const [ocrLang, setOcrLang] = useOcrLanguage();
+  const visibleOcrLangs = useMemo(
+    () => getVisibleOcrLanguages({ isOnline, offlineReaderOnly: false }),
+    [isOnline],
+  );
+  useEffect(() => {
+    if (!isOnline && !isOcrLangBundledOffline(ocrLang)) {
+      setOcrLang('eng+hin+tel+tam');
+    }
+  }, [isOnline, ocrLang, setOcrLang]);
   const [aiEngine, setAiEngine] = useAiScannerEngine();
   const [recognizingOcr, setRecognizingOcr] = useState(false);
   const [copiedScanText, setCopiedScanText] = useState(false);
@@ -738,7 +749,9 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     setStatusMsg(
       useGoogleAi
         ? `Running fast AI scan with your Google account (${userEmail || 'Google'})...`
-        : `Identifying script & extracting text offline (${ocrLang})...`,
+        : isOnline
+          ? `Running online AI OCR (${getOcrLanguageOption(ocrLang).shortLabel})...`
+          : `Identifying script & extracting text offline (${getOcrLanguageOption(ocrLang).shortLabel})...`,
     );
     try {
       const imgUrl = activePage.flattenedDataUrl || activePage.rawDataUrl;
@@ -770,13 +783,20 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
         );
         setTimeout(() => setStatusMsg(''), 3500);
       } else {
-        const text = await ocrImageDataUrl(imgUrl, ocrLang);
+        const text = await ocrImageDataUrl(imgUrl, ocrLang, {
+          preferOnlineAi: isOnline,
+          title: `${docTitle || 'Scan'} - ${activePage.name}`,
+        });
         setPages((prev) =>
           prev.map((p) => (p.id === activePage.id ? { ...p, extractedText: text } : p)),
         );
         const langs = detectDocumentLanguages(text);
         const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'None detected';
-        setStatusMsg(text ? `Text extracted offline (${langSummary})` : 'No readable text detected in this scan');
+        setStatusMsg(
+          text
+            ? `Text extracted (${langSummary})`
+            : 'No readable text detected in this scan',
+        );
         setTimeout(() => setStatusMsg(''), 3000);
       }
     } catch (err) {
@@ -1449,13 +1469,24 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                       value={ocrLang}
                       onChange={(e) => setOcrLang(e.target.value as typeof ocrLang)}
                       aria-label="Scan OCR language pack"
-                      className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[165px]"
+                      className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[185px]"
                     >
-                      {OCR_LANGUAGE_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.shortLabel}
-                        </option>
-                      ))}
+                      <optgroup label="Indian Languages (Offline & Online)">
+                        {visibleOcrLangs.indian.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.shortLabel}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {visibleOcrLangs.world.length > 0 && (
+                        <optgroup label="World Languages (Online AI)">
+                          {visibleOcrLangs.world.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.shortLabel}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                   <button

@@ -139,8 +139,30 @@ function isReaderUrl(loc: Location): boolean {
 
 function parseDriveFileIdFromUrl(loc: Location): string | null {
   const params = new URLSearchParams(loc.search);
-  const id = params.get('driveFileId')?.trim();
-  return id || null;
+  const directId = params.get('driveFileId')?.trim();
+  if (directId) return directId;
+
+  // Google Workspace Marketplace / Google Drive UI Integration "Open with -> 123PDFWORLD"
+  // passes ?state={"ids":["<FILE_ID>"],"action":"open","userId":"..."}
+  const rawState = params.get('state')?.trim();
+  if (rawState) {
+    try {
+      const parsed = JSON.parse(rawState) as {
+        ids?: unknown;
+        exportIds?: unknown;
+        action?: string;
+      };
+      const firstId = Array.isArray(parsed.ids)
+        ? parsed.ids.find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        : Array.isArray(parsed.exportIds)
+          ? parsed.exportIds.find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          : undefined;
+      if (firstId) return firstId.trim();
+    } catch {
+      // Ignore malformed state parameter
+    }
+  }
+  return null;
 }
 
 interface DriveHandoffInfo {
@@ -769,7 +791,16 @@ function DocFlowShell() {
     };
   }, []);
 
-  // Auto-open PDF handed off via ?driveFileId=... from DocFlow Offline Reader into Full Studio
+  // If launched from Google Drive "Open with -> 123PDFWORLD" (?state=...) while signed out, open Drive connect modal
+  useEffect(() => {
+    if (!pendingDriveFileId || !authReady || driveAccessToken || restoringDrive || signingIn || !isOnline) {
+      return;
+    }
+    setShowDriveConnectModal(true);
+    showToast('Connect Google Drive to open your selected Drive PDF in 123PDFWORLD.');
+  }, [pendingDriveFileId, authReady, driveAccessToken, restoringDrive, signingIn, isOnline, showToast]);
+
+  // Auto-open PDF handed off via ?driveFileId=... or Google Drive "Open with" (?state=...) into Full Studio
   useEffect(() => {
     if (!pendingDriveFileId || !driveAccessToken || !isOnline) return;
     let cancelled = false;
@@ -959,6 +990,119 @@ function DocFlowShell() {
     };
 
     void receiveLocalReaderPdf();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshLocalLibrary, showToast]);
+
+  // Receive PDF URL launched from the 123PDFWORLD Chrome Extension (?importUrl=https://...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rawImportUrl = (params.get('importUrl') || '').trim();
+    if (!rawImportUrl || !/^https?:\/\//i.test(rawImportUrl)) return;
+
+    window.history.replaceState({}, '', '/viewer');
+    setReaderMode(false);
+    setSection('viewer');
+
+    let cancelled = false;
+    const importFromExtensionUrl = async () => {
+      showToast('Importing PDF from Chrome link...');
+      try {
+        let bytes: Uint8Array | null = null;
+        // 1. Try direct browser fetch first (works on static Firebase Hosting for CORS-enabled public PDFs)
+        try {
+          const directResp = await fetch(rawImportUrl, { mode: 'cors' });
+          if (directResp.ok) {
+            const buf = await directResp.arrayBuffer();
+            const candidate = new Uint8Array(buf);
+            const hdr = new TextDecoder('ascii').decode(candidate.subarray(0, 16));
+            if (hdr.includes('%PDF-') || (directResp.headers.get('content-type') || '').includes('pdf')) {
+              bytes = candidate;
+            }
+          }
+        } catch {
+          // CORS blocked — try server proxy fallback below if available
+        }
+
+        // 2. Fallback to /api/proxy-pdf when running on full-stack server
+        if (!bytes) {
+          const proxyResp = await fetch('/api/proxy-pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: rawImportUrl }),
+          });
+          if (proxyResp.ok) {
+            const ct = proxyResp.headers.get('content-type') || '';
+            if (ct.includes('pdf') || ct.includes('octet-stream')) {
+              bytes = new Uint8Array(await proxyResp.arrayBuffer());
+            }
+          }
+        }
+
+        if (cancelled) return;
+        if (!bytes || !bytes.byteLength) {
+          setSection('library');
+          window.history.replaceState({}, '', '/');
+          showToast(
+            'That site blocks direct cross-site PDF fetching. Download the PDF and drop it into 123PDFWORLD to edit.',
+          );
+          return;
+        }
+
+        const derivedName =
+          decodeURIComponent(rawImportUrl.split('/').pop()?.split('?')[0] || 'Imported PDF').replace(
+            /\.pdf$/i,
+            '',
+          ) || 'Imported PDF';
+        const { inspectPdfQuick } = await import('./lib/pdfEngine');
+        const inspected = await inspectPdfQuick(bytes);
+        if (cancelled) return;
+
+        const now = Date.now();
+        const docId = makeSafeId('doc');
+        const docRecord: DocFlowDocument = {
+          id: docId,
+          title: derivedName.slice(0, 200),
+          folderId: '',
+          starred: false,
+          pageCount: inspected.pageCount || 1,
+          fileSize: bytes.byteLength,
+          ocrText: inspected.extractedText.slice(0, 120000),
+          summary: '',
+          sourceType: 'url',
+          lastPlatform: 'web',
+          thumbnailDataUrl: inspected.thumbnailDataUrl,
+          hasCloudBlob: false,
+          chunkCount: 0,
+          cachedOffline: true,
+          syncState: 'local-only',
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        await idbSavePdfBytes(docId, bytes);
+        await idbReplaceAnnotationsForDoc(docId, []);
+        await idbPutDocument(docRecord);
+        await refreshLocalLibrary();
+        if (cancelled) return;
+
+        setActiveDoc(docRecord);
+        setActiveBytes(bytes);
+        setActiveAnnotations([]);
+        setReaderMode(false);
+        setSection('viewer');
+        showToast(`Opened "${docRecord.title}" in 123PDFWORLD Editor`);
+      } catch {
+        if (!cancelled) {
+          setSection('library');
+          window.history.replaceState({}, '', '/');
+          showToast('Unable to import PDF URL directly. Save the PDF locally and drop it into 123PDFWORLD.');
+        }
+      }
+    };
+
+    void importFromExtensionUrl();
     return () => {
       cancelled = true;
     };

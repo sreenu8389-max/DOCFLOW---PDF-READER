@@ -10,7 +10,7 @@ import {
   buildLocalExecutiveSummary,
   ocrCanvasToRegions,
 } from './localOcrQa';
-import { hasIndicChars, type OcrLanguageId } from './ocrLanguages';
+import { getOcrLanguageOption, hasIndicChars, type OcrLanguageId } from './ocrLanguages';
 import {
   endsWithNonTamilVirama,
   hasBrokenIndicCombining,
@@ -97,23 +97,12 @@ export function useAiScannerEngine(): [AiScannerEngine, (next: AiScannerEngine) 
 }
 
 export function mapOcrLangToGoogleHint(lang: OcrLanguageId): string | undefined {
-  switch (lang) {
-    case 'tel':
-    case 'eng+tel':
-      return 'te';
-    case 'tam':
-    case 'eng+tam':
-      return 'ta';
-    case 'hin':
-    case 'eng+hin':
-      return 'hi';
-    case 'eng':
-      return 'en';
-    case 'eng+hin+tel+tam':
-    default:
-      // Leave unspecified so Google's neural OCR auto-detects mixed EN + HI + TE + TA scripts
-      return undefined;
+  const opt = getOcrLanguageOption(lang);
+  if (opt.id === 'eng+hin+tel+tam' || opt.id === 'world+auto') {
+    // Leave unspecified so Google's neural OCR auto-detects multi-script & world documents
+    return undefined;
   }
+  return opt.googleHint;
 }
 
 interface BrowserLanguageModelApi {

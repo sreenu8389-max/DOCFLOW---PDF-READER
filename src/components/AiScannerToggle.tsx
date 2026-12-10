@@ -33,7 +33,11 @@ export const AiScannerToggle: React.FC<AiScannerToggleProps> = ({
         <button
           type="button"
           onClick={() => onChangeEngine('offline')}
-          title="Free offline OCR bundled in your browser (EN, HI, TE, TA)"
+          title={
+            isOnline
+              ? 'All Indian Languages offline + Gemini AI for all World & Indian languages when online'
+              : 'Free 100% offline OCR bundled in your browser for English + all 22 Indian languages'
+          }
           className={`inline-flex items-center gap-1 rounded-md font-semibold transition-all whitespace-nowrap ${
             compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
           } ${
@@ -43,12 +47,12 @@ export const AiScannerToggle: React.FC<AiScannerToggleProps> = ({
           }`}
         >
           <Cpu className="w-3 h-3 text-slate-600 shrink-0" />
-          Offline
+          {isOnline ? 'Built-in / AI' : 'Offline'}
         </button>
         <button
           type="button"
           onClick={() => onChangeEngine('google-account')}
-          title="Optional fast AI scanner & converter running on your own signed-in Google account (never billed to developer)"
+          title="Optional Google Drive AI scanner & Word converter running on your own signed-in Google account"
           className={`inline-flex items-center gap-1 rounded-md font-semibold transition-all whitespace-nowrap ${
             compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
           } ${

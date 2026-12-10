@@ -23,10 +23,12 @@ import {
 } from '../lib/officeConverter';
 import { answerDocumentQuestionLocally, runFreeLocalOcr } from '../lib/localOcrQa';
 import {
-  OCR_LANGUAGE_OPTIONS,
   detectDocumentLanguages,
+  getVisibleOcrLanguages,
+  isOcrLangBundledOffline,
   useOcrLanguage,
 } from '../lib/ocrLanguages';
+import { callOnlineGeminiQa } from '../lib/onlineAiClient';
 import { getDriveAccessToken } from '../lib/firebase';
 import {
   exportPdfToWordWithGoogleAccount,
@@ -98,6 +100,17 @@ export const AiStudio: React.FC<AiStudioProps> = ({
     [activeDoc?.ocrText],
   );
 
+  const visibleOcrLangs = useMemo(
+    () => getVisibleOcrLanguages({ isOnline, offlineReaderOnly: false }),
+    [isOnline],
+  );
+
+  useEffect(() => {
+    if (!isOnline && !isOcrLangBundledOffline(ocrLang)) {
+      setOcrLang('eng+hin+tel+tam');
+    }
+  }, [isOnline, ocrLang, setOcrLang]);
+
   const handleRunOcr = async () => {
     if (!activeDoc || !activeBytes) return;
     const token = getDriveAccessToken();
@@ -113,7 +126,9 @@ export const AiStudio: React.FC<AiStudioProps> = ({
     setOcrProgress(
       useGoogleAi
         ? `Starting Google Account AI scan (${userEmail || 'Google'})...`
-        : 'Starting free offline OCR...',
+        : isOnline
+          ? 'Starting online AI & multilingual OCR...'
+          : 'Starting free offline Indian OCR...',
     );
     try {
       if (useGoogleAi && token) {
@@ -136,6 +151,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           (msg) => setOcrProgress(msg),
           50,
           ocrLang,
+          { preferOnlineAi: isOnline, title: activeDoc.title },
         );
         setLayoutPages(null);
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
@@ -180,7 +196,10 @@ export const AiStudio: React.FC<AiStudioProps> = ({
             await onUpdateOcrAndSummary(activeDoc.id, extracted.fullText, extracted.summary);
           }
         } else {
-          const extracted = await runFreeLocalOcr(activeBytes, undefined, 25, ocrLang);
+          const extracted = await runFreeLocalOcr(activeBytes, undefined, 25, ocrLang, {
+            preferOnlineAi: isOnline,
+            title: activeDoc.title,
+          });
           contextText = extracted.fullText;
           if (contextText.trim()) {
             await onUpdateOcrAndSummary(activeDoc.id, extracted.fullText, extracted.summary);
@@ -189,7 +208,14 @@ export const AiStudio: React.FC<AiStudioProps> = ({
       }
 
       let answer: string | null = null;
-      if (aiEngine === 'google-account' && contextText.trim()) {
+      if (isOnline && contextText.trim()) {
+        answer = await callOnlineGeminiQa({
+          question,
+          contextText,
+          history: chatHistory.slice(-6),
+        });
+      }
+      if (!answer && aiEngine === 'google-account' && contextText.trim()) {
         answer = await tryBrowserOnDeviceAiText(
           'You are a precise document assistant. Answer strictly based on the document text provided, in the same language as the user question when appropriate.',
           `Document ("${activeDoc.title}"):\n${contextText.slice(0, 14000)}\n\nQuestion: ${question}`,
@@ -378,13 +404,24 @@ export const AiStudio: React.FC<AiStudioProps> = ({
                     setGoogleScanHtml('');
                   }}
                   aria-label="OCR Language Pack"
-                  className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[220px]"
+                  className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[235px]"
                 >
-                  {OCR_LANGUAGE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
+                  <optgroup label="Indian Languages (Offline & Online)">
+                    {visibleOcrLangs.indian.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {visibleOcrLangs.world.length > 0 && (
+                    <optgroup label="World Languages (Online AI)">
+                      {visibleOcrLangs.world.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
             </>
@@ -569,7 +606,9 @@ export const AiStudio: React.FC<AiStudioProps> = ({
             <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">Offline OCR Text &amp; Summary</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {isOnline ? 'Multilingual AI & Offline OCR Text & Summary' : 'Offline Indian OCR Text & Summary'}
+                  </h3>
                   {detectedLangs.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-600">
                       <span className="font-medium text-slate-500">Identified:</span>
@@ -614,9 +653,13 @@ export const AiStudio: React.FC<AiStudioProps> = ({
                         ? activeDoc.ocrText
                           ? 'Re-run Google AI OCR'
                           : 'Run Google AI OCR'
-                        : activeDoc.ocrText
-                          ? 'Re-run Offline OCR'
-                          : 'Run Free Offline OCR'}
+                        : isOnline
+                          ? activeDoc.ocrText
+                            ? 'Re-run AI OCR'
+                            : 'Run AI & Multilingual OCR'
+                          : activeDoc.ocrText
+                            ? 'Re-run Offline OCR'
+                            : 'Run Offline Indian OCR'}
                   </button>
                 </div>
               </div>

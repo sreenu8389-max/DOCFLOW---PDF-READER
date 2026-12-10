@@ -772,16 +772,28 @@ class MainActivity : AppCompatActivity() {
 
         mainHandler.post {
             try {
-                val locale = Locale.forLanguageTag(lang.replace('_', '-'))
-                val availability = engine.isLanguageAvailable(locale)
-                if (availability < TextToSpeech.LANG_AVAILABLE) {
+                val normalizedTag = lang.replace('_', '-')
+                val primaryLocale = Locale.forLanguageTag(normalizedTag)
+                val fallbackTag = when (normalizedTag.lowercase(Locale.ROOT).substringBefore('-')) {
+                    "sa", "mai", "doi", "brx", "sat", "kok" -> "hi-IN"
+                    "ks", "sd" -> "ur-IN"
+                    "mni", "as" -> "bn-IN"
+                    else -> null
+                }
+                val chosenLocale = when {
+                    engine.isLanguageAvailable(primaryLocale) >= TextToSpeech.LANG_AVAILABLE -> primaryLocale
+                    fallbackTag != null && engine.isLanguageAvailable(Locale.forLanguageTag(fallbackTag)) >= TextToSpeech.LANG_AVAILABLE ->
+                        Locale.forLanguageTag(fallbackTag)
+                    else -> null
+                }
+                if (chosenLocale == null) {
                     resolveJsCallback(
                         callbackId,
                         JSONObject().put("ok", false).put("error", "NO_OS_VOICE").toString(),
                     )
                     return@post
                 }
-                engine.language = locale
+                engine.language = chosenLocale
                 val clampedRate = rate.coerceIn(0.5f, 2.0f)
                 engine.setSpeechRate(clampedRate)
                 engine.setPitch(1.0f)

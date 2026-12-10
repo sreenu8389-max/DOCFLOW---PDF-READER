@@ -150,7 +150,7 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'docflow-fast-ocr-cache',
                 expiration: {
-                  maxEntries: 16,
+                  maxEntries: 40,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

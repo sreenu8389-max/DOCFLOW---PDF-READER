@@ -1,10 +1,15 @@
 import type { DetectedTextRegion } from '../types/docflow';
 import {
+  getOcrLanguageOption,
   getSelectedOcrLang,
   hasIndicChars,
   INDIC_FONT_FALLBACK,
+  isOcrLangBundledOffline,
+  isWorldOcrLang,
+  resolveTesseractLangCode,
   type OcrLanguageId,
 } from './ocrLanguages';
+import { callOnlineGeminiOcr } from './onlineAiClient';
 import {
   destroyPdfProxy,
   extractPageTextRegions,
@@ -86,10 +91,18 @@ function supportsWasmSimd(): boolean {
 /**
  * Loads a fast, 100% local, offline-capable Google Tesseract LSTM worker backed by bundled
  * SIMD-accelerated WASM (`/ocr/tesseract-core-simd-lstm.wasm.js` with automatic fallback)
- * and `/ocr/{eng,tel,tam,hin}.traineddata.gz`.
+ * and bundled Indian language models `/ocr/{eng,hin,tel,tam,kan,mal,ben,mar,guj,pan,ori,asm,urd,san,nep,snd}.traineddata.gz`.
+ * When online and a world language is selected, loads fast world models from Tesseract tessdata_fast CDN.
  */
 async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): Promise<ReusableTesseractWorker> {
-  const existing = workerCache.get(lang);
+  const isBundled = isOcrLangBundledOffline(lang);
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const effectiveLang: OcrLanguageId = !isBundled && isOffline ? 'eng+hin+tel+tam' : lang;
+  const tessCode = resolveTesseractLangCode(effectiveLang);
+  const useLocalLangPath = isOcrLangBundledOffline(effectiveLang);
+  const cacheKey = `${useLocalLangPath ? 'local' : 'cdn'}:${tessCode}`;
+
+  const existing = workerCache.get(cacheKey);
   if (existing) return existing;
 
   // Keep memory bounded if switching between many different language packs
@@ -105,15 +118,18 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
   const promise = (async () => {
     const tesseract = await import('tesseract.js');
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const ocrBase = origin && origin !== 'null' ? `${origin}/ocr` : './ocr';
     const coreFile = supportsWasmSimd()
       ? 'tesseract-core-simd-lstm.wasm.js'
       : 'tesseract-core-lstm.wasm.js';
-    const worker = await tesseract.createWorker(lang, 1, {
-      workerPath: `${origin}/ocr/worker.min.js`,
-      corePath: `${origin}/ocr/${coreFile}`,
-      langPath: `${origin}/ocr`,
+    const worker = await tesseract.createWorker(tessCode, 1, {
+      workerPath: `${ocrBase}/worker.min.js`,
+      corePath: `${ocrBase}/${coreFile}`,
+      langPath: useLocalLangPath
+        ? ocrBase
+        : 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main',
       workerBlobURL: false,
-      gzip: true,
+      gzip: useLocalLangPath,
     });
     const typedWorker = worker as unknown as ReusableTesseractWorker;
     try {
@@ -127,11 +143,11 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
     }
     return typedWorker;
   })().catch((err) => {
-    workerCache.delete(lang);
+    workerCache.delete(cacheKey);
     throw err;
   });
 
-  workerCache.set(lang, promise);
+  workerCache.set(cacheKey, promise);
   return promise;
 }
 
@@ -140,6 +156,7 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
  */
 export function prewarmOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): void {
   if (typeof window === 'undefined') return;
+  if (!isOcrLangBundledOffline(lang)) return;
   void getOfflineOcrWorker(lang).catch(() => {});
 }
 
@@ -360,7 +377,63 @@ export async function ocrCanvasToRegions(
   pageNumber: number,
   pageHeightPt = 841.89,
   lang: OcrLanguageId = getSelectedOcrLang(),
-): Promise<{ text: string; regions: DetectedTextRegion[] }> {
+  options?: { preferOnlineAi?: boolean; title?: string },
+): Promise<{ text: string; regions: DetectedTextRegion[]; usedOnlineAi?: boolean }> {
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const shouldTryGeminiFirst =
+    isOnline && (Boolean(options?.preferOnlineAi) || lang === 'world+auto' || isWorldOcrLang(lang));
+
+  let geminiText = '';
+  if (shouldTryGeminiFirst) {
+    try {
+      const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas);
+      const imageBase64 = ocrCanvas.toDataURL('image/jpeg', 0.88);
+      const aiRes = await callOnlineGeminiOcr({
+        pages: [{ pageNumber, imageBase64 }],
+        title: options?.title || `Page ${pageNumber}`,
+        lang,
+      });
+      if (aiRes?.fullText?.trim()) {
+        geminiText = normalizeIndicText(aiRes.fullText.trim());
+      }
+    } catch {
+      // fall through to local/CDN Tesseract
+    }
+  }
+
+  // If world+auto succeeded with Gemini AI, synthesize clean readable regions immediately
+  if (geminiText && lang === 'world+auto') {
+    const lines = geminiText
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const step = Math.min(0.045, 0.86 / Math.max(1, lines.length));
+    const regions: DetectedTextRegion[] = lines.map((line, idx) => {
+      const y = Math.min(0.92, 0.06 + idx * step);
+      const height = Math.max(0.02, step * 0.78);
+      const baselineY = Math.min(0.99, y + height * 0.8);
+      return {
+        id: `${makeRegionEditId(pageNumber, 0.06, baselineY)}_ai${idx}`,
+        pageNumber,
+        text: line,
+        x: 0.06,
+        y,
+        width: 0.88,
+        height,
+        baselineY,
+        maxWidth: 0.88,
+        fontSizePt: Math.max(9, Math.min(18, Number((height * pageHeightPt * 0.78).toFixed(1)))),
+        colorHex: '#111827',
+        bgHex: '#FFFFFF',
+        fontFamily: 'Helvetica',
+        cssFont: hasIndicChars(line) ? `${INDIC_FONT_FALLBACK}, Helvetica, Arial, sans-serif` : undefined,
+        bold: idx === 0 && line.length < 70,
+        italic: false,
+      };
+    });
+    return { text: geminiText, regions, usedOnlineAi: true };
+  }
+
   try {
     const worker = await getOfflineOcrWorker(lang);
     const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas);
@@ -429,16 +502,18 @@ export async function ocrCanvasToRegions(
     if (sampled.length > 0) {
       const ordered = regionsToReadingOrderOutput(sampled);
       return {
-        text: ordered.text || rawText,
+        text: geminiText || ordered.text || rawText,
         regions: ordered.orderedRegions,
+        usedOnlineAi: Boolean(geminiText),
       };
     }
     return {
-      text: rawText,
+      text: geminiText || rawText,
       regions: [],
+      usedOnlineAi: Boolean(geminiText),
     };
   } catch {
-    return { text: '', regions: [] };
+    return { text: geminiText, regions: [], usedOnlineAi: Boolean(geminiText) };
   }
 }
 
@@ -448,8 +523,21 @@ export async function ocrCanvasToRegions(
 export async function ocrImageDataUrl(
   dataUrl: string,
   lang: OcrLanguageId = getSelectedOcrLang(),
+  options?: { preferOnlineAi?: boolean; title?: string },
 ): Promise<string> {
   if (!dataUrl || typeof document === 'undefined') return '';
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  if (isOnline && (options?.preferOnlineAi || isWorldOcrLang(lang))) {
+    const aiRes = await callOnlineGeminiOcr({
+      pages: [{ pageNumber: 1, imageBase64: dataUrl }],
+      title: options?.title || 'Scanned Image',
+      lang,
+    });
+    if (aiRes?.fullText?.trim()) {
+      return normalizeIndicText(aiRes.fullText.trim());
+    }
+  }
+
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
@@ -482,13 +570,13 @@ function tokenize(text: string): string[] {
 function splitSentences(text: string): string[] {
   return text
     .replace(/\r/g, '')
-    .split(/(?<=[.!?।॥])\s+|\n{2,}/)
+    .split(/(?<=[.!?।॥。！？])\s+|\n{2,}/)
     .map((s) => s.replace(/\s+/g, ' ').trim())
-    .filter((s) => s.length >= 16 && !/^---\s*Page\s+\d+\s*---$/i.test(s));
+    .filter((s) => s.length >= 12 && !/^---\s*Page\s+\d+\s*---$/i.test(s));
 }
 
 /**
- * Pure open-source extractive summarizer (supports English, Telugu, Tamil & Hindi text offline).
+ * Pure open-source extractive summarizer (supports English, all Indian & World Unicode scripts offline).
  */
 export function buildLocalExecutiveSummary(fullText: string, pageCount: number): string {
   const clean = fullText.replace(/---\s*Page\s+\d+\s*---/g, '\n').trim();
@@ -558,19 +646,71 @@ export function buildLocalExecutiveSummary(fullText: string, pageCount: number):
 }
 
 /**
- * Extracts complete searchable text + executive summary 100% locally, offline, and for free.
- * Uses native PDF.js text extraction first (instant) and bundled offline Tesseract.js OCR
- * automatically on any scanned/image-only pages in the selected language pack(s).
+ * Extracts complete searchable text + executive summary across all Indian languages offline
+ * and all World languages (including Indian) with Gemini AI support when connected online.
  */
 export async function runFreeLocalOcr(
   pdfBytes: Uint8Array,
   onProgress?: (msg: string) => void,
   maxPages = 40,
   lang: OcrLanguageId = getSelectedOcrLang(),
-): Promise<{ fullText: string; summary: string; scannedPagesOcrd: number }> {
+  options?: { preferOnlineAi?: boolean; title?: string },
+): Promise<{ fullText: string; summary: string; scannedPagesOcrd: number; usedOnlineAi?: boolean }> {
   const pdfDoc = await loadPdfJsDocument(pdfBytes);
   const totalPages = pdfDoc.numPages;
   const count = Math.min(totalPages, maxPages);
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const wantGeminiAi =
+    isOnline && (Boolean(options?.preferOnlineAi) || isWorldOcrLang(lang));
+  const langLabel = getOcrLanguageOption(lang).shortLabel;
+
+  // Online AI multi-page path (all Indian & World languages with AI summary)
+  if (wantGeminiAi) {
+    try {
+      const aiPageLimit = Math.min(count, 16);
+      const renderedPages: Array<{ pageNumber: number; imageBase64: string }> = [];
+      for (let p = 1; p <= aiPageLimit; p++) {
+        onProgress?.(`Preparing page ${p} of ${aiPageLimit} for AI OCR (${langLabel})...`);
+        const page = await pdfDoc.getPage(p);
+        const vp = page.getViewport({ scale: 1.65 });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+          renderedPages.push({
+            pageNumber: p,
+            imageBase64: canvas.toDataURL('image/jpeg', 0.86),
+          });
+        }
+      }
+      if (renderedPages.length > 0) {
+        onProgress?.(`Running Gemini AI OCR (${langLabel}) on ${renderedPages.length} page${renderedPages.length === 1 ? '' : 's'}...`);
+        const aiRes = await callOnlineGeminiOcr({
+          pages: renderedPages,
+          title: options?.title || 'Document',
+          lang,
+        });
+        if (aiRes && aiRes.fullText.trim()) {
+          const fullText = normalizeIndicText(aiRes.fullText.trim());
+          const summary = aiRes.summary.trim() || buildLocalExecutiveSummary(fullText, totalPages);
+          await destroyPdfProxy(pdfDoc);
+          return {
+            fullText,
+            summary,
+            scannedPagesOcrd: renderedPages.length,
+            usedOnlineAi: true,
+          };
+        }
+      }
+    } catch {
+      // Fall through cleanly to local/CDN Tesseract OCR below
+    }
+  }
+
   const pageChunks: string[] = [];
   let scannedPagesOcrd = 0;
 
@@ -581,9 +721,9 @@ export async function runFreeLocalOcr(
       const { lines } = await extractPageTextRegions(page, p);
       let pageText = lines.join('\n').trim();
 
-      // If page appears to be a scanned image (very little native text), run free offline Tesseract OCR
+      // If page appears to be a scanned image (very little native text), run Tesseract OCR
       if (pageText.replace(/\s+/g, '').length < 18) {
-        onProgress?.(`Running offline OCR (${lang}) on scanned page ${p} of ${count}...`);
+        onProgress?.(`Running OCR (${langLabel}) on scanned page ${p} of ${count}...`);
         const vp1 = page.getViewport({ scale: 1.0 });
         const vp = page.getViewport({ scale: 1.75 });
         const canvas = document.createElement('canvas');
@@ -594,7 +734,9 @@ export async function runFreeLocalOcr(
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
-          const ocrRes = await ocrCanvasToRegions(canvas, p, vp1.height, lang);
+          const ocrRes = await ocrCanvasToRegions(canvas, p, vp1.height, lang, {
+            preferOnlineAi: false,
+          });
           if (ocrRes.text.trim()) {
             pageText = ocrRes.text.trim();
             scannedPagesOcrd++;
@@ -612,7 +754,7 @@ export async function runFreeLocalOcr(
 
   const fullText = pageChunks.join('\n\n').trim();
   const summary = buildLocalExecutiveSummary(fullText, totalPages);
-  return { fullText, summary, scannedPagesOcrd };
+  return { fullText, summary, scannedPagesOcrd, usedOnlineAi: false };
 }
 
 /**
