@@ -57,6 +57,15 @@ export async function signInWithGoogleDrive(): Promise<{ user: User; accessToken
     }
     cachedAccessToken = token;
     return { user: result.user, accessToken: token };
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains, and add "https://${host}" under Google Cloud Console → Credentials → OAuth Client Authorized JavaScript origins.`,
+      );
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

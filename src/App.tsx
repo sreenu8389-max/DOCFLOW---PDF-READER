@@ -159,6 +159,7 @@ function DocFlowShell() {
     return parseDriveFileIdFromUrl(window.location);
   });
   const [uploadingReaderToDrive, setUploadingReaderToDrive] = useState(false);
+  const [isReadingAloudActive, setIsReadingAloudActive] = useState(false);
   const [driveHandoffInfo, setDriveHandoffInfo] = useState<DriveHandoffInfo | null>(null);
   const [section, setSection] = useState<WorkspaceSection>(() => {
     if (typeof window === 'undefined') return 'library';
@@ -1337,8 +1338,18 @@ function DocFlowShell() {
           className="hidden"
         />
 
-        {/* Standalone Reader Dark Header */}
-        <header className="h-14 bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
+        {/* Standalone Reader Dark Header (collapsed while reading aloud on all platforms, and collapsed on mobile/Android when a PDF is open) */}
+        <header
+          className={`${
+            isReadingAloudActive
+              ? 'hidden'
+              : activeDoc && activeBytes
+                ? getDocFlowNative()?.platform === 'android'
+                  ? 'hidden'
+                  : 'hidden md:flex'
+                : 'flex'
+          } h-14 bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-3 shrink-0 z-30`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1438,6 +1449,7 @@ function DocFlowShell() {
                 initialAnnotations={activeAnnotations}
                 onSaveDraftAnnotations={handleSaveDraftAnnotations}
                 onSaveFlattenedPdf={handleUpdateExistingPdfBytes}
+                onReadingAloudChange={setIsReadingAloudActive}
                 onBackToLibrary={() => {
                   setActiveDoc(null);
                   setActiveBytes(null);
@@ -1630,8 +1642,12 @@ function DocFlowShell() {
         className="hidden"
       />
 
-      {/* Top Header */}
-      <header className="h-[68px] bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0 z-30 shadow-2xs">
+      {/* Top Header (auto-collapsed while reading aloud so the document fills the viewport) */}
+      <header
+        className={`${
+          section === 'viewer' && isReadingAloudActive ? 'hidden' : 'flex'
+        } h-[68px] bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 items-center justify-between gap-4 shrink-0 z-30 shadow-2xs`}
+      >
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -1975,6 +1991,7 @@ function DocFlowShell() {
                 googleConnected={driveConnected}
                 isOnline={isOnline}
                 onConnectGoogle={handleSignIn}
+                onReadingAloudChange={setIsReadingAloudActive}
               />
             </Suspense>
           )}

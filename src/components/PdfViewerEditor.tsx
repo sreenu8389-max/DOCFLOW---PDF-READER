@@ -23,6 +23,7 @@ import {
   Italic,
   Lock,
   Maximize2,
+  Menu,
   MessageSquarePlus,
   Minus,
   MousePointer,
@@ -90,6 +91,7 @@ import {
   DocFlowSpeechController,
   SPEECH_LANGUAGE_OPTIONS,
   SPEECH_SPEED_OPTIONS,
+  buildSpeechChunksFromPositionedLines,
   getLangDisplayName,
   getSavedSpeechLang,
   getSavedSpeechRate,
@@ -98,6 +100,8 @@ import {
   saveSpeechRate,
   textNeedsIndicOcr,
   voiceMatchesLang,
+  type SpeechChunkItem,
+  type SpeechHighlightRect,
   type SpeechLangCode,
   type SpeechProgressState,
 } from '../lib/speechReader';
@@ -183,6 +187,7 @@ interface PdfViewerEditorProps {
   uploadingToDrive?: boolean;
   nativeFilePath?: string | null;
   onUpdateNativeFilePath?: (docId: string, filePath: string) => void;
+  onReadingAloudChange?: (active: boolean) => void;
 }
 
 // Reusable offscreen canvas for measuring single-line CSS text width so replacement text never overlaps adjacent columns
@@ -263,6 +268,7 @@ function hydrateEditAnnotation(
 
 const EMPTY_ANNS: PdfAnnotation[] = [];
 const EMPTY_REGIONS: DetectedTextRegion[] = [];
+const EMPTY_SPEECH_RECTS: SpeechHighlightRect[] = [];
 
 interface PageCanvasProps {
   pdfDoc: PDFDocumentProxy;
@@ -275,6 +281,9 @@ interface PageCanvasProps {
   activeTool: EditorTool;
   annotations: PdfAnnotation[];
   detectedRegions: DetectedTextRegion[];
+  speechHighlightRects: SpeechHighlightRect[];
+  speechActiveWordRect: SpeechHighlightRect | null;
+  speechHighlightKey: number;
   selectedAnnId: string | null;
   editingAnnId: string | null;
   activeShape: ShapeType;
@@ -312,6 +321,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   activeTool,
   annotations,
   detectedRegions,
+  speechHighlightRects,
+  speechActiveWordRect,
+  speechHighlightKey,
   selectedAnnId,
   editingAnnId,
   activeShape,
@@ -340,6 +352,19 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   const wrapperElRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const activeSpeechRectRef = useRef<HTMLDivElement | null>(null);
+
+  // Smoothly auto-scroll the active Read Aloud highlighted line into view as speech advances
+  useEffect(() => {
+    if (!speechHighlightRects.length) return;
+    const el = activeSpeechRectRef.current;
+    if (!el) return;
+    try {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    } catch {
+      // ignore scroll errors
+    }
+  }, [speechHighlightKey, speechHighlightRects]);
   const [isNearViewport, setIsNearViewport] = useState(pageNumber <= 2);
   const [hasRenderedCanvas, setHasRenderedCanvas] = useState(false);
   const [pdfPageSizePt, setPdfPageSizePt] = useState<{ w: number; h: number }>({ w: 595.28, h: 841.89 });
@@ -1858,6 +1883,62 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             />
           </svg>
         )}
+        {/* Automatic Read-Aloud Live Word & Line Highlighter Overlay (always active while reading) */}
+        {(speechHighlightRects.length > 0 || speechActiveWordRect) && (
+          <div className="absolute inset-0 pointer-events-none z-20" aria-hidden="true">
+            {/* Soft line guide across the active spoken sentence/phrase */}
+            {speechHighlightRects.map((rect, idx) => {
+              const padX = 0.004;
+              const padY = 0.002;
+              const left = Math.max(0, rect.x - padX);
+              const top = Math.max(0, rect.y - padY);
+              const width = Math.min(1 - left, rect.width + padX * 2);
+              const height = Math.min(1 - top, rect.height + padY * 2);
+              return (
+                <div
+                  key={`line-${speechHighlightKey}-${idx}`}
+                  ref={idx === 0 ? activeSpeechRectRef : undefined}
+                  className={`absolute rounded-[3px] transition-all duration-200 ${
+                    tint === 'night'
+                      ? 'bg-amber-300/20 ring-1 ring-amber-400/40'
+                      : 'bg-amber-200/40 mix-blend-multiply'
+                  }`}
+                  style={{
+                    left: `${left * 100}%`,
+                    top: `${top * 100}%`,
+                    width: `${width * 100}%`,
+                    height: `${height * 100}%`,
+                  }}
+                />
+              );
+            })}
+
+            {/* Crisp vivid highlight gliding automatically across the exact word being read */}
+            {speechActiveWordRect && (() => {
+              const padX = 0.003;
+              const padY = 0.0025;
+              const left = Math.max(0, speechActiveWordRect.x - padX);
+              const top = Math.max(0, speechActiveWordRect.y - padY);
+              const width = Math.min(1 - left, speechActiveWordRect.width + padX * 2);
+              const height = Math.min(1 - top, speechActiveWordRect.height + padY * 2);
+              return (
+                <div
+                  className={`absolute rounded-[3px] transition-all duration-100 ${
+                    tint === 'night'
+                      ? 'bg-amber-400/55 ring-2 ring-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.6)]'
+                      : 'bg-amber-400/65 mix-blend-multiply ring-2 ring-amber-500/90 shadow-[0_0_8px_rgba(245,158,11,0.45)]'
+                  }`}
+                  style={{
+                    left: `${left * 100}%`,
+                    top: `${top * 100}%`,
+                    width: `${width * 100}%`,
+                    height: `${height * 100}%`,
+                  }}
+                />
+              );
+            })()}
+          </div>
+        )}
       </div>
 
       <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-slate-900/65 text-white text-[11px] font-mono tabular-nums pointer-events-none">
@@ -1885,9 +1966,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   uploadingToDrive = false,
   nativeFilePath = null,
   onUpdateNativeFilePath,
+  onReadingAloudChange,
 }) => {
   const isReader = mode === 'reader';
-  const isNativeDesktop = Boolean(getDocFlowNative()?.isNativeDesktop);
+  const nativeBridge = getDocFlowNative();
+  const isNativeDesktop = Boolean(nativeBridge?.isNativeDesktop);
+  const isNativeAndroid = nativeBridge?.platform === 'android';
+  const [isCompactViewport, setIsCompactViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsCompactViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isMobileReader = isReader && (isNativeAndroid || isCompactViewport);
+  const [mobileMenusOpen, setMobileMenusOpen] = useState(false);
+
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
@@ -1895,7 +1991,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [twoPageSpread, setTwoPageSpread] = useState(false);
   const [tint, setTint] = useState<ReadingTint>('paper');
   const [showThumbs, setShowThumbs] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+    typeof window !== 'undefined' && !isNativeAndroid ? window.innerWidth >= 768 : false,
   );
   const [sidebarTab, setSidebarTab] = useState<'pages' | 'outline' | 'notes'>('pages');
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
@@ -1912,9 +2008,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pageTextCacheRef = useRef<Record<number, string>>({});
+  const pageSpeechChunksCacheRef = useRef<Record<number, SpeechChunkItem[]>>({});
 
-  // Multi-language Read Aloud (Telugu, Hindi, Tamil, English — Online & Offline) + Speed Controls
-  const [showReadAloudBar, setShowReadAloudBar] = useState(false);
+  // Multi-language Read Aloud (Telugu, Hindi, Tamil, English — Online & Offline) + Automatic Live Word Highlighting
+  const [showReadAloudBar, setShowReadAloudBar] = useState(() => isMobileReader);
   const [speechRate, setSpeechRate] = useState<number>(() => getSavedSpeechRate());
   const [speechLang, setSpeechLang] = useState<SpeechLangCode>(() => getSavedSpeechLang());
   const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -1927,10 +2024,40 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     activeLang: '',
     activeVoiceName: '',
     warning: '',
+    activePage: null,
+    activeRects: [],
+    activeWordRect: null,
+    activeWordIndex: -1,
+    activeText: '',
   });
   const isReadingAloud = speechState.status === 'speaking' || speechState.status === 'paused';
   const speechControllerRef = useRef<DocFlowSpeechController | null>(null);
   const ocrPageTextCacheRef = useRef<Record<string, string>>({});
+  const ocrSpeechChunksCacheRef = useRef<Record<string, SpeechChunkItem[]>>({});
+
+  // Notify shell when Read Aloud starts/stops so outer app chrome auto-collapses while reading
+  useEffect(() => {
+    onReadingAloudChange?.(isReadingAloud);
+    if (isReadingAloud) {
+      setMobileMenusOpen(false);
+      setShowThumbs(false);
+    }
+    return () => {
+      onReadingAloudChange?.(false);
+    };
+  }, [isReadingAloud, onReadingAloudChange]);
+
+  // Keep mobile reader clean: collapse all menus & thumbnails by default and show Read Aloud options
+  useEffect(() => {
+    if (isMobileReader) {
+      setShowThumbs(false);
+      setMobileMenusOpen(false);
+      setShowReadAloudBar(true);
+    }
+  }, [isMobileReader, docItem?.id]);
+
+  // Collapse top viewer & tool bars automatically while reading aloud (all platforms) or on mobile reader
+  const collapseTopMenus = (isMobileReader || isReadingAloud) && !mobileMenusOpen;
 
   // In-app Print Preview modal state for reliable online browser printing
   const [printPreview, setPrintPreview] = useState<{
@@ -2553,30 +2680,39 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     prewarmOcrWorker(warmLang);
   }, [showReadAloudBar, speechLang, ocrLang]);
 
-  // Reset OCR speech cache when switching documents
+  // Reset OCR & speech highlight caches when switching documents
   useEffect(() => {
+    pageSpeechChunksCacheRef.current = {};
     ocrPageTextCacheRef.current = {};
+    ocrSpeechChunksCacheRef.current = {};
     speechControllerRef.current?.stop();
   }, [docItem?.id]);
 
-  // Extract section-ordered readable text for the current page (Section 1 top-to-bottom, then Section 2),
+  // Extract section-ordered readable text + normalized bounding boxes for live Read Aloud highlighting,
   // automatically falling back to fast SIMD Google Tesseract OCR for scanned or legacy-font Indic PDFs
-  const extractPageTextForSpeech = useCallback(
-    async (pageNum: number, lang: SpeechLangCode, forceOcr = false): Promise<string> => {
-      if (!pdfDoc) return '';
+  const extractPageSpeechData = useCallback(
+    async (
+      pageNum: number,
+      lang: SpeechLangCode,
+      forceOcr = false,
+    ): Promise<{ text: string; chunkItems: SpeechChunkItem[] }> => {
+      if (!pdfDoc) return { text: '', chunkItems: [] };
       let nativeText = pageTextCacheRef.current[pageNum];
-      if (nativeText === undefined) {
+      let nativeChunks = pageSpeechChunksCacheRef.current[pageNum];
+      if (nativeText === undefined || nativeChunks === undefined) {
         const page = await pdfDoc.getPage(pageNum);
         const { regions, lines } = await extractPageTextRegions(page, pageNum);
-        nativeText = (
-          (regions.length > 0 ? regionsToReadingOrderOutput(regions).text : '') ||
-          lines.join('\n')
-        ).trim();
+        const ordered = regions.length > 0 ? regionsToReadingOrderOutput(regions) : null;
+        nativeText = ((ordered ? ordered.text : '') || lines.join('\n')).trim();
+        nativeChunks = ordered
+          ? buildSpeechChunksFromPositionedLines(ordered.positionedLines, pageNum)
+          : [];
         pageTextCacheRef.current[pageNum] = nativeText;
+        pageSpeechChunksCacheRef.current[pageNum] = nativeChunks;
       }
 
       const shouldOcr = forceOcr || textNeedsIndicOcr(nativeText, lang);
-      if (!shouldOcr) return nativeText;
+      if (!shouldOcr) return { text: nativeText, chunkItems: nativeChunks };
 
       const langOpt =
         SPEECH_LANGUAGE_OPTIONS.find((o) => o.code === lang) || SPEECH_LANGUAGE_OPTIONS[0];
@@ -2591,7 +2727,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
       const ocrKey = `${pageNum}_${resolvedOcrLang}`;
       const cachedOcr = ocrPageTextCacheRef.current[ocrKey];
-      if (cachedOcr) return cachedOcr;
+      const cachedOcrChunks = ocrSpeechChunksCacheRef.current[ocrKey];
+      if (cachedOcr && cachedOcrChunks !== undefined) {
+        return { text: cachedOcr, chunkItems: cachedOcrChunks };
+      }
 
       setSpeechOcrBusy(true);
       setSavingStatus(`Fast Tesseract OCR (${langOpt.shortLabel}) scanning page ${pageNum}...`);
@@ -2610,25 +2749,33 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return nativeText;
+        if (!ctx) return { text: nativeText, chunkItems: nativeChunks };
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
 
         const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp1.height, resolvedOcrLang);
+        const ocrOrdered =
+          ocrResult.regions && ocrResult.regions.length > 0
+            ? regionsToReadingOrderOutput(ocrResult.regions)
+            : null;
+        const ocrChunks = ocrOrdered
+          ? buildSpeechChunksFromPositionedLines(ocrOrdered.positionedLines, pageNum)
+          : [];
         // Preserve section & line breaks (\n / \n\n) so Read Aloud reads Section 1 completely before Section 2
-        const ocrText = (ocrResult.text || '')
+        const ocrText = ((ocrOrdered ? ocrOrdered.text : '') || ocrResult.text || '')
           .replace(/\r\n?/g, '\n')
           .replace(/[ \t]+/g, ' ')
           .replace(/\n{3,}/g, '\n\n')
           .trim();
         if (ocrText) {
           ocrPageTextCacheRef.current[ocrKey] = ocrText;
-          return ocrText;
+          ocrSpeechChunksCacheRef.current[ocrKey] = ocrChunks;
+          return { text: ocrText, chunkItems: ocrChunks };
         }
-        return nativeText;
+        return { text: nativeText, chunkItems: nativeChunks };
       } catch {
-        return nativeText;
+        return { text: nativeText, chunkItems: nativeChunks };
       } finally {
         setSpeechOcrBusy(false);
         setSavingStatus('');
@@ -2644,7 +2791,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       const targetVoice = opts?.voiceOverride ?? selectedVoiceURI;
       setShowReadAloudBar(true);
 
-      const text = await extractPageTextForSpeech(currentPage, targetLang, Boolean(opts?.forceOcr));
+      const { text, chunkItems } = await extractPageSpeechData(
+        currentPage,
+        targetLang,
+        Boolean(opts?.forceOcr),
+      );
       if (!text) {
         setSpeechState({
           status: 'idle',
@@ -2653,6 +2804,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           activeLang: targetLang === 'auto' ? '' : targetLang,
           activeVoiceName: '',
           warning: 'No readable text found on this page. Try OCR Read for scanned Telugu, Hindi, or Tamil pages.',
+          activePage: null,
+          activeRects: [],
+          activeText: '',
         });
         return;
       }
@@ -2661,12 +2815,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       const targetRate = opts?.rateOverride ?? speechRateRef.current;
       await speechControllerRef.current?.start({
         text,
+        chunkItems,
         rate: targetRate,
         lang: targetLang,
         preferredVoiceURI: targetVoice,
       });
     },
-    [pdfDoc, currentPage, speechLang, selectedVoiceURI, extractPageTextForSpeech],
+    [pdfDoc, currentPage, speechLang, selectedVoiceURI, extractPageSpeechData],
   );
 
   const handleToggleReadAloud = useCallback(async () => {
@@ -3482,7 +3637,79 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-slate-100">
-      {/* Top Viewer + Save Bar */}
+      {/* Compact Mobile Reader Header (shown when idle on mobile; completely collapsed while reading aloud so ONLY Read Aloud bar + Document remain visible) */}
+      {isMobileReader && !isReadingAloud && (
+        <div className="bg-slate-900 text-white border-b border-slate-800 px-2 py-1.5 flex items-center justify-between gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToLibrary}
+              title="Back to Reader Home"
+              className="p-1.5 rounded-md text-slate-200 hover:bg-slate-800 shrink-0"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-semibold text-white truncate max-w-[115px]">
+              {docItem.title}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-0.5 bg-slate-800 rounded-md px-1 py-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollToPage(currentPage - 1)}
+              disabled={currentPage <= 1}
+              className="p-0.5 text-slate-200 disabled:opacity-35"
+              title="Previous page"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-1 text-[11px] font-mono tabular-nums text-slate-100">
+              {currentPage}/{numPages || 1}
+            </span>
+            <button
+              type="button"
+              onClick={() => scrollToPage(currentPage + 1)}
+              disabled={currentPage >= numPages}
+              className="p-0.5 text-slate-200 disabled:opacity-35"
+              title="Next page"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowReadAloudBar((v) => !v)}
+              title={showReadAloudBar ? 'Hide Read Aloud controls' : 'Show Read Aloud controls'}
+              className={`p-1.5 rounded-md transition-colors ${
+                showReadAloudBar || isReadingAloud
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenusOpen((v) => !v)}
+              title={mobileMenusOpen ? 'Collapse reader menus' : 'Expand reader tools & menus'}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                mobileMenusOpen
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+              }`}
+            >
+              {mobileMenusOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+              <span>{mobileMenusOpen ? 'Close' : 'Menu'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Viewer + Save Bar (auto-collapsed while reading aloud on all platforms & collapsed on mobile reader until Menu is tapped) */}
+      {!collapseTopMenus && (
       <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {isReader && onOpenLocalFile ? (
@@ -3745,6 +3972,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Shared Hidden Image Picker Input (works in both Offline Reader and Studio modes) */}
       <input
@@ -3786,14 +4014,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Multi-Language Read Aloud Bar (Telugu, Hindi, Tamil, English + Voice Speed Controls) */}
+      {/* Multi-Language Read Aloud Bar (Telugu, Hindi, Tamil, English + Voice, Speed & Live Highlighter Controls) */}
       {showReadAloudBar && (
-        <div className="bg-blue-50/80 border-b border-blue-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-blue-950">
-              <Volume2 className="w-4 h-4 text-blue-600" />
-              Read Aloud
-            </span>
+        <div
+          className={`bg-blue-50/90 border-b border-blue-200 flex flex-wrap items-center justify-between text-xs ${
+            isMobileReader ? 'px-2 py-1.5 gap-1.5' : 'px-3 sm:px-5 py-2 gap-2'
+          }`}
+        >
+          <div className={`flex flex-wrap items-center ${isMobileReader ? 'gap-1.5' : 'gap-2'}`}>
+            {!isMobileReader && (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-blue-950">
+                <Volume2 className="w-4 h-4 text-blue-600" />
+                Read Aloud
+              </span>
+            )}
 
             {/* Play / Pause / Stop */}
             <div className="flex items-center gap-1">
@@ -3826,7 +4060,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   title="Read current page aloud"
                 >
                   <Play className="w-3.5 h-3.5" />
-                  {speechOcrBusy ? 'Reading OCR...' : `Read Page ${currentPage}`}
+                  {speechOcrBusy ? 'OCR...' : isMobileReader ? 'Read' : `Read Page ${currentPage}`}
                 </button>
               )}
 
@@ -3838,46 +4072,63 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   title="Stop reading"
                 >
                   <Square className="w-3 h-3" />
-                  Stop
+                  {!isMobileReader && 'Stop'}
                 </button>
               )}
             </div>
 
             {/* Language Selector (Auto, Telugu, Hindi, Tamil, English) */}
             <label className="inline-flex items-center gap-1 text-slate-700">
-              <span className="font-medium hidden sm:inline">Language:</span>
+              {!isMobileReader && <span className="font-medium hidden sm:inline">Language:</span>}
               <select
                 value={speechLang}
                 onChange={(e) => handleSpeechLangChange(e.target.value as SpeechLangCode)}
-                className="px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-900 font-medium outline-none focus:border-blue-500"
+                aria-label="Read aloud language"
+                className="px-1.5 sm:px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-900 font-medium outline-none focus:border-blue-500 max-w-[110px] sm:max-w-none"
               >
                 {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
                   <option key={opt.code} value={opt.code}>
-                    {opt.label}
+                    {isMobileReader ? opt.shortLabel : opt.label}
                   </option>
                 ))}
               </select>
             </label>
 
-            {/* Voice Speed Controls (0.5x to 2.0x) */}
-            <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-md px-1.5 py-0.5">
-              <span className="text-[11px] font-semibold text-slate-600 px-1">Speed:</span>
-              {SPEECH_SPEED_OPTIONS.map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => handleSpeechRateChange(spd)}
-                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums transition-colors ${
-                    speechRate === spd
-                      ? 'bg-blue-600 text-white font-bold'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                  title={`Set voice speed to ${spd}x`}
-                >
-                  {spd}x
-                </button>
-              ))}
-            </div>
+            {/* Voice Speed Controls (compact dropdown on mobile reader, direct pills on desktop) */}
+            {isMobileReader ? (
+              <select
+                value={speechRate}
+                onChange={(e) => handleSpeechRateChange(Number(e.target.value))}
+                aria-label="Read aloud speed"
+                title="Voice speed"
+                className="px-1.5 py-1 rounded-md bg-white border border-slate-300 text-slate-900 font-mono font-semibold outline-none focus:border-blue-500"
+              >
+                {SPEECH_SPEED_OPTIONS.map((spd) => (
+                  <option key={spd} value={spd}>
+                    {spd}x
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-md px-1.5 py-0.5">
+                <span className="text-[11px] font-semibold text-slate-600 px-1">Speed:</span>
+                {SPEECH_SPEED_OPTIONS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => handleSpeechRateChange(spd)}
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums transition-colors ${
+                      speechRate === spd
+                        ? 'bg-blue-600 text-white font-bold'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                    title={`Set voice speed to ${spd}x`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Voice Selector when matching voices exist */}
             {filteredSpeechVoices.length > 0 && (
@@ -3885,9 +4136,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 value={selectedVoiceURI}
                 onChange={(e) => handleSpeechVoiceChange(e.target.value)}
                 title="Choose voice"
-                className="max-w-[180px] px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-800 outline-none focus:border-blue-500 truncate"
+                aria-label="Choose voice"
+                className={`${
+                  isMobileReader ? 'max-w-[112px] px-1.5' : 'max-w-[180px] px-2'
+                } py-1 rounded-md bg-white border border-slate-300 text-slate-800 outline-none focus:border-blue-500 truncate`}
               >
-                <option value="">Auto Best Voice</option>
+                <option value="">{isMobileReader ? 'Voice: Auto' : 'Auto Best Voice'}</option>
                 {filteredSpeechVoices.map((v) => (
                   <option key={v.voiceURI} value={v.voiceURI}>
                     {v.name} ({v.lang})
@@ -3905,28 +4159,45 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 font-medium disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              OCR Read
+              {isMobileReader ? 'OCR' : 'OCR Read'}
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {isReadingAloud && speechState.totalChunks > 0 && (
-              <span className="text-[11px] font-mono tabular-nums text-blue-800 bg-white/80 border border-blue-200 px-2 py-0.5 rounded-md">
-                {getLangDisplayName(speechState.activeLang || 'en-IN')} · {speechRate}x ·{' '}
+              <span className="text-[11px] font-mono tabular-nums text-blue-800 bg-white/80 border border-blue-200 px-1.5 py-0.5 rounded-md">
+                {!isMobileReader && `${getLangDisplayName(speechState.activeLang || 'en-IN')} · ${speechRate}x · `}
                 {Math.min(speechState.chunkIndex + 1, speechState.totalChunks)}/{speechState.totalChunks}
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                speechControllerRef.current?.stop();
-                setShowReadAloudBar(false);
-              }}
-              className="p-1 rounded-md text-slate-500 hover:bg-blue-100 hover:text-slate-900"
-              title="Close Read Aloud bar"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {(isReadingAloud || isMobileReader) && (
+              <button
+                type="button"
+                onClick={() => setMobileMenusOpen((v) => !v)}
+                title={mobileMenusOpen ? 'Hide top menus' : 'Show top menus'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                  mobileMenusOpen
+                    ? 'bg-slate-900 border-slate-900 text-white'
+                    : 'bg-white border-blue-300 text-blue-900 hover:bg-blue-100'
+                }`}
+              >
+                {mobileMenusOpen ? <X className="w-3 h-3" /> : <Menu className="w-3 h-3" />}
+                <span>{mobileMenusOpen ? 'Hide' : 'Menu'}</span>
+              </button>
+            )}
+            {!isMobileReader && (
+              <button
+                type="button"
+                onClick={() => {
+                  speechControllerRef.current?.stop();
+                  setShowReadAloudBar(false);
+                }}
+                className="p-1 rounded-md text-slate-500 hover:bg-blue-100 hover:text-slate-900"
+                title="Close Read Aloud bar"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {speechState.warning && (
@@ -4009,8 +4280,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Tool Strip: Standalone Offline Reader Mode (Acrobat Pro Open-Source Feature Set) vs Full Sejda Studio Mode */}
+      {/* Tool Strip: Auto-collapsed while reading aloud (all platforms) and on mobile reader until Menu is tapped */}
       {isReader ? (
+        !collapseTopMenus && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto">
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -4227,7 +4499,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             )
           )}
         </div>
+        )
       ) : (
+        !collapseTopMenus && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto">
           <div className="flex items-center gap-1 shrink-0">
             {[
@@ -4523,6 +4797,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             </button>
           </div>
         </div>
+        )
       )}
 
       {/* Embedded Digital Signatures Verification Drawer */}
@@ -4864,6 +5139,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => {
               const pAnns = annotationsByPage.get(pageNum) || EMPTY_ANNS;
               const pRegions = regionsByPage.get(pageNum) || EMPTY_REGIONS;
+              const isSpokenPage = isReadingAloud && speechState.activePage === pageNum;
+              const pSpeechRects =
+                isSpokenPage &&
+                speechState.activeRects &&
+                speechState.activeRects.length > 0
+                  ? speechState.activeRects
+                  : EMPTY_SPEECH_RECTS;
+              const pActiveWordRect = isSpokenPage ? speechState.activeWordRect || null : null;
               const pageSelectedId =
                 selectedAnnId && pAnns.some((a) => a.id === selectedAnnId) ? selectedAnnId : null;
               const pageEditingId =
@@ -4881,6 +5164,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   activeTool={activeTool}
                   annotations={pAnns}
                   detectedRegions={pRegions}
+                  speechHighlightRects={pSpeechRects}
+                  speechActiveWordRect={pActiveWordRect}
+                  speechHighlightKey={pSpeechRects.length > 0 ? speechState.chunkIndex : -1}
                   selectedAnnId={pageSelectedId}
                   editingAnnId={pageEditingId}
                   activeShape={activeShape}

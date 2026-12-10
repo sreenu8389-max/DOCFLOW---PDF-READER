@@ -420,6 +420,27 @@ async function synthesizeOfflineWav(
   return new Blob([copy.buffer], { type: 'audio/wav' });
 }
 
+export interface SpeechHighlightRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SpeechWordHighlight {
+  text: string;
+  startChar: number;
+  endChar: number;
+  rect: SpeechHighlightRect;
+}
+
+export interface SpeechChunkItem {
+  text: string;
+  page: number;
+  rects: SpeechHighlightRect[];
+  words: SpeechWordHighlight[];
+}
+
 export interface SpeechProgressState {
   status: 'idle' | 'speaking' | 'paused';
   chunkIndex: number;
@@ -427,6 +448,201 @@ export interface SpeechProgressState {
   activeLang: string;
   activeVoiceName: string;
   warning: string;
+  activePage?: number | null;
+  activeRects?: SpeechHighlightRect[];
+  activeWordRect?: SpeechHighlightRect | null;
+  activeWordIndex?: number;
+  activeText?: string;
+}
+
+function buildProportionalWordsForRect(
+  text: string,
+  rect: SpeechHighlightRect,
+  baseCharOffset: number,
+): SpeechWordHighlight[] {
+  const out: SpeechWordHighlight[] = [];
+  const totalChars = Math.max(1, text.length);
+  const re = /\S+/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const startFrac = m.index / totalChars;
+    const widthFrac = Math.max(0.04, m[0].length / totalChars);
+    const rx = Math.max(0, Math.min(0.99, rect.x + rect.width * startFrac));
+    const rw = Math.max(0.01, Math.min(1 - rx, rect.width * widthFrac));
+    out.push({
+      text: m[0],
+      startChar: baseCharOffset + m.index,
+      endChar: baseCharOffset + m.index + m[0].length,
+      rect: { x: rx, y: rect.y, width: rw, height: rect.height },
+    });
+  }
+  return out;
+}
+
+function alignWordsToText(
+  text: string,
+  lineWords: Array<{ text: string; x: number; y: number; width: number; height: number }> | undefined,
+  fallbackRect: SpeechHighlightRect,
+  baseCharOffset: number,
+): SpeechWordHighlight[] {
+  if (!lineWords || lineWords.length === 0) {
+    return buildProportionalWordsForRect(text, fallbackRect, baseCharOffset);
+  }
+  const tokens: Array<{ word: string; start: number; end: number }> = [];
+  const re = /\S+/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    tokens.push({ word: m[0], start: m.index, end: m.index + m[0].length });
+  }
+  if (tokens.length === 0) return [];
+  if (tokens.length === lineWords.length) {
+    return tokens.map((tok, i) => {
+      const lw = lineWords[i];
+      return {
+        text: tok.word,
+        startChar: baseCharOffset + tok.start,
+        endChar: baseCharOffset + tok.end,
+        rect: {
+          x: Math.max(0, Math.min(1, lw.x)),
+          y: Math.max(0, Math.min(1, lw.y)),
+          width: Math.max(0.008, Math.min(1 - Math.max(0, lw.x), lw.width)),
+          height: Math.max(0.008, Math.min(1 - Math.max(0, lw.y), lw.height)),
+        },
+      };
+    });
+  }
+  // Map proportionally by token index if normalization merged/split a couple tokens
+  return tokens.map((tok, i) => {
+    const mappedIdx = Math.min(
+      lineWords.length - 1,
+      Math.floor((i / Math.max(1, tokens.length)) * lineWords.length),
+    );
+    const lw = lineWords[mappedIdx];
+    return {
+      text: tok.word,
+      startChar: baseCharOffset + tok.start,
+      endChar: baseCharOffset + tok.end,
+      rect: {
+        x: Math.max(0, Math.min(1, lw.x)),
+        y: Math.max(0, Math.min(1, lw.y)),
+        width: Math.max(0.008, Math.min(1 - Math.max(0, lw.x), lw.width)),
+        height: Math.max(0.008, Math.min(1 - Math.max(0, lw.y), lw.height)),
+      },
+    };
+  });
+}
+
+/**
+ * Builds synchronized speech chunks with normalized line & per-word highlight rects from positioned reading lines.
+ * Splits at sentence boundaries or long-line clause breaks while preserving exact line & word bounding boxes.
+ */
+export function buildSpeechChunksFromPositionedLines(
+  positionedLines: Array<{
+    text: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    sectionIndex?: number;
+    words?: Array<{ text: string; x: number; y: number; width: number; height: number }>;
+  }>,
+  page: number,
+  maxLen = 165,
+): SpeechChunkItem[] {
+  if (!positionedLines.length) return [];
+
+  const chunks: SpeechChunkItem[] = [];
+  let accEntries: Array<{
+    text: string;
+    rect: SpeechHighlightRect;
+    lineWords?: Array<{ text: string; x: number; y: number; width: number; height: number }>;
+  }> = [];
+  let accLen = 0;
+  let lastSection: number | undefined;
+
+  const flush = () => {
+    if (accEntries.length === 0) return;
+    let combined = '';
+    const rects: SpeechHighlightRect[] = [];
+    const words: SpeechWordHighlight[] = [];
+    for (const entry of accEntries) {
+      const piece = normalizeIndicText(entry.text.replace(/\s+/g, ' ').trim());
+      if (!piece) continue;
+      const offset = combined ? combined.length + 1 : 0;
+      combined = combined ? `${combined} ${piece}` : piece;
+      rects.push(entry.rect);
+      words.push(...alignWordsToText(piece, entry.lineWords, entry.rect, offset));
+    }
+    if (combined) {
+      chunks.push({ text: combined, page, rects, words });
+    }
+    accEntries = [];
+    accLen = 0;
+  };
+
+  for (const line of positionedLines) {
+    const cleaned = normalizeIndicText(line.text.replace(/\s+/g, ' ').trim());
+    if (!cleaned) continue;
+
+    // Never merge lines across distinct reading sections/columns
+    if (lastSection !== undefined && line.sectionIndex !== lastSection && accEntries.length > 0) {
+      flush();
+    }
+    lastSection = line.sectionIndex;
+
+    const lineRect: SpeechHighlightRect = {
+      x: Math.max(0, Math.min(1, line.x)),
+      y: Math.max(0, Math.min(1, line.y)),
+      width: Math.max(0.01, Math.min(1 - Math.max(0, line.x), line.width)),
+      height: Math.max(0.008, Math.min(1 - Math.max(0, line.y), line.height)),
+    };
+
+    const subPieces = splitTextForSpeech(cleaned, maxLen);
+
+    // If this single visual line splits into multiple sentences/clauses, flush accumulator first
+    // and map each spoken piece to its horizontal slice and word boxes.
+    if (subPieces.length > 1) {
+      if (accEntries.length > 0) flush();
+      const totalChars = Math.max(1, cleaned.length);
+      let cursor = 0;
+      for (const piece of subPieces) {
+        const foundAt = cleaned.indexOf(piece, cursor);
+        const startChar = foundAt >= 0 ? foundAt : cursor;
+        const endChar = Math.min(totalChars, startChar + piece.length);
+        cursor = endChar;
+        const startFrac = startChar / totalChars;
+        const widthFrac = Math.max(0.06, (endChar - startChar) / totalChars);
+        const rx = Math.max(0, Math.min(0.99, lineRect.x + lineRect.width * startFrac));
+        const rw = Math.max(0.015, Math.min(1 - rx, lineRect.width * widthFrac));
+        const sliceRect: SpeechHighlightRect = { x: rx, y: lineRect.y, width: rw, height: lineRect.height };
+        chunks.push({
+          text: piece,
+          page,
+          rects: [sliceRect],
+          words: buildProportionalWordsForRect(piece, sliceRect, 0),
+        });
+      }
+      continue;
+    }
+
+    const piece = subPieces[0] || cleaned;
+    const wouldExceed = accEntries.length > 0 && accLen + piece.length + 1 > maxLen;
+    if (wouldExceed) {
+      flush();
+    }
+
+    accEntries.push({ text: piece, rect: lineRect, lineWords: line.words });
+    accLen += piece.length + 1;
+
+    // Flush cleanly on sentence-ending punctuation or short standalone lines (headings/bullets)
+    const endsSentence = /[.!?।॥:;]$/.test(piece);
+    if (endsSentence || accEntries.length >= 2) {
+      flush();
+    }
+  }
+
+  flush();
+  return chunks;
 }
 
 /**
@@ -434,12 +650,17 @@ export interface SpeechProgressState {
  * across online browsers (Edge, Chrome, Firefox, Safari) and 100% offline Electron/PWA:
  *   Tier 1: High-quality browser SpeechSynthesis voice (e.g. Edge Natural voices / installed local OS voice)
  *   Tier 2: Online Neural Cloud Audio TTS (for Chrome/Firefox/Electron online when OS lacks Telugu/Hindi/Tamil voice)
- *   Tier 3: Native Desktop OS Speech (Windows OneCore/SAPI or Linux espeak-ng if installed)
+ *   Tier 3: Native Desktop OS Speech (Windows OneCore/SAPI, Linux espeak-ng, or Android TextToSpeech)
  *   Tier 4: Bundled 100% Offline WASM eSpeak-NG Synthesizer (works everywhere offline with zero OS installs)
  */
 export class DocFlowSpeechController {
   private chunks: string[] = [];
+  private chunkItems: SpeechChunkItem[] = [];
   private chunkIndex = 0;
+  private activeWordIndex = 0;
+  private lastEmitLang = '';
+  private lastEmitVoice = '';
+  private wordSyncTimer: ReturnType<typeof setInterval> | null = null;
   private rate = 1.0;
   private selectedLang: SpeechLangCode = 'auto';
   private preferredVoiceURI = '';
@@ -490,7 +711,86 @@ export class DocFlowSpeechController {
     }
   }
 
+  private stopWordSync(): void {
+    if (this.wordSyncTimer !== null) {
+      clearInterval(this.wordSyncTimer);
+      this.wordSyncTimer = null;
+    }
+  }
+
+  private setActiveWordIndex(sid: number, nextIdx: number): void {
+    if (sid !== this.sessionId || this.status !== 'speaking') return;
+    const item = this.chunkItems[this.chunkIndex];
+    if (!item || item.words.length === 0) return;
+    const clamped = Math.max(0, Math.min(item.words.length - 1, nextIdx));
+    if (clamped === this.activeWordIndex) return;
+    this.activeWordIndex = clamped;
+    this.emit(this.lastEmitLang, this.lastEmitVoice, '');
+  }
+
+  private setActiveWordByCharIndex(sid: number, charIndex: number): void {
+    const item = this.chunkItems[this.chunkIndex];
+    if (!item || item.words.length === 0) return;
+    let matched = 0;
+    for (let i = 0; i < item.words.length; i += 1) {
+      const w = item.words[i];
+      if (charIndex >= w.startChar) {
+        matched = i;
+      } else {
+        break;
+      }
+    }
+    this.setActiveWordIndex(sid, matched);
+  }
+
+  private setActiveWordByProgress(sid: number, fraction: number): void {
+    const item = this.chunkItems[this.chunkIndex];
+    if (!item || item.words.length === 0) return;
+    const clampedFrac = Math.max(0, Math.min(0.9999, fraction));
+    const weights = item.words.map((w) => {
+      const base = Math.max(2, w.text.length);
+      const punctPause = /[.!?।॥]$/.test(w.text) ? 4 : /[,;:]$/.test(w.text) ? 2 : 0;
+      return base + punctPause;
+    });
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    const target = clampedFrac * totalWeight;
+    let acc = 0;
+    for (let i = 0; i < weights.length; i += 1) {
+      acc += weights[i];
+      if (target <= acc) {
+        this.setActiveWordIndex(sid, i);
+        return;
+      }
+    }
+    this.setActiveWordIndex(sid, item.words.length - 1);
+  }
+
+  private startRateCalibratedWordSync(sid: number, chunkText: string): void {
+    this.stopWordSync();
+    const item = this.chunkItems[this.chunkIndex];
+    if (!item || item.words.length <= 1) return;
+    // Calibrated spoken duration (~68ms per character at 1.0x speed, scaled live by this.rate)
+    const startMs = Date.now();
+    const estDurationMs = Math.max(600, (chunkText.length * 68) / Math.max(0.5, this.rate));
+    this.wordSyncTimer = setInterval(() => {
+      if (sid !== this.sessionId || this.status !== 'speaking') {
+        this.stopWordSync();
+        return;
+      }
+      const elapsed = Date.now() - startMs;
+      this.setActiveWordByProgress(sid, elapsed / estDurationMs);
+    }, 65);
+  }
+
   private emit(activeLang = '', activeVoiceName = '', warning = '') {
+    if (activeLang) this.lastEmitLang = activeLang;
+    if (activeVoiceName) this.lastEmitVoice = activeVoiceName;
+    const isActive = this.status === 'speaking' || this.status === 'paused';
+    const currentItem = isActive ? this.chunkItems[this.chunkIndex] : undefined;
+    const activeWord =
+      currentItem && currentItem.words.length > 0
+        ? currentItem.words[Math.max(0, Math.min(currentItem.words.length - 1, this.activeWordIndex))]
+        : undefined;
     this.onProgress({
       status: this.status,
       chunkIndex: this.chunkIndex,
@@ -498,24 +798,36 @@ export class DocFlowSpeechController {
       activeLang,
       activeVoiceName,
       warning,
+      activePage: currentItem ? currentItem.page : null,
+      activeRects: currentItem ? currentItem.rects : [],
+      activeWordRect: activeWord ? activeWord.rect : null,
+      activeWordIndex: activeWord ? this.activeWordIndex : -1,
+      activeText: isActive ? this.chunks[this.chunkIndex] || '' : '',
     });
   }
 
   public async start(options: {
     text: string;
+    chunkItems?: SpeechChunkItem[];
     rate: number;
     lang: SpeechLangCode;
     preferredVoiceURI?: string;
   }): Promise<void> {
     this.stop();
-    const chunks = splitTextForSpeech(options.text);
+    const validItems = (options.chunkItems || []).filter((item) => item.text.trim().length > 0);
+    const chunks =
+      validItems.length > 0
+        ? validItems.map((item) => item.text.trim())
+        : splitTextForSpeech(options.text);
     if (chunks.length === 0) {
       this.emit('', '', 'No readable text found on this page.');
       return;
     }
 
     this.chunks = chunks;
+    this.chunkItems = validItems.length > 0 ? validItems : [];
     this.chunkIndex = 0;
+    this.activeWordIndex = 0;
     this.rate = Math.max(0.5, Math.min(2.0, options.rate || 1.0));
     this.selectedLang = options.lang;
     this.preferredVoiceURI = options.preferredVoiceURI || '';
@@ -615,6 +927,7 @@ export class DocFlowSpeechController {
     this.sessionId += 1;
     this.status = 'idle';
     this.chunks = [];
+    this.chunkItems = [];
     this.chunkIndex = 0;
     this.cancelActiveUtterance();
     this.emit('', '', '');
@@ -648,6 +961,7 @@ export class DocFlowSpeechController {
   }
 
   private cancelActiveUtterance(): void {
+    this.stopWordSync();
     this.cleanupActiveAudio();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -706,10 +1020,19 @@ export class DocFlowSpeechController {
       this.activeAudioBaseRate = baseRate;
 
       let settled = false;
+      let audioSyncTimer: ReturnType<typeof setInterval> | null = null;
+      const stopAudioSync = () => {
+        if (audioSyncTimer !== null) {
+          clearInterval(audioSyncTimer);
+          audioSyncTimer = null;
+        }
+      };
+
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(loadWatchdog);
+        stopAudioSync();
         if (this.activeAudio === audio) {
           this.cleanupActiveAudio();
         } else if (options.objectUrlToRevoke) {
@@ -737,6 +1060,13 @@ export class DocFlowSpeechController {
       audio.onplaying = () => {
         clearTimeout(loadWatchdog);
         this.applyAudioRate(audio, baseRate);
+        stopAudioSync();
+        audioSyncTimer = setInterval(() => {
+          if (settled || sid !== this.sessionId || this.status !== 'speaking' || audio.paused) return;
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            this.setActiveWordByProgress(sid, audio.currentTime / audio.duration);
+          }
+        }, 60);
       };
       audio.src = url;
       // Re-apply immediately AFTER setting src (setting src resets playbackRate to defaultPlaybackRate)
@@ -808,6 +1138,7 @@ export class DocFlowSpeechController {
       return;
     }
 
+    this.activeWordIndex = 0;
     const chunk = this.chunks[this.chunkIndex];
     const targetLang = this.resolveChunkLang(chunk);
     const langName = getLangDisplayName(targetLang);
@@ -847,16 +1178,18 @@ export class DocFlowSpeechController {
       }
     }
 
-    // Tier 3: Native Desktop OS Voice (Windows OneCore/SAPI if language pack installed, or Linux espeak-ng)
+    // Tier 3: Native OS Voice (Android TextToSpeech, Windows OneCore/SAPI, or Linux espeak-ng)
     const shortLang = getShortLangCode(targetLang);
     if (native?.speakText && !this.unavailableNativeLangs.has(shortLang)) {
       this.usingNativeTts = true;
       this.emit(targetLang, `System ${langName} Voice`, '');
+      this.startRateCalibratedWordSync(sid, chunk);
       const res = await native.speakText({
         text: chunk,
         lang: targetLang,
         rate: this.rate,
       });
+      this.stopWordSync();
       this.usingNativeTts = false;
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (res.ok) {
@@ -919,10 +1252,19 @@ export class DocFlowSpeechController {
 
       const estimatedMs = Math.max(12_000, Math.round((chunk.length * 140) / Math.max(0.5, this.rate)));
       let settled = false;
+      let sawBoundary = false;
+      const fallbackDelayTimer = setTimeout(() => {
+        if (!settled && !sawBoundary && sid === this.sessionId && this.status === 'speaking') {
+          this.startRateCalibratedWordSync(sid, chunk);
+        }
+      }, 380);
+
       const done = (ok: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(watchdog);
+        clearTimeout(fallbackDelayTimer);
+        this.stopWordSync();
         resolve(ok);
       };
 
@@ -934,6 +1276,15 @@ export class DocFlowSpeechController {
         }
         done(true);
       }, estimatedMs);
+
+      utter.onboundary = (ev) => {
+        if (settled || sid !== this.sessionId || this.status !== 'speaking') return;
+        sawBoundary = true;
+        this.stopWordSync();
+        if (typeof ev.charIndex === 'number') {
+          this.setActiveWordByCharIndex(sid, ev.charIndex);
+        }
+      };
 
       utter.onend = () => done(true);
       utter.onerror = (ev) => {

@@ -408,11 +408,32 @@ export function orderRegionsInReadingOrder(
   return groupRegionsIntoReadingSections(regions).flat();
 }
 
+export interface PositionedWord {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PositionedReadingLine {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  sectionIndex: number;
+  words: PositionedWord[];
+}
+
 /**
- * Converts a single ordered section's regions into clean visual lines (merging fragments that
- * share the exact same baseline inside that section, while preserving line breaks).
+ * Converts a single ordered section's regions into clean visual lines with normalized bounding boxes
+ * and per-word boxes (merging fragments that share the exact same baseline inside that section).
  */
-function sectionRegionsToLines(section: DetectedTextRegion[]): string[] {
+function sectionRegionsToPositionedLines(
+  section: DetectedTextRegion[],
+  sectionIndex: number,
+): PositionedReadingLine[] {
   if (section.length === 0) return [];
   const rows: Array<{ baselineY: number; height: number; items: DetectedTextRegion[] }> = [];
 
@@ -429,38 +450,90 @@ function sectionRegionsToLines(section: DetectedTextRegion[]): string[] {
     }
   }
 
-  return rows
-    .map((row) => {
-      row.items.sort((a, b) => a.x - b.x);
-      let line = '';
-      for (const item of row.items) {
-        const piece = item.text.trim();
-        if (!piece) continue;
-        line = line ? joinIndicFragments(line, piece, true) : piece;
+  const out: PositionedReadingLine[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => a.x - b.x);
+    let line = '';
+    let minX = 1;
+    let minY = 1;
+    let maxX = 0;
+    let maxY = 0;
+    let hasBounds = false;
+    const words: PositionedWord[] = [];
+
+    for (const item of row.items) {
+      const piece = item.text.trim();
+      if (!piece) continue;
+      line = line ? joinIndicFragments(line, piece, true) : piece;
+      const ix = Math.max(0, Math.min(1, item.x));
+      const iy = Math.max(0, Math.min(1, item.y));
+      const iw = Math.max(0.004, Math.min(1 - ix, item.width));
+      const ih = Math.max(0.006, Math.min(1 - iy, item.height));
+      minX = Math.min(minX, ix);
+      minY = Math.min(minY, iy);
+      maxX = Math.max(maxX, ix + iw);
+      maxY = Math.max(maxY, iy + ih);
+      hasBounds = true;
+
+      // Extract per-word bounding boxes proportionally within this region
+      const totalChars = Math.max(1, piece.length);
+      const tokenRe = /\S+/g;
+      let match: RegExpExecArray | null;
+      while ((match = tokenRe.exec(piece)) !== null) {
+        const rawWord = normalizeIndicText(match[0]);
+        if (!rawWord) continue;
+        const startFrac = match.index / totalChars;
+        const widthFrac = Math.max(0.04, match[0].length / totalChars);
+        const wx = Math.max(0, Math.min(0.99, ix + iw * startFrac));
+        const ww = Math.max(0.008, Math.min(1 - wx, iw * widthFrac));
+        words.push({
+          text: rawWord,
+          x: wx,
+          y: iy,
+          width: ww,
+          height: ih,
+        });
       }
-      return normalizeIndicText(line.trim());
-    })
-    .filter(Boolean);
+    }
+
+    const normalized = normalizeIndicText(line.trim());
+    if (!normalized || !hasBounds) continue;
+    out.push({
+      text: normalized,
+      x: minX,
+      y: minY,
+      width: Math.max(0.01, maxX - minX),
+      height: Math.max(0.008, maxY - minY),
+      sectionIndex,
+      words,
+    });
+  }
+
+  return out;
 }
 
 /**
- * Produces section-ordered lines and full text from page regions.
+ * Produces section-ordered lines, positioned line boxes, and full text from page regions.
  * Distinct sections/columns are separated by blank lines ("\n\n") in `text` so Read Aloud
  * naturally finishes Section 1 completely before beginning Section 2.
  */
 export function regionsToReadingOrderOutput(regions: DetectedTextRegion[]): {
   orderedRegions: DetectedTextRegion[];
   lines: string[];
+  positionedLines: PositionedReadingLine[];
   text: string;
 } {
   const sections = groupRegionsIntoReadingSections(regions);
   const orderedRegions = sections.flat();
   const sectionBlocks: string[] = [];
   const allLines: string[] = [];
+  const positionedLines: PositionedReadingLine[] = [];
 
-  for (const sec of sections) {
-    const secLines = sectionRegionsToLines(sec);
-    if (secLines.length === 0) continue;
+  for (let secIdx = 0; secIdx < sections.length; secIdx += 1) {
+    const secPositioned = sectionRegionsToPositionedLines(sections[secIdx], secIdx);
+    if (secPositioned.length === 0) continue;
+    positionedLines.push(...secPositioned);
+    const secLines = secPositioned.map((l) => l.text);
     allLines.push(...secLines);
     sectionBlocks.push(secLines.join('\n'));
   }
@@ -468,6 +541,7 @@ export function regionsToReadingOrderOutput(regions: DetectedTextRegion[]): {
   return {
     orderedRegions,
     lines: allLines,
+    positionedLines,
     text: sectionBlocks.join('\n\n'),
   };
 }
