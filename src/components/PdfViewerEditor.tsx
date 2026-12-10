@@ -184,6 +184,7 @@ interface PdfViewerEditorProps {
   mode?: 'editor' | 'reader';
   onOpenLocalFile?: () => void;
   onUploadToDriveAndOpenOnline?: (bytes: Uint8Array, title: string) => Promise<void>;
+  onRegisterWebHandoffTrigger?: (trigger: (() => void) | null) => void;
   uploadingToDrive?: boolean;
   nativeFilePath?: string | null;
   onUpdateNativeFilePath?: (docId: string, filePath: string) => void;
@@ -1963,6 +1964,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   mode = 'editor',
   onOpenLocalFile,
   onUploadToDriveAndOpenOnline,
+  onRegisterWebHandoffTrigger,
   uploadingToDrive = false,
   nativeFilePath = null,
   onUpdateNativeFilePath,
@@ -3448,6 +3450,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         case 'close-doc':
           onBackToLibrary();
           break;
+        case 'open-web-editor':
+          void handleOpenInWebClickRef.current?.();
+          break;
         default:
           break;
       }
@@ -3457,7 +3462,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const handleUploadToDriveClick = async () => {
     if (!docItem || !pdfBytes || !onUploadToDriveAndOpenOnline) return;
     setEditingAnnId(null);
-    setSavingStatus('Preparing PDF for Google Drive...');
+    setSavingStatus('Preparing PDF for 123pdfworld.com...');
     try {
       const baked = await buildFinalPdfBytes();
       await onUploadToDriveAndOpenOnline(baked, docItem.title);
@@ -3470,9 +3475,22 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setPageRotations({});
       setSavingStatus('');
     } catch (err) {
-      setSavingStatus(err instanceof Error ? err.message : 'Upload to Drive failed.');
+      setSavingStatus(err instanceof Error ? err.message : 'Unable to open PDF in 123pdfworld.com.');
     }
   };
+
+  const handleOpenInWebClickRef = useRef<(() => Promise<void>) | null>(null);
+  handleOpenInWebClickRef.current = handleUploadToDriveClick;
+
+  useEffect(() => {
+    if (!onRegisterWebHandoffTrigger) return;
+    onRegisterWebHandoffTrigger(() => {
+      void handleOpenInWebClickRef.current?.();
+    });
+    return () => {
+      onRegisterWebHandoffTrigger(null);
+    };
+  }, [onRegisterWebHandoffTrigger]);
 
   const handlePickInsertImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -4471,32 +4489,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             </button>
           </div>
 
-          {isNativeDesktop ? (
+          {onUploadToDriveAndOpenOnline && (
             <button
               type="button"
-              onClick={() => void getDocFlowNative()?.openExternal('https://123pdfworld.com/')}
-              title="Open 123pdfworld.com in your web browser for Google Drive sync, OCR, Merge, Split & Office Conversion"
-              className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0"
+              onClick={handleUploadToDriveClick}
+              disabled={uploadingToDrive}
+              title="Directly upload and open this PDF in 123pdfworld.com for full Editing, OCR, Organizing & Conversion"
+              className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0 disabled:opacity-60"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open Online Studio · 123pdfworld.com
+              <CloudUpload className="w-3.5 h-3.5" />
+              {uploadingToDrive
+                ? 'Opening in 123pdfworld.com...'
+                : 'Open/Edit in 123pdfworld.com'}
+              <ExternalLink className="w-3 h-3 opacity-90" />
             </button>
-          ) : (
-            onUploadToDriveAndOpenOnline && (
-              <button
-                type="button"
-                onClick={handleUploadToDriveClick}
-                disabled={uploadingToDrive}
-                title="Upload this PDF to Google Drive and open with 123pdfworld.com for OCR, Editing, Organizing & Office Conversion"
-                className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                <CloudUpload className="w-3.5 h-3.5" />
-                {uploadingToDrive
-                  ? 'Uploading to Drive...'
-                  : 'Upload to Drive · Open with 123pdfworld.com'}
-                <ExternalLink className="w-3 h-3 opacity-90" />
-              </button>
-            )
           )}
         </div>
         )

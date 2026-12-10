@@ -34,6 +34,7 @@
       "main.cjs",
       "preload.cjs",
       "usbTokenNative.cjs",
+      "scannerNative.cjs",
       "update-config.json",
       "renderer-dist/**/*",
       "package.json"
@@ -106,7 +107,7 @@
     "deb": {
       "packageName": "docflow-pdf-reader",
       "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils"],
-      "recommends": ["opensc", "pcscd", "libccid", "espeak-ng"],
+      "recommends": ["opensc", "pcscd", "libccid", "espeak-ng", "sane-utils", "sane-airscan"],
       "artifactName": "123pdfworld-reader_${version}_amd64.${ext}"
     }
   }

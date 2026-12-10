@@ -2,12 +2,14 @@
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
 const { listUsbTokenCertificates, signAttrsWithUsbToken } = require('./usbTokenNative.cjs');
+const { listPhysicalScanners, probeEsclScanner, scanFromPhysicalDevice } = require('./scannerNative.cjs');
 
 let autoUpdater = null;
 try {
@@ -44,13 +46,87 @@ let localServer = null;
 let usbBridgeServer = null;
 let activeTtsProc = null;
 let localServerOrigin = '';
+let localServerPort = 0;
 let rendererReady = false;
 const pendingPdfPaths = [];
 const pendingPrintJobs = new Map();
+const pendingWebHandoffs = new Map();
 
 const USB_BRIDGE_PORT = 47219;
 const USB_BRIDGE_ORIGIN_RE =
-  /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$|^https:\/\/(www\.)?(123pdfworld\.com|docflowpdf\.online)$|^https:\/\/[a-z0-9-]+\.(run\.app|web\.app|firebaseapp\.com)$/i;
+  /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$|^https:\/\/(www\.)?(123pdfworld\.com|123world\.com|docflowpdf\.online)$|^https:\/\/[a-z0-9.-]+\.(run\.app|web\.app|firebaseapp\.com)$/i;
+
+function pruneExpiredWebHandoffs() {
+  const now = Date.now();
+  for (const [k, v] of pendingWebHandoffs.entries()) {
+    if (!v || v.expiresAt <= now) {
+      pendingWebHandoffs.delete(k);
+    }
+  }
+  while (pendingWebHandoffs.size > 10) {
+    const oldestKey = pendingWebHandoffs.keys().next().value;
+    if (!oldestKey) break;
+    pendingWebHandoffs.delete(oldestKey);
+  }
+}
+
+function handleWebHandoffHttpRequest(req, res, reqUrl) {
+  if (!reqUrl.pathname.startsWith('/handoff/')) return false;
+  pruneExpiredWebHandoffs();
+
+  const origin = String(req.headers.origin || '');
+  const allowOrigin =
+    origin && USB_BRIDGE_ORIGIN_RE.test(origin) ? origin : 'https://123pdfworld.com';
+  const reqHdrs = String(req.headers['access-control-request-headers'] || '');
+  const corsHeaders = {
+    'Access-Control-Allow-Origin': allowOrigin,
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers':
+      reqHdrs || 'Content-Type, Access-Control-Request-Private-Network',
+    'Access-Control-Allow-Private-Network': 'true',
+    'Access-Control-Expose-Headers': 'X-DocFlow-Title',
+    'Cache-Control': 'no-store',
+  };
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, corsHeaders);
+    res.end();
+    return true;
+  }
+
+  if (req.method !== 'GET') {
+    res.writeHead(405, { ...corsHeaders, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method Not Allowed');
+    return true;
+  }
+
+  const token = reqUrl.pathname.slice('/handoff/'.length).trim();
+  if (!/^[a-f0-9]{48}$/.test(token)) {
+    res.writeHead(404, { ...corsHeaders, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+    return true;
+  }
+
+  const entry = pendingWebHandoffs.get(token);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    pendingWebHandoffs.delete(token);
+    res.writeHead(404, { ...corsHeaders, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Handoff expired or not found');
+    return true;
+  }
+
+  // Keep briefly (30s) to tolerate React StrictMode / browser retry, then auto-expire
+  entry.expiresAt = Math.min(entry.expiresAt, Date.now() + 30_000);
+  res.writeHead(200, {
+    ...corsHeaders,
+    'Content-Type': 'application/pdf',
+    'Content-Length': entry.bytes.byteLength,
+    'X-DocFlow-Title': encodeURIComponent(entry.title || 'Document'),
+  });
+  res.end(entry.bytes);
+  return true;
+}
 
 /**
  * Exposes 123PDFWORLD's native USB DSC Token engine on loopback 127.0.0.1:47219 so
@@ -63,11 +139,13 @@ function startUsbBridgeLoopbackServer() {
     const origin = String(req.headers.origin || '');
     const allowOrigin =
       origin && USB_BRIDGE_ORIGIN_RE.test(origin) ? origin : 'https://123pdfworld.com';
+    const reqHdrs = String(req.headers['access-control-request-headers'] || '');
     const corsHeaders = {
       'Access-Control-Allow-Origin': allowOrigin,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Access-Control-Request-Private-Network',
+      'Access-Control-Allow-Headers':
+        reqHdrs || 'Content-Type, Access-Control-Request-Private-Network',
       'Access-Control-Allow-Private-Network': 'true',
       'Cache-Control': 'no-store',
     };
@@ -90,13 +168,71 @@ function startUsbBridgeLoopbackServer() {
       }
 
       const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      if (handleWebHandoffHttpRequest(req, res, reqUrl)) {
+        return;
+      }
+      if (req.method === 'GET' && (reqUrl.pathname === '/' || reqUrl.pathname === '/scanner')) {
+        const html = Buffer.from(
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>123PDFWORLD Local Hardware Scanner Bridge</title><style>*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f8fafc;color:#0f172a}.wrap{max-width:760px;margin:28px auto;padding:0 16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:20px;margin-bottom:16px}h1{margin:0 0 4px;font-size:20px}p{margin:0;font-size:13px;color:#475569}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px}input,select{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:10px;font-size:13px}button{cursor:pointer;border:1px solid transparent;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:600}.bp{background:#2563eb;color:#fff}.bd{background:#0f172a;color:#fff}.bg{background:#fff;color:#334155;border-color:#cbd5e1}.dl{border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-top:12px}.dv{padding:11px 14px;border-top:1px solid #f1f5f9;cursor:pointer}.dv:first-child{border-top:none}.dv.a{background:#eff6ff}.msg{padding:11px 14px;border-radius:10px;font-size:13px;margin-bottom:14px;display:none}.msg.ok{display:block;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.msg.err{display:block;background:#fff1f2;border:1px solid #fecdd3;color:#9f1239}.th{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:14px}.ti{border:1px solid #e2e8f0;border-radius:10px;padding:8px;text-align:center}.ti img{max-width:100%;max-height:190px;display:block;margin:0 auto 8px}</style></head><body><div class="wrap"><div class="card"><div class="row" style="justify-content:space-between"><div><h1>123PDFWORLD Local Hardware Scanner</h1><p>Direct local bridge via 123PDFWORLD Desktop Reader.</p></div><button class="bg" id="rf" type="button">Refresh Devices</button></div></div><div id="mb" class="msg"></div><div class="card"><label>Connected Scanners</label><div id="dl" class="dl"></div><form id="wf" class="row" style="margin-top:14px"><input id="ip" placeholder="Wi-Fi / LAN Printer IP (e.g. 192.168.1.50)" style="flex:1;min-width:220px"/><button class="bd" type="submit">Connect Wi-Fi Printer</button></form></div><div class="card"><div class="grid"><div><label>Source</label><select id="src"><option value="flatbed">Flatbed</option><option value="adf">Feeder (ADF)</option><option value="duplex">Duplex</option></select></div><div><label>DPI</label><select id="dpi"><option value="150">150</option><option value="200" selected>200</option><option value="300">300</option><option value="600">600</option></select></div><div><label>Color</label><select id="cm"><option value="color">Color</option><option value="grayscale">Grayscale</option><option value="bw">B&amp;W</option></select></div><div><label>Paper</label><select id="ps"><option value="A4">A4</option><option value="Letter">Letter</option><option value="Legal">Legal</option></select></div></div><div class="row" style="margin-top:16px"><button class="bp" id="sc" type="button" style="flex:1">Scan Page Now</button></div><div id="th" class="th"></div></div></div><script>(function(){var RE=/^https?:\\/\\/(127\\.0\\.0\\.1|localhost)(:\\d+)?$|^https:\\/\\/(www\\.)?(123pdfworld\\.com|docflowpdf\\.online)$|^https:\\/\\/[a-z0-9.-]+\\.(run\\.app|web\\.app|firebaseapp\\.com)$/i;var q=new URLSearchParams(location.search);var ro=RE.test(q.get("returnOrigin")||"")?(q.get("returnOrigin")||""):"";var devs=[],sel="";var mb=document.getElementById("mb"),dl=document.getElementById("dl"),sc=document.getElementById("sc"),th=document.getElementById("th");if(q.get("address"))document.getElementById("ip").value=q.get("address");function msg(t,e){mb.textContent=t;mb.className="msg "+(e?"err":"ok")}function draw(){if(!devs.length){dl.innerHTML='<div class="dv">No USB scanners found. Enter your Wi-Fi IP below.</div>';sc.disabled=true;return}if(!sel||!devs.some(function(d){return d.id===sel}))sel=devs[0].id;sc.disabled=false;dl.innerHTML="";devs.forEach(function(d){var e=document.createElement("div");e.className="dv"+(d.id===sel?" a":"");e.textContent=(d.name||d.id)+" ("+(d.connection||"usb").toUpperCase()+")";e.onclick=function(){sel=d.id;draw()};dl.appendChild(e)})}async function rf(){var r=await fetch("/scanners");var j=await r.json();devs=Array.isArray(j.scanners)?j.scanners:[];var pid=q.get("deviceId")||"";if(pid&&pid.indexOf("escl::")===0&&!devs.some(function(x){return x.id===pid}))devs.unshift({id:pid,name:q.get("scannerName")||pid.slice(6),connection:"wifi",backend:"escl"});if(pid&&devs.some(function(x){return x.id===pid}))sel=pid;draw()}document.getElementById("rf").onclick=rf;document.getElementById("wf").onsubmit=async function(ev){ev.preventDefault();var a=document.getElementById("ip").value.trim();if(!a)return;msg("Connecting...",false);var r=await fetch("/scanners/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address:a})});var j=await r.json();if(j.ok&&j.scanner){devs.unshift(j.scanner);sel=j.scanner.id;draw();msg("Connected to "+j.scanner.name,false)}else msg(j.error||"Probe failed",true)};sc.onclick=async function(){var d=devs.find(function(x){return x.id===sel});if(!d)return;sc.disabled=true;msg("Scanning...",false);try{var r=await fetch("/scanners/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({deviceId:d.id,dpi:Number(document.getElementById("dpi").value),colorMode:document.getElementById("cm").value,source:document.getElementById("src").value,paperSize:document.getElementById("ps").value})});var j=await r.json();if(!j.ok||!j.pages||!j.pages.length){msg(j.error||"No pages returned",true);return}th.innerHTML="";j.pages.forEach(function(p,i){var b=document.createElement("div");b.className="ti";var im=document.createElement("img");im.src=p.imageDataUrl;var a=document.createElement("a");a.href=p.imageDataUrl;a.download="scan-"+(i+1)+".jpg";a.textContent="Download JPG";b.appendChild(im);b.appendChild(a);th.appendChild(b)});if(window.opener&&ro){window.opener.postMessage({type:"DOCFLOW_BRIDGE_SCANNED_PAGES",pages:j.pages,scannerName:d.name},ro);msg("Sent "+j.pages.length+" page(s) to 123PDFWORLD!",false)}else msg("Scanned "+j.pages.length+" page(s)!",false)}catch(e){msg("Scan failed: "+e.message,true)}finally{sc.disabled=false}};rf()})();</script></body></html>`,
+          'utf8',
+        );
+        res.writeHead(200, {
+          ...corsHeaders,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': html.byteLength,
+        });
+        res.end(html);
+        return;
+      }
+
       if (req.method === 'GET' && reqUrl.pathname === '/status') {
         writeJson(200, {
           ok: true,
           service: 'docflow-usb-bridge',
           version: app.getVersion(),
           platform: process.platform === 'win32' ? 'windows' : process.platform,
+          capabilities: ['usb-tokens', 'scanners', 'escl', 'local-ui'],
         });
+        return;
+      }
+
+      if (req.method === 'GET' && reqUrl.pathname === '/scanners') {
+        const snap = await listPhysicalScanners();
+        writeJson(200, snap);
+        return;
+      }
+
+      if (req.method === 'POST' && reqUrl.pathname === '/scanners/probe') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 64 * 1024) {
+            writeJson(413, { ok: false, error: 'Payload too large.' });
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const result = await probeEsclScanner(String(payload.address || ''));
+        writeJson(result.ok ? 200 : 400, result);
+        return;
+      }
+
+      if (req.method === 'POST' && reqUrl.pathname === '/scanners/scan') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 128 * 1024) {
+            writeJson(413, { ok: false, error: 'Payload too large.' });
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const result = await scanFromPhysicalDevice(payload);
+        writeJson(200, result);
         return;
       }
 
@@ -369,6 +505,9 @@ function startLocalReaderServer() {
           res.end(buf);
           return;
         }
+        if (handleWebHandoffHttpRequest(req, res, reqUrl)) {
+          return;
+        }
         if (relPath === '/__docflow_print_open__') {
           const jobId = reqUrl.searchParams.get('id') || '';
           const job = pendingPrintJobs.get(jobId);
@@ -436,6 +575,7 @@ function startLocalReaderServer() {
         const addr = server.address();
         const boundPort = typeof addr === 'object' && addr ? addr.port : port;
         localServer = server;
+        localServerPort = boundPort;
         localServerOrigin = `http://127.0.0.1:${boundPort}`;
         resolve(localServerOrigin);
       });
@@ -527,8 +667,8 @@ function buildNativeMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Open Online 123pdfworld.com Studio',
-          click: () => void shell.openExternal(ONLINE_STUDIO_URL),
+          label: 'Open/Edit in 123pdfworld.com',
+          click: () => sendMenuAction('open-web-editor'),
         },
         { type: 'separator' },
         { role: 'quit', label: 'Exit' },
@@ -914,6 +1054,40 @@ function registerIpcHandlers() {
     return false;
   });
 
+  ipcMain.handle('docflow:handoffPdfToWeb', async (_event, args) => {
+    try {
+      const rawBytes = args?.bytes instanceof Uint8Array ? args.bytes : new Uint8Array(args?.bytes || []);
+      if (!rawBytes.byteLength) {
+        return { ok: false, error: 'No PDF data available to upload.' };
+      }
+      if (rawBytes.byteLength > 100 * 1024 * 1024) {
+        return { ok: false, error: 'PDF exceeds the 100 MB direct web handoff limit.' };
+      }
+      const cleanTitle =
+        typeof args?.title === 'string' && args.title.trim()
+          ? args.title.trim().replace(/\.pdf$/i, '').slice(0, 180)
+          : 'Document';
+
+      pruneExpiredWebHandoffs();
+      const token = crypto.randomBytes(24).toString('hex');
+      pendingWebHandoffs.set(token, {
+        bytes: Buffer.from(rawBytes),
+        title: cleanTitle,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+
+      const port = localServerPort || USB_BRIDGE_PORT;
+      const targetUrl = `${ONLINE_STUDIO_URL}?localHandoff=${encodeURIComponent(token)}&handoffPort=${encodeURIComponent(String(port))}&name=${encodeURIComponent(cleanTitle)}`;
+      await shell.openExternal(targetUrl);
+      return { ok: true, url: targetUrl };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to hand off PDF to 123pdfworld.com.',
+      };
+    }
+  });
+
   ipcMain.handle('docflow:printHtml', async (_event, payload) => {
     const rawHtml = typeof payload === 'string' ? payload : payload?.html;
     const rawTitle =
@@ -1091,6 +1265,18 @@ function registerIpcHandlers() {
 
   ipcMain.handle('docflow:stopSpeak', async () => {
     stopNativeSpeech();
+  });
+
+  ipcMain.handle('docflow:scannerList', async () => {
+    return listPhysicalScanners();
+  });
+
+  ipcMain.handle('docflow:scannerProbe', async (_event, payload) => {
+    return probeEsclScanner(String(payload?.address || ''));
+  });
+
+  ipcMain.handle('docflow:scannerScan', async (_event, payload) => {
+    return scanFromPhysicalDevice(payload || {});
   });
 }
 

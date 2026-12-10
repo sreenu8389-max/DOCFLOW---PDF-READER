@@ -29,6 +29,8 @@ interface DeviceSyncModalProps {
   currentDeviceId: string;
   isOnline: boolean;
   syncing: boolean;
+  keepLoggedIn: boolean;
+  onToggleKeepLoggedIn: (next: boolean) => void;
   onSignIn: () => void;
   onSyncNow: () => void;
   onRemoveDevice: (deviceId: string) => void;
@@ -350,6 +352,8 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({
   currentDeviceId,
   isOnline,
   syncing,
+  keepLoggedIn,
+  onToggleKeepLoggedIn,
   onSignIn,
   onSyncNow,
   onRemoveDevice,
@@ -479,6 +483,17 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({
                   <p className="text-xs text-slate-600 max-w-md mx-auto">
                     Your local PDFs remain cached offline on this device. Connecting Google Drive saves files directly into your &ldquo;My Drive / {DOCFLOW_DRIVE_FOLDER_NAME}&rdquo; folder with zero Firebase file storage limits.
                   </p>
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none pt-1">
+                    <input
+                      type="checkbox"
+                      checked={keepLoggedIn}
+                      onChange={(e) => onToggleKeepLoggedIn(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="font-medium">
+                      Keep me logged in to Google Drive until I sign out
+                    </span>
+                  </label>
                   <div className="flex justify-center pt-1">
                     <GoogleSignInButton
                       onClick={onSignIn}
@@ -488,23 +503,36 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="p-4 border border-slate-200 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <div className="text-xs text-slate-500">Connected Google Drive Account</div>
-                      <div className="text-sm font-semibold text-slate-900">{user.email}</div>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        Folder: My Drive / {DOCFLOW_DRIVE_FOLDER_NAME}
+                  <div className="p-4 border border-slate-200 rounded-xl bg-slate-50 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="text-xs text-slate-500">Connected Google Drive Account</div>
+                        <div className="text-sm font-semibold text-slate-900">{user.email}</div>
+                        <div className="text-[11px] font-mono text-slate-500">
+                          Folder: My Drive / {DOCFLOW_DRIVE_FOLDER_NAME}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={onSyncNow}
+                        disabled={!isOnline || syncing}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                        {syncing ? 'Syncing...' : 'Sync Drive Now'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={onSyncNow}
-                      disabled={!isOnline || syncing}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                      {syncing ? 'Syncing...' : 'Sync Drive Now'}
-                    </button>
+                    <label className="pt-2.5 border-t border-slate-200 flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={keepLoggedIn}
+                        onChange={(e) => onToggleKeepLoggedIn(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span className="font-medium">
+                        Keep me logged in to Google Drive until I sign out
+                      </span>
+                    </label>
                   </div>
 
                   <div className="space-y-2.5">

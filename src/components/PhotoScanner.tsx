@@ -10,6 +10,7 @@ import {
   FilePlus2,
   FileText,
   Languages,
+  Printer,
   RectangleHorizontal,
   RectangleVertical,
   RefreshCw,
@@ -41,6 +42,8 @@ import {
   useAiScannerEngine,
 } from '../lib/userAiScanner';
 import { AiScannerToggle } from './AiScannerToggle';
+import { HardwareScannerPanel } from './HardwareScannerPanel';
+import type { ScannedHardwarePage } from '../lib/scannerBridge';
 
 interface PhotoScannerProps {
   initialFiles?: File[];
@@ -112,6 +115,7 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
   const [draggingCorner, setDraggingCorner] = useState<keyof QuadCorners | null>(null);
   const [reviewingPageId, setReviewingPageId] = useState<string | null>(null);
   const [reviewMode, setReviewMode] = useState<'crop' | 'preview'>('crop');
+  const [hardwareScannerOpen, setHardwareScannerOpen] = useState(false);
 
   // Live getUserMedia camera state (vertical portrait default on portrait mobile, wide on landscape)
   const [cameraActive, setCameraActive] = useState(false);
@@ -566,6 +570,67 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     }
   };
 
+  const handleHardwarePagesScanned = useCallback(
+    async (
+      scannedPages: ScannedHardwarePage[],
+      meta: { scannerName: string; autoDetectCorners: boolean },
+    ) => {
+      if (!scannedPages.length) return;
+      setProcessing(true);
+      setStatusMsg(
+        `Importing ${scannedPages.length} ${scannedPages.length === 1 ? 'page' : 'pages'} from ${meta.scannerName}...`,
+      );
+      try {
+        const fullFrameCorners: QuadCorners = {
+          topLeft: { x: 0, y: 0 },
+          topRight: { x: 100, y: 0 },
+          bottomRight: { x: 100, y: 100 },
+          bottomLeft: { x: 0, y: 100 },
+        };
+        const newItems: ScanPageItem[] = [];
+        for (let i = 0; i < scannedPages.length; i++) {
+          const sp = scannedPages[i];
+          const rawDataUrl = sp.imageDataUrl;
+          let corners = fullFrameCorners;
+          let filter: ScanFilter = 'original';
+          let flattenedDataUrl = rawDataUrl;
+
+          if (meta.autoDetectCorners) {
+            const img = await loadImageEl(rawDataUrl);
+            corners = await detectCornersWithAi(rawDataUrl, img);
+            filter = 'flat';
+            flattenedDataUrl = perspectiveWarpToA4(img, corners, 'flat', 'auto');
+          }
+
+          newItems.push({
+            id: `hwscan_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+            name: `${meta.scannerName} · Page ${sp.pageNumber || i + 1}`,
+            rawDataUrl,
+            corners,
+            filter,
+            flattenedDataUrl,
+          });
+        }
+
+        setPages((prev) => {
+          const merged = [...prev, ...newItems];
+          if (newItems.length > 0) {
+            setSelectedId(newItems[newItems.length - 1].id);
+          }
+          return merged;
+        });
+        setHardwareScannerOpen(false);
+        setStatusMsg(
+          `Imported ${newItems.length} ${newItems.length === 1 ? 'page' : 'pages'} from ${meta.scannerName}`,
+        );
+        setTimeout(() => setStatusMsg(''), 3000);
+      } finally {
+        setProcessing(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     if (initialFiles && initialFiles.length > 0) {
       processIncomingFiles(initialFiles);
@@ -765,10 +830,10 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
       <div className="bg-white border-b border-slate-200 px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
-            Camera &amp; Photo-to-PDF Scanner
+            Live Camera &amp; Hardware Scanner
           </h2>
           <p className="text-xs text-slate-600">
-            Capture live frames vertically on mobile or horizontally on desktop, flatten perspective onto A4 paper, and build a multi-page PDF.
+            Scan directly from connected USB, Network, or Wi-Fi scanners/MFPs, capture live camera frames, or upload photos into a multi-page PDF.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -784,7 +849,10 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => startCamera()}
+              onClick={() => {
+                setHardwareScannerOpen(false);
+                void startCamera();
+              }}
               disabled={cameraStarting}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs disabled:opacity-50 transition-colors whitespace-nowrap"
             >
@@ -792,6 +860,21 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
               {cameraStarting ? 'Starting Camera...' : 'Open Live Camera'}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              if (cameraActive) stopCamera();
+              setHardwareScannerOpen((prev) => !prev);
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              hardwareScannerOpen
+                ? 'text-white bg-blue-600 hover:bg-blue-700 shadow-xs'
+                : 'text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100'
+            }`}
+          >
+            <Printer className="w-3.5 h-3.5" />
+            {hardwareScannerOpen ? 'Hide Scanner Panel' : 'USB / Wi-Fi Scanner'}
+          </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -1209,37 +1292,57 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
             </div>
           )}
         </div>
+      ) : hardwareScannerOpen ? (
+        <HardwareScannerPanel
+          onPagesScanned={handleHardwarePagesScanned}
+          onClose={() => setHardwareScannerOpen(false)}
+          existingPageCount={pages.length}
+        />
       ) : pages.length === 0 ? (
         <div className="flex-1 flex items-center justify-center p-6">
-          <div className="rounded-3xl bg-gradient-to-br from-emerald-50/80 via-white to-blue-50/70 border border-slate-200 shadow-sm p-8 sm:p-12 max-w-xl w-full text-center space-y-5">
-            <div className="w-14 h-14 bg-emerald-600 text-white rounded-2xl shadow-sm flex items-center justify-center mx-auto">
+          <div className="rounded-3xl bg-white border border-slate-200 shadow-xs p-8 sm:p-12 max-w-2xl w-full text-center space-y-5">
+            <div className="w-14 h-14 bg-emerald-600 text-white rounded-2xl shadow-xs flex items-center justify-center mx-auto">
               <Camera className="w-7 h-7" />
             </div>
             <h3 className="font-display text-2xl font-extrabold tracking-tight text-slate-900">
               Scan Documents Live
             </h3>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Open your phone camera in full-screen vertical scan mode or use your laptop webcam for real-time capture. DocFlow detects the 4 corners, flattens perspective onto A4 paper, and exports a clean PDF.
+            <p className="text-sm text-slate-600 leading-relaxed max-w-lg mx-auto">
+              Scan directly from connected USB, Network LAN, or Wi-Fi scanners and multi-function printers, capture live pages with your camera, or import photos into a clean A4 PDF.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => startCamera()}
+                onClick={() => {
+                  setHardwareScannerOpen(false);
+                  void startCamera();
+                }}
                 disabled={cameraStarting}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs disabled:opacity-50 transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs disabled:opacity-50 transition-colors whitespace-nowrap"
               >
                 <Camera className="w-4 h-4" />
                 {cameraStarting ? 'Starting Camera...' : 'Open Live Camera'}
               </button>
               <button
                 type="button"
+                onClick={() => setHardwareScannerOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-xs transition-colors whitespace-nowrap"
+              >
+                <Printer className="w-4 h-4" />
+                USB / Network / Wi-Fi Scanner
+              </button>
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-emerald-300 hover:text-emerald-700 transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-emerald-300 hover:text-emerald-700 transition-colors whitespace-nowrap"
               >
                 <Upload className="w-4 h-4 text-emerald-600" />
                 Select Photo Files
               </button>
             </div>
+            <p className="text-xs text-slate-500 pt-1">
+              Flatbed &amp; ADF Multi-Page &middot; Windows WIA &middot; Linux SANE &middot; Wi-Fi AirScan &amp; Mopria (eSCL)
+            </p>
           </div>
         </div>
       ) : (

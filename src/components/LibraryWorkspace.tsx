@@ -1,26 +1,37 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
   Camera,
+  Check,
+  ChevronDown,
   Cloud,
   CloudOff,
   Download,
   ExternalLink,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   Folder,
+  FolderOpen,
   FolderPlus,
   HardDrive,
+  Image as ImageIcon,
   Layers,
   Link2,
+  Minimize2,
+  Pencil,
+  Presentation,
   RefreshCw,
+  RotateCw,
+  Scissors,
   Search,
   Sparkles,
   Star,
   Trash2,
   Upload,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { DocFlowDocument, DocFlowFolder, WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from './LegalPages';
@@ -54,90 +65,93 @@ interface LibraryWorkspaceProps {
   onCreateFolder: (name: string, color: string) => void;
   onDeleteFolder: (folder: DocFlowFolder) => void;
   onOpenScanner: () => void;
+  onOpenPdfToImage: () => void;
   onNavigateSection: (section: WorkspaceSection) => void;
   onNavigateLegal: (target: LegalPageKind) => void;
 }
 
-interface ToolCardDef {
-  index: string;
+const MY_PDFS_STORAGE_KEY = 'docflow_mypdfs_folder_name';
+
+interface SubToolAction {
+  label: string;
+  icon?: React.ComponentType<{ className?: string }>;
+  onAction?: 'pdf-to-image';
+}
+
+interface ToolGroupDef {
   section: WorkspaceSection;
   href: string;
   title: string;
-  shortLabel: string;
-  description: string;
   icon: React.ComponentType<{ className?: string }>;
-  cardBg: string;
-  borderHover: string;
   iconBoxClass: string;
-  linkColor: string;
-  accentHex: string;
-  softHex: string;
+  hoverBorderClass: string;
+  actionHoverClass: string;
+  actions: SubToolAction[];
 }
 
-const PDF_TOOL_CARDS: ToolCardDef[] = [
+const PDF_TOOL_GROUPS: ToolGroupDef[] = [
   {
-    index: '01',
     section: 'viewer',
     href: '/editor',
     title: 'PDF Viewer & Editor',
-    shortLabel: 'Edit & Sign',
-    description:
-      'Read multi-page PDFs smoothly, edit existing text in-place, highlight, whiteout, draw freehand, stamp, and place electronic signatures.',
     icon: BookOpen,
-    cardBg: 'from-blue-50/70 via-white to-white',
-    borderHover: 'hover:border-blue-300',
-    iconBoxClass: 'bg-blue-600 text-white shadow-xs',
-    linkColor: 'text-blue-600',
-    accentHex: '#2563EB',
-    softHex: '#DBEAFE',
+    iconBoxClass: 'bg-blue-600 text-white',
+    hoverBorderClass: 'hover:border-blue-300',
+    actionHoverClass: 'hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700',
+    actions: [
+      { label: 'Edit Text' },
+      { label: 'Sign PDF' },
+      { label: 'Highlight' },
+      { label: 'Read Aloud' },
+    ],
   },
   {
-    index: '02',
     section: 'scanner',
     href: '/scanner',
-    title: 'Live Camera Scanner',
-    shortLabel: 'Scan Camera',
-    description:
-      'Capture pages from a laptop webcam or phone camera, adjust 4 document corners, apply Flat Paper or B&W Ink filters, and save crisp A4 PDFs.',
+    title: 'Live Camera & Hardware Scanner',
     icon: Camera,
-    cardBg: 'from-emerald-50/70 via-white to-white',
-    borderHover: 'hover:border-emerald-300',
-    iconBoxClass: 'bg-emerald-600 text-white shadow-xs',
-    linkColor: 'text-emerald-700',
-    accentHex: '#059669',
-    softHex: '#D1FAE5',
+    iconBoxClass: 'bg-emerald-600 text-white',
+    hoverBorderClass: 'hover:border-emerald-300',
+    actionHoverClass: 'hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700',
+    actions: [
+      { label: 'Live Camera' },
+      { label: 'USB & Wi-Fi Scanner' },
+      { label: 'Auto Crop' },
+      { label: 'B&W / Paper Filter' },
+      { label: 'Save A4 PDF' },
+    ],
   },
   {
-    index: '03',
     section: 'organizer',
     href: '/organize',
-    title: 'Organize & Compress',
-    shortLabel: 'Merge & Split',
-    description:
-      'Merge multiple PDFs into one file, split custom page ranges, reorder or rotate individual pages, and compress large files locally.',
+    title: 'Organise & Compress',
     icon: Layers,
-    cardBg: 'from-rose-50/70 via-white to-white',
-    borderHover: 'hover:border-rose-300',
-    iconBoxClass: 'bg-rose-600 text-white shadow-xs',
-    linkColor: 'text-rose-700',
-    accentHex: '#E11D48',
-    softHex: '#FFE4E6',
+    iconBoxClass: 'bg-rose-600 text-white',
+    hoverBorderClass: 'hover:border-rose-300',
+    actionHoverClass: 'hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700',
+    actions: [
+      { label: 'Merge', icon: Layers },
+      { label: 'Split', icon: Scissors },
+      { label: 'Re-order', icon: Wrench },
+      { label: 'Rotate', icon: RotateCw },
+      { label: 'Compress', icon: Minimize2 },
+    ],
   },
   {
-    index: '04',
     section: 'ai-studio',
     href: '/convert',
     title: 'Offline OCR & Converter',
-    shortLabel: 'OCR & Convert',
-    description:
-      'Extract searchable text from scanned documents using on-device OCR and export editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files.',
     icon: Sparkles,
-    cardBg: 'from-amber-50/70 via-white to-white',
-    borderHover: 'hover:border-amber-300',
-    iconBoxClass: 'bg-amber-500 text-white shadow-xs',
-    linkColor: 'text-amber-700',
-    accentHex: '#D97706',
-    softHex: '#FEF3C7',
+    iconBoxClass: 'bg-amber-500 text-white',
+    hoverBorderClass: 'hover:border-amber-300',
+    actionHoverClass: 'hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800',
+    actions: [
+      { label: 'Extract Text', icon: FileText },
+      { label: 'Convert to Word', icon: FileText },
+      { label: 'Excel', icon: FileSpreadsheet },
+      { label: 'PowerPoint', icon: Presentation },
+      { label: 'High-Res Image (JPG, PNG, SVG)', icon: ImageIcon, onAction: 'pdf-to-image' },
+    ],
   },
 ];
 
@@ -165,74 +179,9 @@ const DOCFLOW_FAQS: Array<{ question: string; answer: string }> = [
   {
     question: 'Which formats can 123PDFWORLD convert PDFs into?',
     answer:
-      "123PDFWORLD's OCR & Convert tool extracts searchable text locally and exports PDFs to editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files directly in your browser.",
+      "123PDFWORLD's OCR & Convert tool extracts searchable text locally and exports PDFs to editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and high-resolution images (JPG, PNG, WebP, and SVG up to 600 DPI) directly in your browser.",
   },
 ];
-
-function ToolCardMiniGraphic({ section }: { section: WorkspaceSection }) {
-  if (section === 'viewer') {
-    return (
-      <svg viewBox="0 0 180 72" fill="none" className="w-full h-16" aria-hidden="true">
-        <rect x="8" y="6" width="164" height="60" rx="10" fill="#EFF6FF" stroke="#BFDBFE" />
-        <rect x="20" y="16" width="76" height="40" rx="6" fill="#FFFFFF" stroke="#93C5FD" />
-        <rect x="28" y="24" width="42" height="5" rx="2.5" fill="#2563EB" />
-        <rect x="28" y="33" width="58" height="4" rx="2" fill="#CBD5E1" />
-        <rect x="28" y="41" width="48" height="4" rx="2" fill="#FEF08A" />
-        <path
-          d="M112 44C120 34 128 36 135 42C142 47 151 35 160 32"
-          stroke="#4F46E5"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
-        <circle cx="159" cy="24" r="6" fill="#E11D48" />
-        <path d="M156 24L158.2 26.2L162 22.2" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (section === 'scanner') {
-    return (
-      <svg viewBox="0 0 180 72" fill="none" className="w-full h-16" aria-hidden="true">
-        <rect x="8" y="6" width="164" height="60" rx="10" fill="#ECFDF5" stroke="#A7F3D0" />
-        <rect x="64" y="11" width="52" height="50" rx="8" fill="#0F172A" />
-        <rect x="70" y="17" width="40" height="38" rx="4" fill="#FFFFFF" />
-        <path d="M73 25V20H78M102 20H107V25M73 47V52H78M102 52H107V47" stroke="#10B981" strokeWidth="2.2" strokeLinecap="round" />
-        <rect x="77" y="29" width="26" height="3.5" rx="1.75" fill="#64748B" />
-        <rect x="77" y="36" width="18" height="3.5" rx="1.75" fill="#94A3B8" />
-        <rect x="72" y="33" width="36" height="2" fill="#34D399" />
-      </svg>
-    );
-  }
-  if (section === 'organizer') {
-    return (
-      <svg viewBox="0 0 180 72" fill="none" className="w-full h-16" aria-hidden="true">
-        <rect x="8" y="6" width="164" height="60" rx="10" fill="#FFF1F2" stroke="#FECDD3" />
-        <rect x="26" y="16" width="34" height="40" rx="6" fill="#FFFFFF" stroke="#FDA4AF" />
-        <rect x="73" y="13" width="34" height="46" rx="6" fill="#FFFFFF" stroke="#E11D48" strokeWidth="1.6" />
-        <rect x="120" y="16" width="34" height="40" rx="6" fill="#FFFFFF" stroke="#FDA4AF" />
-        <rect x="33" y="25" width="20" height="4" rx="2" fill="#FDA4AF" />
-        <rect x="80" y="23" width="20" height="4" rx="2" fill="#E11D48" />
-        <rect x="127" y="25" width="20" height="4" rx="2" fill="#FDA4AF" />
-        <path d="M62 36H70M109 36H117" stroke="#E11D48" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 180 72" fill="none" className="w-full h-16" aria-hidden="true">
-      <rect x="8" y="6" width="164" height="60" rx="10" fill="#FFFBEB" stroke="#FDE68A" />
-      <rect x="22" y="16" width="40" height="40" rx="7" fill="#FFFFFF" stroke="#F59E0B" />
-      <rect x="29" y="24" width="26" height="4" rx="2" fill="#F59E0B" />
-      <rect x="29" y="32" width="20" height="3.5" rx="1.75" fill="#94A3B8" />
-      <rect x="29" y="39" width="24" height="3.5" rx="1.75" fill="#CBD5E1" />
-      <path d="M70 36H86" stroke="#D97706" strokeWidth="2.2" strokeLinecap="round" />
-      <rect x="94" y="18" width="22" height="36" rx="5" fill="#2563EB" />
-      <rect x="120" y="18" width="22" height="36" rx="5" fill="#059669" />
-      <rect x="146" y="18" width="18" height="36" rx="5" fill="#E11D48" />
-      <text x="105" y="40" textAnchor="middle" fill="#FFFFFF" fontSize="9" fontWeight="700">W</text>
-      <text x="131" y="40" textAnchor="middle" fill="#FFFFFF" fontSize="9" fontWeight="700">X</text>
-      <text x="155" y="40" textAnchor="middle" fill="#FFFFFF" fontSize="9" fontWeight="700">P</text>
-    </svg>
-  );
-}
 
 function formatBytes(bytes: number): string {
   if (!bytes) return '0 B';
@@ -269,6 +218,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
   onCreateFolder,
   onDeleteFolder,
   onOpenScanner,
+  onOpenPdfToImage,
   onNavigateSection,
   onNavigateLegal,
 }) => {
@@ -283,13 +233,53 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipError, setZipError] = useState('');
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
+
+  // Customizable primary Library folder ("MyPDFs" by default, persisted locally)
+  const [myPdfsName, setMyPdfsName] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'MyPDFs';
+    try {
+      const saved = window.localStorage.getItem(MY_PDFS_STORAGE_KEY)?.trim();
+      return saved || 'MyPDFs';
+    } catch {
+      return 'MyPDFs';
+    }
+  });
+  const [editingMyPdfsName, setEditingMyPdfsName] = useState(false);
+  const [draftMyPdfsName, setDraftMyPdfsName] = useState(myPdfsName);
+  const [myPdfsOpen, setMyPdfsOpen] = useState(false);
+
+  // Collapsed FAQs section + per-question accordion state
+  const [faqsOpen, setFaqsOpen] = useState(false);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Auto-open MyPDFs folder when searching so matching PDFs are immediately visible
+  useEffect(() => {
+    if (searchQuery.trim()) {
+      setMyPdfsOpen(true);
+    }
+  }, [searchQuery]);
+
+  const handleSaveMyPdfsName = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = draftMyPdfsName.trim() || 'MyPDFs';
+    setMyPdfsName(cleaned);
+    setDraftMyPdfsName(cleaned);
+    setEditingMyPdfsName(false);
+    try {
+      window.localStorage.setItem(MY_PDFS_STORAGE_KEY, cleaned);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const isStaticPublicHost =
     typeof window !== 'undefined' &&
     (window.location.hostname === '123pdfworld.com' ||
       window.location.hostname === 'www.123pdfworld.com' ||
+      window.location.hostname === '123world.com' ||
+      window.location.hostname === 'www.123world.com' ||
       window.location.hostname === 'docflowpdf.online' ||
       window.location.hostname === 'www.docflowpdf.online' ||
       window.location.hostname.endsWith('.web.app') ||
@@ -364,6 +354,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onUploadFiles(e.dataTransfer.files);
+      setMyPdfsOpen(true);
     }
   };
 
@@ -377,6 +368,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       setUrlInput('');
       setUrlTitle('');
       setShowUrlModal(false);
+      setMyPdfsOpen(true);
     } catch (err) {
       setUrlError(err instanceof Error ? err.message : 'Unable to import PDF from URL.');
     } finally {
@@ -391,11 +383,15 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
     onCreateFolder(trimmed, '#2563EB');
     setNewFolderName('');
     setShowNewFolder(false);
+    setMyPdfsOpen(true);
   };
+
+  const starredCount = documents.filter((d) => d.starred).length;
+  const offlineCount = documents.filter((d) => d.cachedOffline).length;
 
   return (
     <div
-      className="flex-1 flex flex-col min-h-0 bg-slate-50 overflow-y-auto"
+      className="flex-1 flex flex-col min-h-0 bg-slate-50/70 overflow-y-auto"
       onDragOver={(e) => {
         e.preventDefault();
         setDragActive(true);
@@ -405,24 +401,133 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       }}
       onDrop={handleDrop}
     >
-      <div className="flex-1 flex flex-col px-4 sm:px-6 lg:px-10 py-6 lg:py-8 gap-7 max-w-[1440px] w-full mx-auto">
-        {/* Search & Quick Action Toolbar */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="flex-1 max-w-xl space-y-2">
+      <div className="flex-1 flex flex-col px-4 sm:px-6 lg:px-10 py-8 lg:py-10 gap-8 max-w-[1280px] w-full mx-auto">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="application/pdf,image/*"
+          aria-label="Upload PDF or image files"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              onUploadFiles(e.target.files);
+              e.target.value = '';
+              setMyPdfsOpen(true);
+            }
+          }}
+          className="hidden"
+        />
+
+        {/* Drag-and-Drop Banner when dragging */}
+        {dragActive && (
+          <div className="rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/90 p-8 text-center">
+            <Upload className="w-8 h-8 text-blue-600 mx-auto mb-2" />
+            <p className="font-display text-base font-bold text-slate-900">
+              Drop PDFs or photos here to add to {myPdfsName}
+            </p>
+          </div>
+        )}
+
+        {/* Clean, Modern Centered Hero */}
+        <section
+          aria-label="123PDFWORLD Overview"
+          className="text-center max-w-3xl mx-auto w-full space-y-5 pt-1"
+        >
+          <div className="space-y-2.5">
+            <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 text-balance leading-[1.1]">
+              Free Online PDF Tools
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto leading-relaxed">
+              Edit, scan, organize, compress, run offline OCR, and convert PDFs privately in your browser.
+            </p>
+          </div>
+
+          {/* Primary Action Strip */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-4 h-4" />
+              Upload PDF / Image
+            </button>
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 hover:border-emerald-300 hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Camera className="w-4 h-4 text-emerald-600" />
+              Scan Photo
+            </button>
+            <button
+              type="button"
+              onClick={onCreateBlankPdf}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <FilePlus2 className="w-4 h-4 text-blue-600" />
+              Blank PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowUrlModal(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Link2 className="w-4 h-4 text-blue-600" />
+              Import URL
+            </button>
+            {driveFolderUrl ? (
+              <a
+                href={driveFolderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open your folder in Google Drive"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 hover:border-emerald-300 hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0"
+              >
+                <HardDrive className="w-4 h-4 text-emerald-600" />
+                Open Drive
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={onConnectDrive}
+                disabled={!isOnline}
+                title="Connect Google Drive to sync across devices"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <HardDrive className="w-4 h-4 text-slate-500" />
+                Connect Drive
+              </button>
+            )}
+          </div>
+
+          {/* Centered Search Bar + Unboxed Sync Info */}
+          <div className="max-w-xl mx-auto w-full space-y-2 pt-1">
             <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-4 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search PDFs, OCR text, or summaries (Ctrl+F)..."
+                placeholder={`Search ${myPdfsName}, OCR text, or summaries (Ctrl+F)...`}
                 aria-label="Search PDF library"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-all"
+                className="w-full pl-11 pr-10 py-3 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 shadow-2xs focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-all"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 p-1 rounded-md text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 pl-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-500">
               {isOnline ? (
                 <Cloud
                   className={`w-3.5 h-3.5 shrink-0 ${
@@ -436,599 +541,586 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 {!isOnline
                   ? 'Offline mode · Local device cache active'
                   : driveConnected
-                    ? 'Synced with Google Drive (My Drive/DocFlow)'
+                    ? 'Synced with Google Drive'
                     : isSignedIn
                       ? 'Reconnect Google Drive to sync across devices'
-                      : 'Stored locally on device · Optional Google Drive sync'}
+                      : 'Local browser processing · Optional Google Drive sync'}
               </span>
               {driveConnected && isOnline && (
-                <button
-                  type="button"
-                  onClick={onSyncNow}
-                  disabled={syncing}
-                  className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 hover:underline font-semibold ml-1"
-                >
-                  <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
-                  {hasPendingMetadataSync ? 'Save to Drive' : 'Sync now'}
-                </button>
+                <>
+                  <span aria-hidden="true">&middot;</span>
+                  <button
+                    type="button"
+                    onClick={onSyncNow}
+                    disabled={syncing}
+                    className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 hover:underline font-semibold"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
+                    {hasPendingMetadataSync ? 'Save to Drive' : 'Sync now'}
+                  </button>
+                </>
               )}
             </div>
           </div>
+        </section>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="application/pdf,image/*"
-              aria-label="Upload PDF or image files"
-              onChange={(e) => {
-                if (e.target.files?.length) {
-                  onUploadFiles(e.target.files);
-                  e.target.value = '';
-                }
-              }}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
+        {/* Full-Sized, Zero-Waste PDF Tools Grid (No Descriptions) */}
+        <section aria-labelledby="docflow-tools-heading" className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id="docflow-tools-heading"
+              className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900"
             >
-              <Upload className="w-3.5 h-3.5" />
-              Upload PDF / Image
-            </button>
-            <button
-              type="button"
-              onClick={onOpenScanner}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Camera className="w-3.5 h-3.5" />
-              Scan Photo
-            </button>
-            <button
-              type="button"
-              onClick={onCreateBlankPdf}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              Blank PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowUrlModal(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Link2 className="w-3.5 h-3.5 text-blue-600" />
-              Import URL
-            </button>
-            {driveFolderUrl ? (
-              <a
-                href={driveFolderUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open your DocFlow folder in Google Drive"
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-              >
-                <HardDrive className="w-3.5 h-3.5 text-emerald-600" />
-                Open Drive
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={onConnectDrive}
-                disabled={!isOnline}
-                title="Connect Google Drive to open your DocFlow folder"
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <HardDrive className="w-3.5 h-3.5 text-slate-500" />
-                Drive Folder
-              </button>
-            )}
+              PDF Tools
+            </h2>
+            <span className="text-xs text-slate-500">100% Local Processing &middot; Works Offline</span>
           </div>
-        </div>
 
-        {/* Filter & Folder Controls */}
-        {(documents.length > 0 || folders.length > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setFilterMode('all')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
-                  filterMode === 'all'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
-                }`}
-              >
-                All Files ({documents.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterMode('starred')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
-                  filterMode === 'starred'
-                    ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-amber-300'
-                }`}
-              >
-                <Star className={`w-3.5 h-3.5 ${filterMode === 'starred' ? 'fill-white' : 'text-amber-500'}`} />
-                Starred ({documents.filter((d) => d.starred).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterMode('offline')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
-                  filterMode === 'offline'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
-                }`}
-              >
-                <HardDrive className={`w-3.5 h-3.5 ${filterMode === 'offline' ? 'text-white' : 'text-emerald-600'}`} />
-                Offline ({documents.filter((d) => d.cachedOffline).length})
-              </button>
-              {folders.map((folder) => (
-                <div key={folder.id} className="inline-flex items-center">
-                  <button
-                    type="button"
-                    onClick={() => setFilterMode(folder.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
-                      filterMode === folder.id
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
-                    }`}
-                  >
-                    <Folder className={`w-3.5 h-3.5 ${filterMode === folder.id ? 'text-white' : 'text-indigo-500'}`} />
-                    {folder.name}
-                  </button>
-                  {filterMode === folder.id && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDeleteFolder(folder);
-                        setFilterMode('all');
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {PDF_TOOL_GROUPS.map((group) => {
+              const GroupIcon = group.icon;
+              return (
+                <div
+                  key={group.section}
+                  className={`rounded-2xl bg-white border border-slate-200 ${group.hoverBorderClass} p-5 sm:p-6 shadow-2xs hover:shadow-sm transition-all flex flex-col gap-4`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <a
+                      href={group.href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigateSection(group.section);
                       }}
-                      title="Delete folder"
-                      aria-label={`Delete folder ${folder.name}`}
-                      className="ml-1 p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                      className="flex items-center gap-3 group min-w-0"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {showNewFolder ? (
-              <form onSubmit={handleCreateFolderSubmit} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="Folder name..."
-                  aria-label="New folder name"
-                  autoFocus
-                  className="px-3 py-1.5 rounded-xl text-xs bg-white border border-slate-300 focus:outline-none focus:border-blue-500"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
-                >
-                  Add
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNewFolder(false)}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:text-slate-900"
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowNewFolder(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 whitespace-nowrap"
-              >
-                <FolderPlus className="w-3.5 h-3.5 text-blue-600" />
-                New Folder
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Drag-and-Drop Banner when dragging */}
-        {dragActive && (
-          <div className="rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/90 p-10 text-center">
-            <Upload className="w-8 h-8 text-blue-600 mx-auto mb-2" />
-            <p className="font-display text-base font-bold text-slate-900">
-              Drop PDFs or photos here to open in 123PDFWORLD &amp; Google Drive
-            </p>
-          </div>
-        )}
-
-        {/* Document Grid or Colorful Illustrated SaaS Hero */}
-        {filteredDocs.length === 0 ? (
-          searchQuery ? (
-            <div className="rounded-3xl bg-white border border-slate-200 p-10 text-center max-w-xl mx-auto my-6 shadow-xs space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-                <Search className="w-6 h-6" />
-              </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-                No matching documents found
-              </h1>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                Try searching with another keyword across file titles, OCR text, or summaries.
-              </p>
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
-              >
-                Clear search
-              </button>
-            </div>
-          ) : (
-            <section
-              aria-label="123PDFWORLD Workspace Overview"
-              className="rounded-3xl bg-gradient-to-br from-blue-50/90 via-white to-indigo-50/75 border border-slate-200 p-6 sm:p-10 shadow-sm"
-            >
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-                {/* Left Column: Vibrant Copy + Primary CTAs + Color-Coded Quick Launchers */}
-                <div className="lg:col-span-6 space-y-6">
-                  <div className="space-y-3">
-                    <p className="font-mono text-xs font-semibold uppercase tracking-[0.12em] text-blue-600">
-                      Free Browser PDF Suite &middot; No Sign-Up Required
-                    </p>
-                    <h1 className="font-display text-3xl sm:text-4xl xl:text-[44px] font-extrabold leading-[1.08] tracking-tight text-slate-900">
-                      Edit, Scan, Merge &amp; Convert PDFs{' '}
-                      <span className="text-blue-600">in Seconds.</span>
-                    </h1>
-                    <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-                      Drop any PDF or photo right into your browser to sign forms, erase or edit text, scan paper receipts in vertical portrait mode, merge pages, or convert to Word, Excel, and PowerPoint.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
+                      <span
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${group.iconBoxClass}`}
+                      >
+                        <GroupIcon className="w-5 h-5" />
+                      </span>
+                      <h3 className="font-display text-base sm:text-lg font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
+                        {group.title}
+                      </h3>
+                    </a>
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-colors whitespace-nowrap"
+                      onClick={() => onNavigateSection(group.section)}
+                      aria-label={`Open ${group.title}`}
+                      className="p-2 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
                     >
-                      <Upload className="w-4 h-4" />
-                      Upload PDF or Photo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenScanner}
-                      className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition-colors whitespace-nowrap"
-                    >
-                      <Camera className="w-4 h-4" />
-                      Scan with Camera
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowUrlModal(true)}
-                      className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap"
-                    >
-                      <Link2 className="w-4 h-4 text-blue-600" />
-                      Import URL
+                      <ArrowUpRight className="w-4 h-4" />
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
-                    {PDF_TOOL_CARDS.map((tool) => {
-                      const Icon = tool.icon;
+                  <div className="flex flex-wrap items-center gap-2">
+                    {group.actions.map((action) => {
+                      const ActionIcon = action.icon;
                       return (
                         <button
-                          key={tool.section}
+                          key={action.label}
                           type="button"
-                          onClick={() => onNavigateSection(tool.section)}
-                          className={`group text-left p-3 rounded-2xl bg-white border border-slate-200 ${tool.borderHover} hover:shadow-xs transition-all flex flex-col gap-2`}
+                          onClick={() =>
+                            action.onAction === 'pdf-to-image'
+                              ? onOpenPdfToImage()
+                              : onNavigateSection(group.section)
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 bg-slate-50 border border-slate-200 ${group.actionHoverClass} transition-colors whitespace-nowrap`}
                         >
-                          <span
-                            className={`w-8 h-8 rounded-xl flex items-center justify-center ${tool.iconBoxClass}`}
-                          >
-                            <Icon className="w-4 h-4" />
-                          </span>
-                          <span className="text-xs font-bold text-slate-900 group-hover:text-blue-700 leading-tight">
-                            {tool.shortLabel}
-                          </span>
+                          {ActionIcon && <ActionIcon className="w-3.5 h-3.5 opacity-80" />}
+                          {action.label}
                         </button>
                       );
                     })}
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        </section>
 
-                {/* Right Column: Custom Colorful PDF Workspace Illustration */}
-                <div className="lg:col-span-6">
-                  <div className="relative rounded-2xl bg-gradient-to-tr from-blue-100/70 via-white to-indigo-100/70 p-2 sm:p-3 border border-blue-200/70 shadow-md">
-                    {!heroImgFailed ? (
-                      <img
-                        src="/assets/hero-workspace.webp"
-                        alt="Colorful PDF workspace illustration showing editor, camera scanner, merge, and Office export tools"
-                        width={880}
-                        height={660}
-                        onError={() => setHeroImgFailed(true)}
-                        className="w-full h-auto rounded-xl object-cover shadow-xs"
-                      />
-                    ) : (
-                      <div className="aspect-[4/3] rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-sky-500 p-8 flex flex-col items-center justify-center text-white gap-4">
-                        <FileText className="w-16 h-16 text-white/90" />
-                        <p className="font-display text-xl font-bold text-center">
-                          123PDFWORLD A-to-Z PDF Studio
-                        </p>
-                      </div>
-                    )}
+        {/* Customizable MyPDFs Library Folder */}
+        <section aria-labelledby="mypdfs-folder-heading" className="rounded-2xl bg-white border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMyPdfsOpen((v) => !v)}
+                aria-expanded={myPdfsOpen}
+                aria-label={myPdfsOpen ? `Collapse ${myPdfsName} folder` : `Open ${myPdfsName} folder`}
+                className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center transition-colors shrink-0"
+              >
+                {myPdfsOpen ? <FolderOpen className="w-5 h-5" /> : <Folder className="w-5 h-5" />}
+              </button>
+
+              <div className="min-w-0">
+                {editingMyPdfsName ? (
+                  <form onSubmit={handleSaveMyPdfsName} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={draftMyPdfsName}
+                      onChange={(e) => setDraftMyPdfsName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setDraftMyPdfsName(myPdfsName);
+                          setEditingMyPdfsName(false);
+                        }
+                      }}
+                      maxLength={40}
+                      autoFocus
+                      aria-label="Custom library folder name"
+                      className="px-2.5 py-1 rounded-lg text-sm font-bold text-slate-900 bg-slate-50 border border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 w-44 sm:w-56"
+                    />
+                    <button
+                      type="submit"
+                      title="Save folder name"
+                      className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftMyPdfsName(myPdfsName);
+                        setEditingMyPdfsName(false);
+                      }}
+                      title="Cancel rename"
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="mypdfs-folder-heading"
+                      onClick={() => setMyPdfsOpen((v) => !v)}
+                      className="font-display text-base sm:text-lg font-bold text-slate-900 hover:text-blue-600 transition-colors truncate"
+                    >
+                      {myPdfsName}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftMyPdfsName(myPdfsName);
+                        setEditingMyPdfsName(true);
+                      }}
+                      title="Rename folder"
+                      aria-label="Rename library folder"
+                      className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                   </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                  <span>
+                    {documents.length} {documents.length === 1 ? 'file' : 'files'}
+                  </span>
+                  {starredCount > 0 && (
+                    <>
+                      <span aria-hidden="true">&middot;</span>
+                      <span>{starredCount} starred</span>
+                    </>
+                  )}
+                  {offlineCount > 0 && (
+                    <>
+                      <span aria-hidden="true">&middot;</span>
+                      <span>{offlineCount} offline</span>
+                    </>
+                  )}
+                  {folders.length > 0 && (
+                    <>
+                      <span aria-hidden="true">&middot;</span>
+                      <span>
+                        {folders.length} {folders.length === 1 ? 'subfolder' : 'subfolders'}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
-            </section>
-          )
-        ) : (
-          <div className="space-y-4">
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              Your PDF Library ({filteredDocs.length})
-            </h1>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-              {filteredDocs.map((docItem) => {
-                const folderName = folders.find((f) => f.id === docItem.folderId)?.name;
-                return (
-                  <div
-                    key={docItem.id}
-                    className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col shadow-xs hover:border-blue-300 hover:shadow-md transition-all"
-                  >
-                    {/* Thumbnail Preview (non-nested interactive siblings) */}
-                    <div className="h-44 bg-gradient-to-b from-slate-100 to-slate-50 border-b border-slate-100 relative overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => onOpenDocument(docItem)}
-                        aria-label={`Open ${docItem.title}`}
-                        className="w-full h-full flex items-center justify-center group cursor-pointer"
-                      >
-                        {docItem.thumbnailDataUrl ? (
-                          <img
-                            src={docItem.thumbnailDataUrl}
-                            alt={docItem.title}
-                            className="h-full w-full object-contain p-2.5 transition-transform duration-200 group-hover:scale-[1.02]"
-                          />
-                        ) : (
-                          <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center">
-                            <FileText className="w-7 h-7 text-rose-600" />
-                          </div>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onToggleStar(docItem)}
-                        title={docItem.starred ? 'Unstar' : 'Star favorite'}
-                        aria-label={docItem.starred ? `Remove star from ${docItem.title}` : `Star ${docItem.title}`}
-                        className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-white/95 border border-slate-200 text-slate-400 hover:text-amber-500 shadow-xs transition-colors"
-                      >
-                        <Star className={`w-4 h-4 ${docItem.starred ? 'fill-amber-400 text-amber-500' : ''}`} />
-                      </button>
-                    </div>
+            </div>
 
-                    {/* Info & Metadata */}
-                    <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                      <div className="space-y-1.5">
+            <div className="flex items-center gap-2 shrink-0">
+              {showNewFolder ? (
+                <form onSubmit={handleCreateFolderSubmit} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="Subfolder name..."
+                    aria-label="New subfolder name"
+                    autoFocus
+                    className="px-3 py-1.5 rounded-lg text-xs bg-slate-50 border border-slate-300 focus:outline-none focus:border-blue-500 w-36 sm:w-44"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
+                  >
+                    Add
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewFolder(false)}
+                    className="px-2 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMyPdfsOpen(true);
+                    setShowNewFolder(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-blue-600" />
+                  New Subfolder
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMyPdfsOpen((v) => !v)}
+                aria-expanded={myPdfsOpen}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors whitespace-nowrap"
+              >
+                <span>{myPdfsOpen ? 'Hide Files' : 'Open Folder'}</span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform duration-200 ${myPdfsOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {myPdfsOpen && (
+            <div className="border-t border-slate-200 px-5 py-5 bg-slate-50/50 space-y-5">
+              {/* Filter Tabs */}
+              {(documents.length > 0 || folders.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFilterMode('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      filterMode === 'all'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    All ({documents.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterMode('starred')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      filterMode === 'starred'
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:border-amber-300'
+                    }`}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${filterMode === 'starred' ? 'fill-white' : 'text-amber-500'}`} />
+                    Starred ({starredCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterMode('offline')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      filterMode === 'offline'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    <HardDrive className={`w-3.5 h-3.5 ${filterMode === 'offline' ? 'text-white' : 'text-emerald-600'}`} />
+                    Offline ({offlineCount})
+                  </button>
+                  {folders.map((folder) => (
+                    <div key={folder.id} className="inline-flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => setFilterMode(folder.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          filterMode === folder.id
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-slate-700 border border-slate-200 hover:border-blue-300'
+                        }`}
+                      >
+                        <Folder className={`w-3.5 h-3.5 ${filterMode === folder.id ? 'text-white' : 'text-blue-500'}`} />
+                        {folder.name}
+                      </button>
+                      {filterMode === folder.id && (
                         <button
                           type="button"
-                          onClick={() => onOpenDocument(docItem)}
-                          className="text-left font-display text-sm font-bold text-slate-900 hover:text-blue-600 line-clamp-1 block w-full"
+                          onClick={() => {
+                            onDeleteFolder(folder);
+                            setFilterMode('all');
+                          }}
+                          title="Delete subfolder"
+                          aria-label={`Delete subfolder ${folder.name}`}
+                          className="ml-1 p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50"
                         >
-                          {docItem.title}
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                          <span>{docItem.pageCount} {docItem.pageCount === 1 ? 'pg' : 'pgs'}</span>
-                          <span aria-hidden="true">&middot;</span>
-                          <span>{formatBytes(docItem.fileSize)}</span>
-                          <span aria-hidden="true">&middot;</span>
-                          <span>{docItem.cachedOffline ? 'Offline' : 'Drive'}</span>
-                          {docItem.driveFileId && docItem.syncState === 'synced' && (
-                            <>
-                              <span aria-hidden="true">&middot;</span>
-                              <span className="text-emerald-700 font-semibold">
-                                {docItem.lastPlatform === 'android' ? 'Drive (Android)' : 'Drive'}
-                              </span>
-                            </>
-                          )}
-                          {docItem.syncState === 'syncing' && (
-                            <>
-                              <span aria-hidden="true">&middot;</span>
-                              <span className="text-blue-600 font-semibold">Uploading...</span>
-                            </>
-                          )}
-                          {docItem.syncState === 'pending' && (
-                            <>
-                              <span aria-hidden="true">&middot;</span>
-                              <span className="text-amber-700 font-semibold">Pending</span>
-                            </>
-                          )}
-                          {folderName && (
-                            <>
-                              <span aria-hidden="true">&middot;</span>
-                              <span className="text-indigo-700 font-medium">{folderName}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Folder assignment & Color-coded Quick Tool Actions */}
-                      <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <select
-                          value={docItem.folderId}
-                          onChange={(e) => onMoveToFolder(docItem, e.target.value)}
-                          aria-label={`Move ${docItem.title} to folder`}
-                          className="text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 max-w-[115px] truncate focus:outline-none focus:border-blue-500"
-                        >
-                          <option value="">No folder</option>
-                          {folders.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.name}
-                            </option>
-                          ))}
-                        </select>
-
-                        <div className="flex items-center gap-0.5">
-                          {docItem.driveWebViewLink && (
-                            <a
-                              href={docItem.driveWebViewLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Open in Google Drive"
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onOpenInTool(docItem, 'organizer')}
-                            title="Organize & Compress"
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          >
-                            <Wrench className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenInTool(docItem, 'ai-studio')}
-                            title="Offline OCR & Office Export"
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition-colors"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDownloadDocument(docItem)}
-                            title="Download PDF"
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteDocument(docItem)}
-                            title="Delete document"
-                            aria-label={`Delete ${docItem.title}`}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
+                      )}
                     </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Folder Contents */}
+              {filteredDocs.length === 0 ? (
+                <div className="py-8 text-center space-y-3">
+                  <FolderOpen className="w-8 h-8 text-slate-300 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700">
+                    {searchQuery
+                      ? 'No matching PDFs found'
+                      : `${myPdfsName} is empty`}
+                  </p>
+                  {searchQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => onSearchChange('')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
+                    >
+                      Clear search
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Upload PDF to {myPdfsName}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {filteredDocs.map((docItem) => {
+                    const folderName = folders.find((f) => f.id === docItem.folderId)?.name;
+                    return (
+                      <div
+                        key={docItem.id}
+                        className="rounded-xl bg-white border border-slate-200 overflow-hidden flex flex-col hover:border-blue-300 hover:shadow-sm transition-all"
+                      >
+                        <div className="h-40 bg-slate-100/80 border-b border-slate-100 relative overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => onOpenDocument(docItem)}
+                            aria-label={`Open ${docItem.title}`}
+                            className="w-full h-full flex items-center justify-center group cursor-pointer"
+                          >
+                            {docItem.thumbnailDataUrl ? (
+                              <img
+                                src={docItem.thumbnailDataUrl}
+                                alt={docItem.title}
+                                className="h-full w-full object-contain p-2 transition-transform duration-200 group-hover:scale-[1.02]"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center">
+                                <FileText className="w-6 h-6 text-rose-600" />
+                              </div>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleStar(docItem)}
+                            title={docItem.starred ? 'Unstar' : 'Star favorite'}
+                            aria-label={docItem.starred ? `Remove star from ${docItem.title}` : `Star ${docItem.title}`}
+                            className="absolute top-2 right-2 p-1.5 rounded-lg bg-white/95 border border-slate-200 text-slate-400 hover:text-amber-500 transition-colors"
+                          >
+                            <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-amber-400 text-amber-500' : ''}`} />
+                          </button>
+                        </div>
+
+                        <div className="p-3.5 flex-1 flex flex-col justify-between space-y-2.5">
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => onOpenDocument(docItem)}
+                              className="text-left font-display text-sm font-bold text-slate-900 hover:text-blue-600 line-clamp-1 block w-full"
+                            >
+                              {docItem.title}
+                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                              <span>
+                                {docItem.pageCount} {docItem.pageCount === 1 ? 'pg' : 'pgs'}
+                              </span>
+                              <span aria-hidden="true">&middot;</span>
+                              <span>{formatBytes(docItem.fileSize)}</span>
+                              <span aria-hidden="true">&middot;</span>
+                              <span>{docItem.cachedOffline ? 'Offline' : 'Drive'}</span>
+                              {docItem.driveFileId && docItem.syncState === 'synced' && (
+                                <>
+                                  <span aria-hidden="true">&middot;</span>
+                                  <span className="text-emerald-700 font-semibold">
+                                    {docItem.lastPlatform === 'android' ? 'Drive (Android)' : 'Drive'}
+                                  </span>
+                                </>
+                              )}
+                              {docItem.syncState === 'syncing' && (
+                                <>
+                                  <span aria-hidden="true">&middot;</span>
+                                  <span className="text-blue-600 font-semibold">Uploading...</span>
+                                </>
+                              )}
+                              {docItem.syncState === 'pending' && (
+                                <>
+                                  <span aria-hidden="true">&middot;</span>
+                                  <span className="text-amber-700 font-semibold">Pending</span>
+                                </>
+                              )}
+                              {folderName && (
+                                <>
+                                  <span aria-hidden="true">&middot;</span>
+                                  <span className="text-blue-700 font-medium">{folderName}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                            <select
+                              value={docItem.folderId}
+                              onChange={(e) => onMoveToFolder(docItem, e.target.value)}
+                              aria-label={`Move ${docItem.title} to folder`}
+                              className="text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 max-w-[115px] truncate focus:outline-none focus:border-blue-500"
+                            >
+                              <option value="">{myPdfsName}</option>
+                              {folders.map((f) => (
+                                <option key={f.id} value={f.id}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </select>
+
+                            <div className="flex items-center gap-0.5">
+                              {docItem.driveWebViewLink && (
+                                <a
+                                  href={docItem.driveWebViewLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Open in Google Drive"
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onOpenInTool(docItem, 'organizer')}
+                                title="Organise & Compress"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              >
+                                <Wrench className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenInTool(docItem, 'ai-studio')}
+                                title="Offline OCR & Converter"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition-colors"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDownloadDocument(docItem)}
+                                title="Download PDF"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteDocument(docItem)}
+                                title="Delete document"
+                                aria-label={`Delete ${docItem.title}`}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Collapsible FAQs Section (collapsed by default) */}
+        <section
+          aria-labelledby="docflow-faq-heading"
+          className="rounded-2xl bg-white border border-slate-200 shadow-2xs overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setFaqsOpen((v) => !v)}
+            aria-expanded={faqsOpen}
+            className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-slate-50/80 transition-colors"
+          >
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h2
+                id="docflow-faq-heading"
+                className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900"
+              >
+                Frequently Asked Questions
+              </h2>
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
+                {DOCFLOW_FAQS.length} questions
+              </span>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 transition-transform duration-200 shrink-0 ${
+                faqsOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {faqsOpen && (
+            <div className="border-t border-slate-200 divide-y divide-slate-200 px-5">
+              {DOCFLOW_FAQS.map((item, idx) => {
+                const isItemOpen = openFaqIndex === idx;
+                return (
+                  <div key={item.question}>
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaqIndex(isItemOpen ? null : idx)}
+                      aria-expanded={isItemOpen}
+                      className="w-full py-3.5 flex items-center justify-between gap-4 text-left"
+                    >
+                      <span className="font-display text-sm font-semibold text-slate-900">
+                        {item.question}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ${
+                          isItemOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {isItemOpen && (
+                      <p className="pb-4 text-sm text-slate-600 leading-relaxed max-w-3xl">
+                        {item.answer}
+                      </p>
+                    )}
                   </div>
                 );
               })}
             </div>
-          </div>
-        )}
-
-        {/* Colorful Illustrated Tool Suite & FAQ Section */}
-        <section
-          aria-labelledby="docflow-tools-heading"
-          className="pt-8 border-t border-slate-200 space-y-10"
-        >
-          <div className="space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-              <div>
-                <span className="font-mono text-xs font-semibold uppercase tracking-[0.12em] text-blue-600 block mb-1">
-                  Browser-Native PDF Suite
-                </span>
-                <h2
-                  id="docflow-tools-heading"
-                  className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900"
-                >
-                  All-in-One Free PDF Tools
-                </h2>
-              </div>
-              <p className="text-xs font-medium text-slate-500">
-                100% Local Processing &middot; Works Offline
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-              {PDF_TOOL_CARDS.map((tool) => {
-                const Icon = tool.icon;
-                return (
-                  <a
-                    key={tool.section}
-                    href={tool.href}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onNavigateSection(tool.section);
-                    }}
-                    className={`group rounded-2xl bg-gradient-to-b ${tool.cardBg} border border-slate-200 ${tool.borderHover} p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all`}
-                  >
-                    <div className="space-y-3.5">
-                      <div className="flex items-center justify-between">
-                        <span
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${tool.iconBoxClass}`}
-                        >
-                          <Icon className="w-5 h-5" />
-                        </span>
-                        <span className="font-mono text-xs font-semibold text-slate-400">
-                          {tool.index}
-                        </span>
-                      </div>
-
-                      <ToolCardMiniGraphic section={tool.section} />
-
-                      <h3 className="font-display text-base font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
-                        {tool.title}
-                      </h3>
-                      <p className="text-xs leading-relaxed text-slate-600">
-                        {tool.description}
-                      </p>
-                    </div>
-                    <span className={`inline-flex items-center gap-1 text-xs font-bold ${tool.linkColor}`}>
-                      Open Tool
-                      <ArrowUpRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                    </span>
-                  </a>
-                );
-              })}
-            </div>
-          </div>
-
-          <div
-            aria-labelledby="docflow-faq-heading"
-            className="rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 shadow-2xs"
-          >
-            <span className="font-mono text-xs font-semibold uppercase tracking-[0.12em] text-blue-600 block mb-1">
-              Common Questions
-            </span>
-            <h2
-              id="docflow-faq-heading"
-              className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 mb-6"
-            >
-              Frequently Asked Questions
-            </h2>
-            <dl className="divide-y divide-slate-200 border-t border-slate-200">
-              {DOCFLOW_FAQS.map((item) => (
-                <div
-                  key={item.question}
-                  className="py-5 grid grid-cols-1 lg:grid-cols-12 gap-2 lg:gap-8"
-                >
-                  <dt className="lg:col-span-5 font-display text-sm sm:text-base font-bold text-slate-900">
-                    {item.question}
-                  </dt>
-                  <dd className="lg:col-span-7 text-sm text-slate-600 leading-relaxed">
-                    {item.answer}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+          )}
         </section>
 
         {/* Policy-compliant Google AdSense Unit */}
         <GoogleAdSlot placement="library" isOnline={isOnline} isOwner={isOwner} />
 
         {/* Clean SaaS Footer */}
-        <footer className="mt-auto pt-6 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+        <footer className="mt-auto pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
           <span>123PDFWORLD &copy; 2026 &middot; All processing stays local in your browser</span>
           <div className="flex flex-wrap items-center gap-5">
             <button

@@ -37,9 +37,9 @@ const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
   },
   'ai-studio': {
     path: '/convert',
-    title: 'Offline PDF OCR & Word, Excel, PPT Converter | 123PDFWORLD',
+    title: 'Offline PDF OCR, Office & High-Res Image Converter | 123PDFWORLD',
     description:
-      'Run local browser OCR on scanned PDFs and export editable Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files free without uploading files.',
+      'Run local browser OCR on scanned PDFs and export editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and high-resolution JPG, PNG, WebP, or SVG images free without uploading files.',
   },
 };
 

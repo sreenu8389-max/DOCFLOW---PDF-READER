@@ -13,7 +13,8 @@ export type NativeMenuAction =
   | 'print'
   | 'find'
   | 'properties'
-  | 'close-doc';
+  | 'close-doc'
+  | 'open-web-editor';
 
 export interface DocFlowNativeBridge {
   isNativeDesktop: true;
@@ -32,6 +33,10 @@ export interface DocFlowNativeBridge {
     bytes: Uint8Array,
   ) => Promise<{ saved: boolean; filePath?: string }>;
   openExternal: (url: string) => Promise<boolean>;
+  handoffPdfToWeb?: (
+    bytes: Uint8Array,
+    title: string,
+  ) => Promise<{ ok: boolean; url?: string; error?: string }>;
   printHtml: (html: string) => Promise<boolean>;
   printPdf?: (payload: {
     html: string;
@@ -59,6 +64,52 @@ export interface DocFlowNativeBridge {
       keyId?: string;
       slotId?: string;
     }) => Promise<{ ok: boolean; signatureB64?: string; error?: string }>;
+  };
+  scanners?: {
+    list: () => Promise<{
+      ok: boolean;
+      platform?: string;
+      scanners?: Array<{
+        id: string;
+        name: string;
+        manufacturer?: string;
+        connection: 'usb' | 'wifi' | 'network';
+        backend: 'wia' | 'sane' | 'escl' | 'webusb';
+        endpointUrl?: string;
+        supportsFlatbed?: boolean;
+        supportsAdf?: boolean;
+        supportsDuplex?: boolean;
+        resolutions?: number[];
+      }>;
+      error?: string;
+    }>;
+    probe: (address: string) => Promise<{
+      ok: boolean;
+      scanner?: {
+        id: string;
+        name: string;
+        manufacturer?: string;
+        connection: 'usb' | 'wifi' | 'network';
+        backend: 'escl';
+        endpointUrl?: string;
+        supportsFlatbed?: boolean;
+        supportsAdf?: boolean;
+        supportsDuplex?: boolean;
+        resolutions?: number[];
+      };
+      error?: string;
+    }>;
+    scan: (payload: {
+      deviceId: string;
+      dpi?: number;
+      colorMode?: 'color' | 'grayscale' | 'bw';
+      source?: 'flatbed' | 'adf' | 'duplex';
+      paperSize?: 'A4' | 'Letter' | 'Legal' | 'Auto';
+    }) => Promise<{
+      ok: boolean;
+      pages?: Array<{ pageNumber: number; mimeType: string; imageDataUrl: string }>;
+      error?: string;
+    }>;
   };
 }
 

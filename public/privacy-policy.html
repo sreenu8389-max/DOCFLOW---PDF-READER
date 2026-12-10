@@ -6,7 +6,7 @@
     <title>Privacy Policy – 123PDFWORLD</title>
     <meta
       name="description"
-      content="Read the Privacy Policy for 123PDFWORLD (123pdfworld.com): local browser PDF processing, optional Google Drive sync, Google AdSense cookies, and user privacy rights."
+      content="Comprehensive Privacy Policy for 123PDFWORLD (https://123pdfworld.com): data collection, Google User Data and Google Drive API scopes, Limited Use compliance, data security, retention, deletion, and user privacy rights."
     />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://123pdfworld.com/privacy" />
@@ -16,14 +16,14 @@
     <meta property="og:title" content="Privacy Policy – 123PDFWORLD" />
     <meta
       property="og:description"
-      content="Privacy Policy for 123PDFWORLD covering local browser PDF processing, optional Google Drive sync, Google AdSense, and user privacy rights."
+      content="Privacy Policy for 123PDFWORLD detailing local PDF processing, Google User Data & Drive API access, Google API Services Limited Use compliance, security, data retention, and deletion."
     />
     <meta property="og:image" content="https://123pdfworld.com/logo-123pdfworld.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Privacy Policy – 123PDFWORLD" />
     <meta
       name="twitter:description"
-      content="Privacy Policy for 123PDFWORLD covering local browser PDF processing, optional Google Drive sync, Google AdSense, and user privacy rights."
+      content="Privacy Policy for 123PDFWORLD detailing data collection, Google User Data & Drive API usage, Limited Use compliance, security, retention, and deletion."
     />
     <meta name="twitter:image" content="https://123pdfworld.com/logo-123pdfworld.png" />
     <script type="application/ld+json">
@@ -32,6 +32,7 @@
         "@type": "WebPage",
         "name": "Privacy Policy – 123PDFWORLD",
         "url": "https://123pdfworld.com/privacy",
+        "dateModified": "2026-12-10",
         "isPartOf": { "@id": "https://123pdfworld.com/#website" }
       }
     </script>
@@ -40,21 +41,16 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <meta name="google-adsense-account" content="ca-pub-6143720767085940" />
-    <script
-      async
-      src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6143720767085940"
-      crossorigin="anonymous"
-    ></script>
     <style>
       :root {
         --bg: #f2efeb;
         --paper: #f8f6f3;
         --ink: #1a1a18;
         --accent: #2563eb;
+        --accent-soft: #eef4ff;
         --ink-faint: rgba(26, 26, 24, 0.14);
         --ink-muted: rgba(26, 26, 24, 0.65);
       }
@@ -64,7 +60,7 @@
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         background: var(--bg);
         color: var(--ink);
-        line-height: 1.65;
+        line-height: 1.68;
         -webkit-font-smoothing: antialiased;
       }
       ::selection { background: var(--accent); color: #ffffff; }
@@ -146,7 +142,7 @@
         opacity: 0.9;
       }
       main {
-        max-width: 920px;
+        max-width: 960px;
         margin: 32px auto 56px;
         padding: 0 20px;
       }
@@ -195,11 +191,60 @@
         padding: 16px 18px;
         font-size: 14px;
         color: var(--ink);
+        margin-bottom: 24px;
+      }
+      .callout {
+        background: var(--accent-soft);
+        border: 1.5px solid var(--accent);
+        padding: 16px 18px;
+        font-size: 14.5px;
+        color: #10244a;
+        margin: 14px 0 18px;
+      }
+      .toc {
+        background: #ffffff;
+        border: 1px solid var(--ink-faint);
+        padding: 16px 20px;
         margin-bottom: 28px;
       }
+      .toc-title {
+        font-family: 'Space Mono', monospace;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--ink-muted);
+        margin: 0 0 10px;
+      }
+      .toc ol {
+        margin: 0;
+        padding-left: 20px;
+        columns: 1;
+        font-size: 13.5px;
+      }
+      @media (min-width: 640px) {
+        .toc ol { columns: 2; column-gap: 28px; }
+      }
+      .toc li { margin-bottom: 5px; break-inside: avoid; }
+      .toc a {
+        color: var(--ink);
+        text-decoration: none;
+      }
+      .toc a:hover {
+        color: var(--accent);
+        text-decoration: underline;
+      }
       h2 {
-        margin: 30px 0 10px;
-        font-size: 19px;
+        margin: 34px 0 12px;
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--ink);
+        border-bottom: 1px solid var(--ink-faint);
+        padding-bottom: 6px;
+      }
+      h3 {
+        margin: 18px 0 8px;
+        font-size: 15.5px;
         font-weight: 700;
         color: var(--ink);
       }
@@ -208,21 +253,46 @@
         font-size: 14.5px;
         color: #2f2f2b;
       }
-      ul {
+      ul, ol {
         margin: 0 0 14px;
-        padding-left: 20px;
+        padding-left: 22px;
       }
       li {
-        margin-bottom: 6px;
+        margin-bottom: 7px;
         font-size: 14.5px;
         color: #2f2f2b;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 14px 0 18px;
+        font-size: 13.5px;
+        background: #ffffff;
+      }
+      th, td {
+        border: 1px solid var(--ink-faint);
+        padding: 10px 12px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: var(--bg);
+        font-family: 'Space Mono', monospace;
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink);
+      }
+      .table-wrap {
+        overflow-x: auto;
       }
       code {
         background: rgba(26, 26, 24, 0.07);
         padding: 2px 6px;
         font-family: 'Space Mono', monospace;
-        font-size: 12.5px;
+        font-size: 12px;
         color: var(--ink);
+        word-break: break-word;
       }
       a.inline {
         color: var(--accent);
@@ -230,7 +300,7 @@
         text-underline-offset: 2px;
       }
       .page-footer {
-        margin-top: 32px;
+        margin-top: 36px;
         padding-top: 20px;
         border-top: 1px solid var(--ink-faint);
         display: flex;
@@ -277,105 +347,465 @@
     <main>
       <article class="card">
         <div class="doc-header">
-          <span class="eyebrow">Legal Documentation</span>
+          <span class="eyebrow">Legal Documentation &amp; Data Protection Disclosure</span>
           <h1>Privacy Policy</h1>
           <div class="meta-row">
+            <span><strong>Application:</strong> 123PDFWORLD</span>
+            <span><strong>Website:</strong> https://123pdfworld.com</span>
             <span><strong>Effective Date:</strong> December 5, 2026</span>
-            <span><strong>Last Updated:</strong> December 8, 2026</span>
+            <span><strong>Last Updated:</strong> December 10, 2026</span>
           </div>
         </div>
 
         <div class="notice">
-          <strong>Operator Details:</strong> This policy applies to <strong>123PDFWORLD</strong>
-          (<a class="inline" href="https://123pdfworld.com/">123pdfworld.com</a>), operated by
-          <strong>123pdfworld.com</strong>, Address: HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089.
-          Contact: <a class="inline" href="mailto:ceo@123pdfworld.com">ceo@123pdfworld.com</a>.
+          <strong>Data Controller &amp; Operator Details:</strong> This Privacy Policy governs your use of the
+          <strong>123PDFWORLD</strong> web application, Progressive Web App (PWA), and standalone offline reader apps
+          available at <a class="inline" href="https://123pdfworld.com/">https://123pdfworld.com</a>, operated by
+          <strong>123pdfworld.com</strong>, HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India.
+          For privacy questions or data deletion requests, email
+          <a class="inline" href="mailto:ceo@123pdfworld.com">ceo@123pdfworld.com</a>.
         </div>
 
-        <h2>1. Scope &amp; Overview</h2>
+        <nav class="toc" aria-label="Privacy Policy Sections">
+          <p class="toc-title">Table of Contents</p>
+          <ol>
+            <li><a href="#overview">Introduction &amp; Scope</a></li>
+            <li><a href="#information-we-collect">Information We Collect &amp; Access</a></li>
+            <li><a href="#google-user-data">Google User Data &amp; OAuth Permissions (Scopes)</a></li>
+            <li><a href="#limited-use">Google API Services Limited Use Disclosure</a></li>
+            <li><a href="#how-we-use-data">How We Use Your Data</a></li>
+            <li><a href="#data-sharing">Data Sharing, Transfer &amp; Disclosure</a></li>
+            <li><a href="#data-security">Data Storage, Protection &amp; Security Mechanisms</a></li>
+            <li><a href="#retention-deletion">Data Retention &amp; Deletion Policy</a></li>
+            <li><a href="#local-tools">Local Processing (Scanning, Signatures, OCR &amp; Conversion)</a></li>
+            <li><a href="#cookies-ads">Cookies, Local Storage &amp; Google AdSense</a></li>
+            <li><a href="#privacy-rights">Your Privacy Rights (GDPR, CCPA &amp; DPDP Act)</a></li>
+            <li><a href="#children-changes-contact">Children&rsquo;s Privacy, Policy Updates &amp; Contact Us</a></li>
+          </ol>
+        </nav>
+
+        <h2 id="overview">1. Introduction &amp; Scope</h2>
         <p>
-          123PDFWORLD (123pdfworld.com) is a browser-based and standalone offline PDF workspace that lets you view, upload, scan, edit, annotate, apply visual electronic and digital signatures, organize, compress, run offline OCR, read aloud, and convert PDF documents. This Privacy Policy explains how information and document files are handled when you use 123PDFWORLD.
+          <strong>123PDFWORLD</strong> (<a class="inline" href="https://123pdfworld.com/">https://123pdfworld.com</a>) is a
+          privacy-first PDF editor, document scanner, organizer, OCR engine, voice reader, and format converter. Most PDF
+          tools run entirely on your own device without creating an account or uploading your files to our servers.
+        </p>
+        <p>
+          This Privacy Policy explains in clear detail what personal information and Google user data 123PDFWORLD collects
+          or accesses, how that data is used, how it is protected, with whom (if anyone) it is shared, how long it is
+          retained, and how you can delete your data or revoke permissions at any time.
         </p>
 
-        <h2>2. PDF Uploads &amp; URL Imports</h2>
+        <h2 id="information-we-collect">2. Information We Collect &amp; Access</h2>
+        <p>
+          123PDFWORLD follows strict data minimization. Depending on the features you choose to use, we process only the
+          categories of information listed below:
+        </p>
         <ul>
-          <li><strong>Local File Uploads:</strong> When you upload PDF or image files from your device, 123PDFWORLD reads and processes those files locally inside your web browser or standalone offline app and caches them locally in IndexedDB so you can work offline.</li>
-          <li><strong>Public URL Imports:</strong> When you choose to import a PDF from a public URL, your browser sends that URL to the 123PDFWORLD server endpoint (<code>/api/proxy-pdf</code>) solely to fetch the remote PDF and stream the file back to your browser. The imported file is not stored permanently on 123PDFWORLD&rsquo;s application servers; standard infrastructure HTTP access logs may record request metadata temporarily for operational security and troubleshooting.</li>
+          <li>
+            <strong>Documents &amp; Images You Open Locally (Not Uploaded to Our Servers):</strong> PDF files, scanned
+            camera photos, image files, annotations, highlights, and signatures that you open or create in 123PDFWORLD are
+            processed locally in your browser or offline reader app and cached inside your browser&rsquo;s local
+            <code>IndexedDB</code> storage. 123PDFWORLD does not upload these local documents to any 123PDFWORLD server
+            database.
+          </li>
+          <li>
+            <strong>Optional Google Account Profile Data (Only When You Sign In):</strong> Signing in with Google is
+            strictly optional. If you choose to click <em>&ldquo;Connect Google Drive&rdquo;</em> or
+            <em>&ldquo;Sign in with Google&rdquo;</em>, we receive your basic Google profile information: your full name,
+            primary Google email address, profile photo URL, and unique Google Account identifier (UID).
+          </li>
+          <li>
+            <strong>Optional Google Drive Files Created or Opened by 123PDFWORLD:</strong> Only if you explicitly connect
+            Google Drive and grant permission, 123PDFWORLD accesses and manages PDF documents and a single workspace index
+            file (<code>docflow-workspace.json</code>) strictly inside your personal Google Drive folder named
+            <code>My Drive / DocFlow</code>.
+          </li>
+          <li>
+            <strong>Public PDF URLs You Choose to Import:</strong> If you paste a public PDF URL into the
+            <em>&ldquo;Import from URL&rdquo;</em> feature, your browser sends that URL to our proxy endpoint
+            (<code>/api/proxy-pdf</code>) solely to download the remote file and stream it directly back to your browser.
+            We do not permanently store imported PDFs or URLs on our servers.
+          </li>
+          <li>
+            <strong>Device Preferences &amp; Technical Metadata:</strong> We store non-sensitive UI preferences (such as
+            a device display label, preferred speech reading language/speed, OCR engine selection, and your optional
+            <em>&ldquo;Keep me logged in&rdquo;</em> preference) locally in your browser&rsquo;s <code>localStorage</code>.
+            Standard hosting infrastructure logs (such as IP address, browser user agent, HTTP status code, and timestamp)
+            are recorded automatically by Google Cloud / Firebase Hosting for uptime, DDoS protection, and security.
+          </li>
+          <li>
+            <strong>Support &amp; Correspondence:</strong> If you email us at
+            <a class="inline" href="mailto:ceo@123pdfworld.com">ceo@123pdfworld.com</a>, we collect your email address and
+            the contents of your message solely to respond to your inquiry or privacy request.
+          </li>
         </ul>
 
-        <h2>3. Photo &amp; Document Scanning</h2>
+        <h2 id="google-user-data">3. Google User Data &amp; OAuth Permissions (Scopes)</h2>
         <p>
-          123PDFWORLD&rsquo;s Scanner tool lets you capture document pages using your device or laptop camera (only when you explicitly grant browser camera permission) or select existing image files from your device. Camera video streams, perspective cropping, image filtering, and PDF creation run locally in your browser.
+          123PDFWORLD integrates with Google Sign-In and the Google Drive API strictly to let users optionally save,
+          sync, and open their own PDF documents across devices using their personal Google Drive storage. We request
+          only the minimum, least-privilege OAuth 2.0 scopes needed for this functionality:
         </p>
 
-        <h2>4. PDF Editing &amp; Electronic Signatures</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Google OAuth Scope</th>
+                <th>Exact Data Accessed</th>
+                <th>Purpose &amp; User-Facing Feature</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>openid</code></td>
+                <td>Unique Google Account ID (UID) and authentication token</td>
+                <td>Authenticates your identity securely via Google Sign-In / Firebase Authentication so you can connect your workspace.</td>
+              </tr>
+              <tr>
+                <td><code>email</code></td>
+                <td>Primary Google Account email address</td>
+                <td>Displays your connected account email in the workspace menu so you know which Google Drive is active, and optionally serves as a local non-secret login hint if you enable &ldquo;Keep me logged in&rdquo;.</td>
+              </tr>
+              <tr>
+                <td><code>profile</code></td>
+                <td>Display name and profile picture URL</td>
+                <td>Displays your name and avatar inside the 123PDFWORLD header and device-sync status panel.</td>
+              </tr>
+              <tr>
+                <td><code>https://www.googleapis.com/auth/drive.file</code></td>
+                <td>
+                  <strong>Per-file access only:</strong> Files and folders created or explicitly opened by 123PDFWORLD
+                  (specifically your <code>My Drive / DocFlow</code> folder, PDFs you save/sync through 123PDFWORLD, and
+                  <code>docflow-workspace.json</code>).
+                </td>
+                <td>
+                  Saves edited, scanned, compressed, or signed PDFs to your Google Drive; loads your synced PDFs on your
+                  other devices; and (only if you enable optional Google Docs OCR) temporarily converts a selected PDF via
+                  Google Drive&rsquo;s built-in OCR and immediately deletes the temporary Google Doc after extracting text.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          <strong>Strict Scope Boundary &mdash; What We NEVER Access:</strong> Because 123PDFWORLD uses the restricted
+          per-file <code>drive.file</code> scope (and never requests full Drive scopes such as <code>drive</code> or
+          <code>drive.readonly</code>), 123PDFWORLD <strong>cannot</strong> view, list, search, read, modify, or delete
+          any other files, photos, spreadsheets, or folders in your Google Drive that were not created or opened by
+          123PDFWORLD. We never access your Gmail, Google Calendar, Google Contacts, or Google Photos.
+        </p>
+
+        <h2 id="limited-use">4. Google API Services User Data Policy &mdash; Limited Use Disclosure</h2>
+        <div class="callout">
+          <strong>Affirmative Compliance Statement:</strong> 123PDFWORLD&rsquo;s use and transfer to any other app of
+          information received from Google APIs will adhere to the
+          <a class="inline" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>,
+          including the Limited Use requirements.
+        </div>
+        <p>Specifically, with respect to all data obtained via Google OAuth and Google Workspace / Drive APIs:</p>
         <ul>
-          <li><strong>Document Editing:</strong> Text edits, highlights, drawings, shapes, whiteouts, stamps, page reordering, merging, splitting, and compression are performed locally on your device. Draft annotations are cached locally in IndexedDB until you flatten or export the PDF.</li>
-          <li><strong>Electronic &amp; Digital Signatures:</strong> Signatures you draw or upload as images, as well as X.509 certificate and USB DSC token signatures, are rendered locally onto the PDF pages you select. 123PDFWORLD does not maintain a centralized signature or key vault on its servers. If you save a signed PDF to your connected Google Drive, the signed PDF is stored inside your own Google Drive folder.</li>
+          <li>
+            <strong>Limited to User-Facing Features:</strong> Google user data is used exclusively to provide and improve
+            the user-facing PDF sync, storage, authentication, and user-initiated OCR features prominent in 123PDFWORLD&rsquo;s
+            interface.
+          </li>
+          <li>
+            <strong>No Advertising Use:</strong> We <strong>never</strong> use Google user data, your Google profile
+            information, your Google Drive file list, or the contents of your PDF documents to serve, target, personalize,
+            or retarget advertisements (including Google AdSense ads).
+          </li>
+          <li>
+            <strong>No AI / Machine Learning Model Training:</strong> We <strong>never</strong> use data obtained through
+            Google Workspace or Google Drive APIs (or any user PDFs) to develop, improve, or train generalized artificial
+            intelligence (AI) and/or machine learning (ML) models.
+          </li>
+          <li>
+            <strong>No Sale or Data Brokering:</strong> We <strong>never</strong> sell, rent, lease, or transfer Google
+            user data to data brokers, advertisers, credit bureaus, or third parties.
+          </li>
+          <li>
+            <strong>No Human Reading:</strong> 123PDFWORLD personnel do not read or access your Google Drive files or PDF
+            contents. Because files flow directly between your browser and Google Drive without being stored on our
+            servers, we have no backend access to your Drive files.
+          </li>
         </ul>
 
-        <h2>5. File Conversion &amp; Offline OCR</h2>
-        <p>
-          PDF-to-Word (<code>.docx</code>), PDF-to-Excel (<code>.xlsx</code>), PDF-to-PowerPoint (<code>.pptx</code>), OCR text recognition, voice reading, and document summaries run locally on your device using open-source libraries. Document contents are not uploaded to external AI APIs for these offline conversion and OCR features.
-        </p>
-
-        <h2>6. Storage Practices (Local Browser &amp; Optional Google Drive)</h2>
+        <h2 id="how-we-use-data">5. How We Use Your Data</h2>
+        <p>We use the information described above strictly for the following operational purposes:</p>
         <ul>
-          <li><strong>Local Offline Storage:</strong> Without signing in, your PDFs, folder names, OCR text, summaries, and draft annotations remain stored locally on your device inside your browser&rsquo;s IndexedDB storage.</li>
-          <li><strong>Optional Google Sign-In &amp; Google Drive Sync:</strong> If you voluntarily click &ldquo;Sign in with Google&rdquo;, 123PDFWORLD accesses your basic Google profile details (name, email address, and profile photo) and requests the limited Google Drive scope (<code>https://www.googleapis.com/auth/drive.file</code>). This scope allows 123PDFWORLD to create and access only its dedicated folder and the specific PDFs and workspace index file created or opened by 123PDFWORLD. 123PDFWORLD cannot access other files in your Google Drive.</li>
-          <li><strong>In-Memory Access Tokens:</strong> Google Drive OAuth access tokens are stored only in browser memory during your active session, are not saved to <code>localStorage</code> or <code>sessionStorage</code>, and are cleared when you sign out or close the tab.</li>
-          <li><strong>Explicit Confirmation Before Drive Changes:</strong> 123PDFWORLD displays an explicit confirmation dialog before overwriting an existing file or deleting a file in your Google Drive.</li>
+          <li>
+            <strong>Deliver Core PDF Functionality:</strong> Viewing, editing, annotating, scanning, merging, splitting,
+            compressing, digitally signing, running offline OCR, voice reading, and converting PDFs to Word, Excel,
+            PowerPoint, and high-resolution images directly on your device.
+          </li>
+          <li>
+            <strong>Synchronize Your Workspace Across Devices (Optional):</strong> When you sign in with Google, uploading
+            and downloading your chosen PDFs and folder index (<code>docflow-workspace.json</code>) directly between your
+            device and your personal Google Drive folder.
+          </li>
+          <li>
+            <strong>Maintain Your Sign-In Preference:</strong> Keeping your workspace connected across browser restarts
+            only when you check <em>&ldquo;Keep me logged in to Google Drive until I sign out&rdquo;</em>, or ending the
+            session when you close your browser tab if unchecked.
+          </li>
+          <li>
+            <strong>Operate, Secure &amp; Maintain the Service:</strong> Serving the application over HTTPS, preventing
+            abuse (such as SSRF protection on the URL import proxy), diagnosing infrastructure outages, and responding to
+            user support emails.
+          </li>
         </ul>
 
-        <h2>7. Data Retention</h2>
+        <h2 id="data-sharing">6. Data Sharing, Transfer &amp; Disclosure</h2>
+        <p>
+          <strong>We do not sell your personal information or Google user data.</strong> We do not share your PDF
+          documents or Google user data with third-party marketers, advertisers, or analytics brokers.
+        </p>
+        <p>Data interacts only with the following strictly necessary service providers depending on the features you use:</p>
         <ul>
-          <li><strong>Local Browser Data:</strong> Files cached in IndexedDB remain on your device until you delete them inside 123PDFWORLD or clear your browser&rsquo;s site data.</li>
-          <li><strong>Google Drive Data:</strong> Files saved to your Google Drive folder remain in your Google Drive under your control until you delete them.</li>
-          <li><strong>Infrastructure Logs:</strong> Standard hosting and network access logs generated by Google Cloud / Firebase Hosting are retained only according to standard cloud infrastructure retention policies for security and reliability.</li>
+          <li>
+            <strong>Google LLC (Google Sign-In, Firebase Authentication &amp; Google Drive API):</strong> When you
+            voluntarily connect Google Drive, your browser communicates directly with Google&rsquo;s official API
+            endpoints (<code>accounts.google.com</code>, <code>identitytoolkit.googleapis.com</code>, and
+            <code>www.googleapis.com</code>) over encrypted HTTPS/TLS connections. 123PDFWORLD does not route your Google
+            Drive files or OAuth tokens through any intermediary 123PDFWORLD backend server.
+          </li>
+          <li>
+            <strong>Google Cloud / Firebase Hosting:</strong> Hosts and delivers the static web application assets over
+            HTTPS and processes standard network request logs needed for security and availability.
+          </li>
+          <li>
+            <strong>Google AdSense (Web Advertising Only &mdash; Strictly Isolated):</strong> Displays banner ads on the
+            main web workspace when online to keep 123PDFWORLD free. Google AdSense operates solely on standard web ad
+            cookies and has <strong>zero access</strong> to your local PDFs, IndexedDB cache, Google OAuth tokens, Google
+            profile data, or Google Drive files.
+          </li>
+          <li>
+            <strong>Google Fonts:</strong> Delivers typography stylesheets to your browser (cached locally by the PWA
+            for offline rendering).
+          </li>
+          <li>
+            <strong>Legal Compliance:</strong> We may disclose limited information only if required by a valid legal
+            obligation, court order, or governmental request. Because 123PDFWORLD does not store user PDFs, signatures,
+            or Google Drive OAuth tokens on our servers, we do not possess copies of user documents to disclose.
+          </li>
         </ul>
 
-        <h2>8. Data Deletion &amp; Revoking Access</h2>
+        <h2 id="data-security">7. Data Storage, Protection &amp; Security Mechanisms</h2>
+        <p>
+          Protecting sensitive user documents and Google user data is fundamental to 123PDFWORLD&rsquo;s architecture. We
+          implement the following technical and organizational security controls:
+        </p>
         <ul>
-          <li><strong>Delete Individual Documents:</strong> Use the delete button in your 123PDFWORLD library to remove a file from local storage and (after your confirmation) from your Google Drive folder.</li>
-          <li><strong>Clear Local Cache:</strong> You can clear all local offline data anytime via your browser&rsquo;s site settings for <code>123pdfworld.com</code>.</li>
-          <li><strong>Revoke Google Access:</strong> You can disconnect 123PDFWORLD from your Google account at any time in your Google Account permissions page (<a class="inline" href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>).</li>
+          <li>
+            <strong>Encryption in Transit (HTTPS / TLS):</strong> All connections to <code>https://123pdfworld.com</code>
+            and all direct browser-to-Google API requests are encrypted via HTTPS/TLS with HTTP Strict Transport Security
+            (<code>Strict-Transport-Security</code>).
+          </li>
+          <li>
+            <strong>Strictly In-Memory Google OAuth Access Tokens:</strong> Google Drive OAuth 2.0 access tokens are held
+            exclusively in volatile JavaScript runtime memory during your active session. They are <strong>never</strong>
+            written to <code>localStorage</code>, <code>sessionStorage</code>, cookies, IndexedDB, or any remote server or
+            database. Closing the tab or clicking <em>Sign out</em> clears the access token from memory immediately.
+          </li>
+          <li>
+            <strong>Secure &ldquo;Keep Me Logged In&rdquo; Handling:</strong> If you enable the optional
+            <em>&ldquo;Keep me logged in&rdquo;</em> checkbox, 123PDFWORLD uses Firebase Authentication&rsquo;s standard
+            browser persistence and stores only a non-secret account email hint locally so Google Identity Services can
+            silently refresh a short-lived in-memory Drive token when needed. If you uncheck it, authentication uses
+            session-only persistence that clears when the browser closes.
+          </li>
+          <li>
+            <strong>Zero Server-Side Document Database:</strong> We do not maintain a centralized database of user PDFs,
+            scanned photos, electronic signatures, X.509 private keys, or Google Drive credentials. Your files exist only
+            on your local device and (when you opt in) inside your own Google Drive account protected by Google&rsquo;s
+            infrastructure security.
+          </li>
+          <li>
+            <strong>Explicit User Confirmation for Destructive Drive Actions:</strong> Before overwriting an existing PDF
+            or deleting a file in your Google Drive, 123PDFWORLD displays an explicit confirmation prompt so no Drive data
+            is modified or removed silently.
+          </li>
+          <li>
+            <strong>Browser &amp; HTTP Security Hardening:</strong> 123PDFWORLD enforces protective HTTP response headers
+            including <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: SAMEORIGIN</code>,
+            <code>Referrer-Policy: strict-origin-when-cross-origin</code>, and restrictive
+            <code>Permissions-Policy</code> controls (blocking geolocation and microphone access, and allowing camera
+            access strictly on same-origin user request).
+          </li>
+          <li>
+            <strong>Local-Only Hardware Bridges:</strong> Optional desktop USB DSC token signing and hardware flatbed
+            scanner integrations communicate strictly over your computer&rsquo;s loopback interface
+            (<code>127.0.0.1</code>) and never transmit signing keys or scanner streams over the internet.
+          </li>
         </ul>
 
-        <h2>9. Cookies, Advertising &amp; Local Browser Technologies</h2>
-        <p>
-          123PDFWORLD uses browser storage technologies—including IndexedDB, Cache Storage (for offline Progressive Web App support), and a local device identifier in <code>localStorage</code>—to provide offline document caching and device sync labels. Firebase Authentication may use browser storage or cookies required to maintain sign-in state.
-        </p>
-        <p>
-          <strong>Google AdSense Advertising Cookies:</strong> To keep 123PDFWORLD free, we display advertisements served by Google AdSense. Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites. Google&rsquo;s use of advertising cookies enables it and its partners to serve ads based on your visits to 123PDFWORLD and other sites on the internet. You may opt out of personalized advertising by visiting <a class="inline" href="https://www.google.com/settings/ads" target="_blank" rel="noopener noreferrer">Google Ads Settings</a> or <a class="inline" href="https://www.aboutads.info/choices/" target="_blank" rel="noopener noreferrer">aboutads.info</a>.
-        </p>
+        <h2 id="retention-deletion">8. Data Retention &amp; Deletion Policy</h2>
+        <h3>8.1 Data Retention Periods</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Data Category</th>
+                <th>Storage Location</th>
+                <th>Retention Period</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Google Drive OAuth Access Tokens</td>
+                <td>Browser RAM (in-memory only)</td>
+                <td>Active session only (up to 60 minutes per Google token expiry); immediately purged on Sign Out or tab close.</td>
+              </tr>
+              <tr>
+                <td>Google Account Profile Info (Name, Email, Avatar)</td>
+                <td>Active browser session / Firebase Auth state</td>
+                <td>Retained only while you remain signed in; removed immediately when you click Sign Out.</td>
+              </tr>
+              <tr>
+                <td>Google Drive Synced PDFs &amp; <code>docflow-workspace.json</code></td>
+                <td>Your personal Google Drive (<code>My Drive / DocFlow</code>)</td>
+                <td>Retained in your own Google Drive under your sole control until you delete them in 123PDFWORLD or Google Drive.</td>
+              </tr>
+              <tr>
+                <td>Temporary Google Docs OCR File (Optional Feature)</td>
+                <td>Your personal Google Drive</td>
+                <td>Deleted automatically by 123PDFWORLD immediately after OCR text extraction completes (typically within seconds).</td>
+              </tr>
+              <tr>
+                <td>Local PDFs, Annotations, OCR Cache &amp; Preferences</td>
+                <td>Your device&rsquo;s browser <code>IndexedDB</code> &amp; <code>localStorage</code></td>
+                <td>Retained locally on your device until you delete the files in-app or clear browser site data for <code>123pdfworld.com</code>.</td>
+              </tr>
+              <tr>
+                <td>Public URL Import Proxy Payloads</td>
+                <td>Transient server RAM only</td>
+                <td>Zero persistent retention; discarded immediately after streaming the file to your browser.</td>
+              </tr>
+              <tr>
+                <td>Hosting Infrastructure HTTP Logs</td>
+                <td>Google Cloud / Firebase Hosting</td>
+                <td>Retained temporarily per standard Google Cloud operational and security log retention schedules (typically 30 days).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-        <h2>10. Analytics</h2>
-        <p>
-          Basic aggregate infrastructure metrics and HTTP access logs may be recorded by our hosting provider to monitor availability and prevent abuse, and Google AdSense may measure ad impressions and clicks in accordance with Google&rsquo;s privacy policies.
-        </p>
+        <h3>8.2 How to Delete Your Data &amp; Revoke Google Access</h3>
+        <p>You remain in full control of your data at all times and can delete it immediately using any of these methods:</p>
+        <ol>
+          <li>
+            <strong>Delete Files Inside 123PDFWORLD:</strong> Click the delete button on any document in your library to
+            permanently remove it from local browser storage and (after your explicit confirmation) move it to Trash /
+            remove it from your connected Google Drive folder.
+          </li>
+          <li>
+            <strong>Sign Out of Google Drive:</strong> Click <em>Sign out</em> in the 123PDFWORLD account menu to
+            immediately revoke the in-memory OAuth token, end your Firebase session, and clear the saved local login hint.
+          </li>
+          <li>
+            <strong>Revoke Google Account Permissions Anytime:</strong> Visit your Google Account Third-Party Access
+            settings at
+            <a class="inline" href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">https://myaccount.google.com/permissions</a>,
+            select <strong>123PDFWORLD</strong>, and click <em>Remove Access</em>. This immediately terminates all Google
+            API authorization.
+          </li>
+          <li>
+            <strong>Clear Local Browser Storage:</strong> In your browser settings, clear Site Data / Cookies / IndexedDB
+            for <code>123pdfworld.com</code> to wipe all cached offline PDFs, OCR results, and preferences from your device.
+          </li>
+          <li>
+            <strong>Request Deletion Support by Email:</strong> You may also email
+            <a class="inline" href="mailto:ceo@123pdfworld.com">ceo@123pdfworld.com</a> with the subject
+            <em>&ldquo;Data Deletion Request&rdquo;</em>. We will verify and respond to all privacy and deletion requests
+            within <strong>7 business days</strong>.
+          </li>
+        </ol>
 
-        <h2>11. Third-Party Services</h2>
-        <p>Depending on the features you choose to use, 123PDFWORLD interacts with the following third-party services:</p>
+        <h2 id="local-tools">9. Local Processing (Scanning, Signatures, OCR &amp; Conversion)</h2>
         <ul>
-          <li><strong>Google Authentication &amp; Google Drive API:</strong> Used only when you choose to sign in with Google to save and sync files in your personal Google Drive. 123PDFWORLD&rsquo;s use of information received from Google APIs adheres to the <a class="inline" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements. 123PDFWORLD never sells Google Drive user data, never uses Google Drive data or your PDF contents to target or serve advertisements, and never uses it to train generalized AI/ML models.</li>
-          <li><strong>Google AdSense:</strong> Used to display advertisements on the web application when online. See <a class="inline" href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">How Google uses data when you use our partners&rsquo; sites or apps</a>.</li>
-          <li><strong>Google Fonts:</strong> Font stylesheets are loaded from Google Fonts to render typography and cached locally for offline use.</li>
-          <li><strong>Cloud Hosting Infrastructure:</strong> 123PDFWORLD is hosted on Google Cloud / Firebase Hosting infrastructure to deliver the web application over HTTPS.</li>
+          <li>
+            <strong>Camera &amp; Hardware Document Scanning:</strong> Live webcam and mobile camera capture runs only
+            after you grant browser camera permission. Corner detection, perspective flattening, color/B&amp;W filtering,
+            and multi-page PDF creation execute locally on your device. Optional USB or network (AirScan/WIA) scanning
+            runs via your local machine bridge on <code>127.0.0.1</code>.
+          </li>
+          <li>
+            <strong>PDF Editing, Compression &amp; Signatures:</strong> Text edits, whiteouts, stamps, highlights, page
+            merging/splitting, compression, drawn/uploaded electronic signatures, and X.509 / USB DSC digital token
+            signatures are processed locally on your device. Private signing keys never leave your device or USB token.
+          </li>
+          <li>
+            <strong>Offline OCR, Voice Reading &amp; Format Conversion:</strong> OCR text extraction, read-aloud speech,
+            and conversions from PDF to Word (<code>.docx</code>), Excel (<code>.xlsx</code>), PowerPoint
+            (<code>.pptx</code>), and high-resolution images (<code>PNG</code>, <code>JPG</code>, <code>WebP</code>,
+            <code>SVG</code>) run locally on your device using open-source browser engines without uploading your
+            documents to external servers.
+          </li>
         </ul>
 
-        <h2>12. User Privacy Rights</h2>
+        <h2 id="cookies-ads">10. Cookies, Local Storage &amp; Google AdSense</h2>
         <p>
-          Depending on your location and applicable laws, you may have rights to access, correct, export, or delete personal data associated with your use of the service, or to withdraw consent for optional integrations such as Google Drive. Because your PDFs are stored on your own device and (if enabled) in your own Google Drive, you can directly inspect, export, and delete your files at any time.
+          123PDFWORLD uses essential browser storage mechanisms&mdash;<code>IndexedDB</code>, Progressive Web App Cache
+          Storage, and <code>localStorage</code>&mdash;for offline document access, device labels, and user preferences.
+          Firebase Authentication uses browser storage strictly to maintain your authenticated session when you choose to
+          sign in.
         </p>
         <p>
-          To submit a privacy request or question, contact <strong>123pdfworld.com</strong> at
-          <a class="inline" href="mailto:ceo@123pdfworld.com">ceo@123pdfworld.com</a> or by mail at HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089.
+          <strong>Google AdSense Advertising Cookies:</strong> To keep 123PDFWORLD free to use, the main web application
+          displays advertisements served by Google AdSense (no ads are shown on this Privacy Policy page). Third-party
+          vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites.
+          Google&rsquo;s use of advertising cookies enables it and its partners to serve ads based on your visit to
+          123PDFWORLD and/or other sites on the internet. As stated in Section 4, advertising cookies are strictly isolated
+          from Google Drive API data and your PDF documents.
+        </p>
+        <p>
+          You may opt out of personalized advertising at any time by visiting
+          <a class="inline" href="https://www.google.com/settings/ads" target="_blank" rel="noopener noreferrer">Google Ads Settings</a>
+          or
+          <a class="inline" href="https://www.aboutads.info/choices/" target="_blank" rel="noopener noreferrer">www.aboutads.info/choices</a>,
+          and learn more at
+          <a class="inline" href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">How Google uses data when you use our partners&rsquo; sites or apps</a>.
         </p>
 
-        <h2>13. Changes to This Policy</h2>
+        <h2 id="privacy-rights">11. Your Privacy Rights (GDPR, CCPA &amp; DPDP Act)</h2>
         <p>
-          We may update this Privacy Policy to reflect changes in 123PDFWORLD&rsquo;s features or operational practices. Any changes will be posted at <code>/privacy</code> and <code>/privacy-policy</code> with an updated &ldquo;Last Updated&rdquo; date.
+          Depending on your region (including the European Economic Area under GDPR, California under CCPA/CPRA, and India
+          under the Digital Personal Data Protection Act, 2023), you have the right to:
         </p>
+        <ul>
+          <li><strong>Access &amp; Portability:</strong> Inspect, download, and export your PDFs directly from 123PDFWORLD or your Google Drive at any time.</li>
+          <li><strong>Correction &amp; Erasure:</strong> Edit or permanently delete any local or synced documents and clear your account session at any time.</li>
+          <li><strong>Withdraw Consent:</strong> Disconnect Google Drive or revoke OAuth permissions at any time without losing access to 123PDFWORLD&rsquo;s offline local PDF tools.</li>
+          <li><strong>Non-Discrimination:</strong> We do not charge fees or degrade core local PDF functionality if you choose not to sign in or opt out of personalized ads.</li>
+        </ul>
+
+        <h2 id="children-changes-contact">12. Children&rsquo;s Privacy, Policy Updates &amp; Contact Us</h2>
+        <p>
+          <strong>Children&rsquo;s Privacy:</strong> 123PDFWORLD is a general-audience productivity tool and is not
+          directed to children under the age of 13 (or the equivalent minimum age of digital consent in your jurisdiction).
+          We do not knowingly collect personal information from children. If you believe a child has provided personal
+          information to us, please contact us immediately so we can assist with deletion.
+        </p>
+        <p>
+          <strong>Changes to This Privacy Policy:</strong> We may update this Privacy Policy periodically to reflect new
+          features, security improvements, or legal requirements. Any updates will be published at
+          <a class="inline" href="https://123pdfworld.com/privacy">https://123pdfworld.com/privacy</a> and
+          <code>/privacy-policy</code> with a revised &ldquo;Last Updated&rdquo; date. Material changes affecting Google
+          API data handling will be clearly highlighted prior to taking effect.
+        </p>
+        <p>
+          <strong>Contact Us:</strong> If you have questions about this Privacy Policy, our Google API data practices, or
+          your privacy rights, please contact:
+        </p>
+        <ul>
+          <li><strong>Application &amp; Operator:</strong> 123PDFWORLD (123pdfworld.com)</li>
+          <li><strong>Email:</strong> <a class="inline" href="mailto:ceo@123pdfworld.com">ceo@123pdfworld.com</a></li>
+          <li><strong>Mailing Address:</strong> HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India</li>
+          <li><strong>Website:</strong> <a class="inline" href="https://123pdfworld.com/">https://123pdfworld.com</a></li>
+        </ul>
 
         <footer class="page-footer">
           <span>123PDFWORLD &middot; 123pdfworld.com</span>

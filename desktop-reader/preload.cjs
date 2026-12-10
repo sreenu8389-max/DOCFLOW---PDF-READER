@@ -51,8 +51,15 @@ contextBridge.exposeInMainWorld('docflowNative', {
       bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
     }),
 
-  /** Open external URL (e.g. https://docflowpdf.online/) in the user's system browser */
+  /** Open external URL (e.g. https://123pdfworld.com/) in the user's system browser */
   openExternal: (url) => ipcRenderer.invoke('docflow:openExternal', url),
+
+  /** Stage current PDF bytes on loopback and open https://123pdfworld.com directly in the web editor */
+  handoffPdfToWeb: (bytes, title) =>
+    ipcRenderer.invoke('docflow:handoffPdfToWeb', {
+      bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      title: typeof title === 'string' ? title : 'Document',
+    }),
 
   /** Print rendered PDF HTML document via visible Print Preview & native OS print dialog */
   printHtml: (html) => ipcRenderer.invoke('docflow:printHtml', { html }),
@@ -80,5 +87,12 @@ contextBridge.exposeInMainWorld('docflowNative', {
   usbTokens: {
     listCertificates: () => ipcRenderer.invoke('docflow:usbList'),
     signAttrs: (payload) => ipcRenderer.invoke('docflow:usbSign', payload),
+  },
+
+  /** Native USB, Network (LAN), and Wi-Fi (eSCL/AirScan) physical scanner & MFP bridge */
+  scanners: {
+    list: () => ipcRenderer.invoke('docflow:scannerList'),
+    probe: (address) => ipcRenderer.invoke('docflow:scannerProbe', { address }),
+    scan: (payload) => ipcRenderer.invoke('docflow:scannerScan', payload),
   },
 });

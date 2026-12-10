@@ -87,7 +87,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 <strong className="text-slate-900">Effective Date:</strong> December 5, 2026
               </span>
               <span>
-                <strong className="text-slate-900">Last Updated:</strong> December 8, 2026
+                <strong className="text-slate-900">Last Updated:</strong> December 10, 2026
               </span>
             </div>
           </div>
@@ -102,9 +102,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               href="https://123pdfworld.com/"
               className="text-[#2563EB] underline underline-offset-2"
             >
-              123pdfworld.com
+              https://123pdfworld.com
             </a>
-            ), operated by <strong>123pdfworld.com</strong>, Address: HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089. Contact:{' '}
+            ), operated by <strong>123pdfworld.com</strong>, HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India. Contact:{' '}
             <a
               href="mailto:ceo@123pdfworld.com"
               className="text-[#2563EB] underline underline-offset-2"
@@ -115,78 +115,131 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
           </div>
 
           {isPrivacy ? (
-            <div className="space-y-5 text-sm text-slate-700 leading-relaxed">
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">1. Scope &amp; Overview</h2>
+            <div className="space-y-6 text-sm text-slate-700 leading-relaxed">
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">1. Introduction &amp; Scope</h2>
                 <p>
-                  123PDFWORLD (123pdfworld.com) is a browser-based and standalone offline PDF workspace for viewing, uploading, scanning, editing, signing, organizing, running offline OCR, voice reading, and converting PDF files. This Privacy Policy explains how your information and documents are handled across these features.
+                  <strong>123PDFWORLD</strong> (<a href="https://123pdfworld.com/" className="text-[#2563EB] underline underline-offset-2">https://123pdfworld.com</a>) is a privacy-first PDF editor, document scanner, organizer, OCR engine, voice reader, and format converter. Most PDF tools run entirely on your device without an account or server uploads. This Privacy Policy details what personal information and Google user data 123PDFWORLD collects or accesses, how it is used, protected, retained, and how you can delete it or revoke access anytime.
                 </p>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">2. PDF Uploads &amp; URL Imports</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">2. Information We Collect &amp; Access</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Local Uploads:</strong> Uploaded PDFs and images are processed inside your browser or standalone 123PDFWORLD Reader app and cached locally in IndexedDB for offline access.
+                    <strong>Local Documents &amp; Images (Not Uploaded to Our Servers):</strong> PDFs, scanned photos, annotations, and signatures opened or created in 123PDFWORLD are processed locally in your browser or offline reader and cached locally in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">IndexedDB</code>.
                   </li>
                   <li>
-                    <strong>Public URL Imports:</strong> Importing a public PDF link sends the URL to 123PDFWORLD&rsquo;s <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">/api/proxy-pdf</code> endpoint solely to retrieve the file and stream it to your browser. Imported files are not stored permanently on 123PDFWORLD&rsquo;s servers; standard infrastructure HTTP access logs may record request metadata temporarily for operational security and reliability.
+                    <strong>Optional Google Account Profile Data:</strong> Only when you voluntarily sign in with Google, we receive your full name, primary email address, profile photo URL, and Google Account UID.
+                  </li>
+                  <li>
+                    <strong>Optional Google Drive Files:</strong> Only when you connect Google Drive, 123PDFWORLD accesses PDFs and <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">docflow-workspace.json</code> strictly inside your personal <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">My Drive / DocFlow</code> folder.
+                  </li>
+                  <li>
+                    <strong>Public PDF URL Imports:</strong> Importing a public PDF URL sends the URL to <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">/api/proxy-pdf</code> solely to stream the file back to your browser in transient memory with zero permanent storage.
+                  </li>
+                  <li>
+                    <strong>Preferences &amp; Infrastructure Logs:</strong> Non-sensitive UI preferences (device label, OCR/voice settings, optional &ldquo;Keep me logged in&rdquo; toggle) are stored locally in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code>. Standard Google Cloud / Firebase Hosting HTTP logs are recorded automatically for uptime and security.
                   </li>
                 </ul>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">3. Photo &amp; Document Scanning</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">3. Google User Data &amp; OAuth Permissions (Scopes)</h2>
                 <p>
-                  Images captured via your device or laptop camera (with your browser permission) or selected from your device are cropped, filtered, and assembled into PDFs locally on your device.
+                  When you choose to connect Google Drive, 123PDFWORLD requests only the minimum least-privilege OAuth 2.0 scopes required:
+                </p>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                    <thead className="bg-slate-50 text-slate-900">
+                      <tr>
+                        <th className="p-3 border-b border-slate-200 font-semibold">OAuth Scope</th>
+                        <th className="p-3 border-b border-slate-200 font-semibold">Data Accessed</th>
+                        <th className="p-3 border-b border-slate-200 font-semibold">Purpose</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      <tr>
+                        <td className="p-3 font-mono text-xs">openid</td>
+                        <td className="p-3">Google Account UID</td>
+                        <td className="p-3">Authenticates your sign-in session securely.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono text-xs">email</td>
+                        <td className="p-3">Primary Google email address</td>
+                        <td className="p-3">Shows which account is connected and optionally acts as a local non-secret login hint if &ldquo;Keep me logged in&rdquo; is enabled.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono text-xs">profile</td>
+                        <td className="p-3">Display name &amp; avatar URL</td>
+                        <td className="p-3">Displays your name and profile photo in the workspace header.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono text-xs break-all">https://www.googleapis.com/auth/drive.file</td>
+                        <td className="p-3">Per-file access only to files/folders created or opened by 123PDFWORLD (<code className="font-mono text-xs bg-slate-100 rounded px-1">My Drive / DocFlow</code>)</td>
+                        <td className="p-3">Saves and syncs your PDFs and workspace index across devices, and runs optional user-initiated Google Docs OCR (deleting the temporary Doc immediately afterward).</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p>
+                  <strong>Strict Scope Boundary:</strong> 123PDFWORLD cannot list, read, modify, or delete any other files in your Google Drive, and never accesses Gmail, Calendar, Contacts, or Photos.
                 </p>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">4. PDF Editing &amp; Electronic Signatures</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">4. Google API Services User Data Policy &mdash; Limited Use Disclosure</h2>
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 text-slate-800">
+                  <strong>Affirmative Compliance Statement:</strong> 123PDFWORLD&rsquo;s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
+                  <a
+                    href="https://developers.google.com/terms/api-services-user-data-policy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#2563EB] underline underline-offset-2 font-medium"
+                  >
+                    Google API Services User Data Policy
+                  </a>
+                  , including the Limited Use requirements.
+                </div>
                 <ul className="list-disc pl-5 space-y-1.5">
-                  <li>
-                    <strong>Editing &amp; Annotations:</strong> Text edits, highlights, drawings, shapes, whiteouts, stamps, merging, splitting, and compression happen locally on your device.
-                  </li>
-                  <li>
-                    <strong>Electronic &amp; Digital Signatures:</strong> Drawn or uploaded signature images, X.509 certificates, and USB DSC token signatures are applied locally onto your selected PDF pages. 123PDFWORLD does not maintain a centralized signature or private key database on its servers.
-                  </li>
+                  <li>Google user data is used exclusively to provide user-facing PDF sync, authentication, and optional OCR features.</li>
+                  <li>We <strong>never</strong> use Google user data or PDF contents to serve, target, or personalize advertisements.</li>
+                  <li>We <strong>never</strong> use Google Workspace / Drive API data or user PDFs to develop, improve, or train generalized AI/ML models.</li>
+                  <li>We <strong>never</strong> sell, rent, or transfer Google user data to third parties, and our team does not read your Google Drive files.</li>
                 </ul>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">5. File Conversion &amp; Offline OCR</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">5. How We Use Your Data</h2>
                 <p>
-                  PDF-to-Word (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.docx</code>), PDF-to-Excel (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.xlsx</code>), PDF-to-PowerPoint (<code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">.pptx</code>), OCR text extraction, voice reading, and document summaries execute locally on your device using open-source libraries.
+                  We use data strictly to deliver local PDF editing, scanning, signing, OCR, voice reading, and format conversion (Word, Excel, PowerPoint, and PNG/JPG/WebP/SVG images), synchronize your selected PDFs with your own Google Drive when signed in, honor your &ldquo;Keep me logged in&rdquo; preference, and maintain HTTPS security and reliability.
                 </p>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">6. Storage Practices</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">6. Data Sharing, Transfer &amp; Disclosure</h2>
+                <p>
+                  We do not sell or share personal data or Google user data with marketers, advertisers, or data brokers. When you connect Google Drive, your browser communicates directly with Google&rsquo;s official APIs over HTTPS/TLS&mdash;never through a 123PDFWORLD server database. Google AdSense operates solely on standard web cookies on the main workspace and has zero access to your local PDFs, OAuth tokens, or Google Drive files.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">7. Data Storage, Protection &amp; Security Mechanisms</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
-                  <li>
-                    <strong>Local Device Cache:</strong> Without signing in, your PDFs, folders, OCR text, summaries, and draft annotations remain solely in your browser&rsquo;s local IndexedDB storage.
-                  </li>
-                  <li>
-                    <strong>Optional Google Drive Storage:</strong> If you choose to sign in with Google, 123PDFWORLD accesses your basic Google profile (name, email, avatar) and requests the limited <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">https://www.googleapis.com/auth/drive.file</code> scope to store PDFs and workspace metadata exclusively inside your own Google Drive folder.
-                  </li>
-                  <li>
-                    <strong>In-Memory Tokens &amp; Confirmations:</strong> OAuth access tokens are stored strictly in browser memory (never in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> or <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">sessionStorage</code>) and cleared on sign-out. 123PDFWORLD prompts for explicit confirmation before overwriting or deleting existing Google Drive files.
-                  </li>
+                  <li><strong>HTTPS / TLS Encryption:</strong> All web and Google API traffic is encrypted in transit with HSTS and strict browser security headers.</li>
+                  <li><strong>Strictly In-Memory OAuth Tokens:</strong> Google Drive access tokens stay exclusively in volatile browser memory (never written to <code className="font-mono text-xs bg-slate-100 rounded px-1">localStorage</code>, <code className="font-mono text-xs bg-slate-100 rounded px-1">sessionStorage</code>, cookies, or databases) and clear on sign-out or tab close.</li>
+                  <li><strong>Zero Server-Side PDF Database:</strong> We do not store your PDFs, signatures, X.509 private keys, or Google Drive credentials on our servers.</li>
+                  <li><strong>Explicit Drive Confirmations &amp; Local Bridges:</strong> We always ask for confirmation before overwriting or deleting Drive files. Optional USB DSC token and hardware scanner bridges communicate strictly on <code className="font-mono text-xs bg-slate-100 rounded px-1">127.0.0.1</code>.</li>
                 </ul>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">7. Data Retention</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">8. Data Retention &amp; Deletion Policy</h2>
                 <p>
-                  Local IndexedDB files stay on your device until you delete them or clear browser site data. Google Drive files remain in your personal Google Drive until you delete them. Standard hosting access logs on Google Cloud / Firebase Hosting are retained only per standard cloud infrastructure policies for reliability and security.
+                  Google OAuth access tokens expire after your active session (up to 60 minutes) and purge immediately on Sign Out. Google profile metadata clears on Sign Out. Synced PDFs stay in your personal Google Drive until you delete them. Local <code className="font-mono text-xs bg-slate-100 rounded px-1">IndexedDB</code> files stay on your device until you delete them or clear browser site data for <code className="font-mono text-xs bg-slate-100 rounded px-1">123pdfworld.com</code>.
                 </p>
-              </section>
-
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">8. Data Deletion &amp; Revoking Access</h2>
                 <p>
-                  You can delete documents from your device and (after confirmation) from your Google Drive folder inside the app, clear your browser&rsquo;s site data for <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">123pdfworld.com</code>, or revoke Google access anytime at{' '}
+                  You can delete individual files in-app, click <em>Sign out</em>, clear browser site data, revoke Google access anytime at{' '}
                   <a
                     href="https://myaccount.google.com/permissions"
                     target="_blank"
@@ -195,17 +248,18 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                   >
                     myaccount.google.com/permissions
                   </a>
-                  .
+                  , or email{' '}
+                  <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">
+                    ceo@123pdfworld.com
+                  </a>{' '}
+                  for privacy or deletion assistance (we respond within 7 business days).
                 </p>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, Advertising &amp; Local Storage</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, Local Storage &amp; Google AdSense</h2>
                 <p>
-                  123PDFWORLD uses IndexedDB, PWA Cache Storage, and a local device identifier in <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality. Firebase Authentication may use browser storage or cookies required for sign-in state.
-                </p>
-                <p>
-                  <strong>Google AdSense Advertising Cookies:</strong> To keep 123PDFWORLD free, we display advertisements served by Google AdSense. Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites. You may opt out of personalized advertising anytime at{' '}
+                  123PDFWORLD uses IndexedDB, PWA Cache Storage, and <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality and sign-in preferences. To keep 123PDFWORLD free, Google AdSense displays advertisements when online using advertising cookies strictly isolated from Google Drive data. You may opt out of personalized ads at{' '}
                   <a
                     href="https://www.google.com/settings/ads"
                     target="_blank"
@@ -227,54 +281,14 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 </p>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">10. Analytics</h2>
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">10. Your Privacy Rights, Children&rsquo;s Privacy &amp; Contact Us</h2>
                 <p>
-                  Basic aggregate infrastructure metrics and HTTP access logs may be recorded by our hosting provider to maintain uptime and prevent abuse, and Google AdSense may measure ad impressions and clicks under Google&rsquo;s privacy policies.
-                </p>
-              </section>
-
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">11. Third Parties</h2>
-                <ul className="list-disc pl-5 space-y-1.5">
-                  <li>
-                    <strong>Google Sign-In &amp; Google Drive API:</strong> Used only when you voluntarily connect Google Drive. Use of information received from Google APIs adheres to the{' '}
-                    <a
-                      href="https://developers.google.com/terms/api-services-user-data-policy"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#2563EB] underline underline-offset-2"
-                    >
-                      Google API Services User Data Policy
-                    </a>
-                    , including the Limited Use requirements. We never sell Google Drive user data, never use Google Drive data or your PDF contents for advertising, and never use it to train AI/ML models.
-                  </li>
-                  <li>
-                    <strong>Google AdSense:</strong> Used to display advertisements when online. Learn more at{' '}
-                    <a
-                      href="https://policies.google.com/technologies/partner-sites"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#2563EB] underline underline-offset-2"
-                    >
-                      How Google uses data on partner sites
-                    </a>
-                    .
-                  </li>
-                  <li>
-                    <strong>Google Fonts &amp; Hosting:</strong> Typography stylesheets are loaded from Google Fonts and the application is served over HTTPS via Google Cloud / Firebase Hosting infrastructure.
-                  </li>
-                </ul>
-              </section>
-
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">12. User Privacy Rights</h2>
-                <p>
-                  Depending on your jurisdiction, you may have rights to access, correct, export, or delete personal information, or withdraw consent for optional integrations. Because files are stored locally on your device and in your personal Google Drive, you control them directly. For privacy requests, contact <strong>123pdfworld.com</strong> at{' '}
+                  Depending on your jurisdiction (GDPR, CCPA/CPRA, India DPDP Act 2023), you have rights to access, export, correct, delete your data, and withdraw consent for Google Drive integration at any time. 123PDFWORLD is not directed to children under 13 and does not knowingly collect their personal data. For any privacy inquiry, contact <strong>123pdfworld.com</strong> at{' '}
                   <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">
                     ceo@123pdfworld.com
                   </a>{' '}
-                  or HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089.
+                  or HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India.
                 </p>
               </section>
             </div>

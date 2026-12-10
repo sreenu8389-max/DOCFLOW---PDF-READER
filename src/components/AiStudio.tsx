@@ -1,17 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   Languages,
   MessageSquare,
   Presentation,
   Send,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import type { DocFlowDocument, LayoutPage } from '../types/docflow';
 import { triggerDownload } from '../lib/pdfEngine';
+import { PdfToImagePanel } from './PdfToImagePanel';
 import {
   exportLayoutToDocx,
   exportLayoutToPptx,
@@ -34,11 +37,15 @@ import {
 } from '../lib/userAiScanner';
 import { AiScannerToggle } from './AiScannerToggle';
 
+export type AiStudioMode = 'ocr-office' | 'pdf-to-image';
+
 interface AiStudioProps {
   documents: DocFlowDocument[];
   activeDoc: DocFlowDocument | null;
   activeBytes: Uint8Array | null;
+  initialMode?: AiStudioMode;
   onSelectDoc: (doc: DocFlowDocument) => void;
+  onUploadFiles?: (files: FileList | File[]) => void;
   onUpdateOcrAndSummary: (docId: string, ocrText: string, summary: string) => Promise<void>;
   userEmail?: string | null;
   googleConnected?: boolean;
@@ -55,13 +62,22 @@ export const AiStudio: React.FC<AiStudioProps> = ({
   documents,
   activeDoc,
   activeBytes,
+  initialMode = 'ocr-office',
   onSelectDoc,
+  onUploadFiles,
   onUpdateOcrAndSummary,
   userEmail = null,
   googleConnected = false,
   isOnline = true,
   onConnectGoogle,
 }) => {
+  const [studioMode, setStudioMode] = useState<AiStudioMode>(initialMode);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setStudioMode(initialMode);
+  }, [initialMode]);
+
   const [ocrLang, setOcrLang] = useOcrLanguage();
   const [aiEngine, setAiEngine] = useAiScannerEngine();
   const [ocrLoading, setOcrLoading] = useState(false);
@@ -286,47 +302,93 @@ export const AiStudio: React.FC<AiStudioProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-slate-50 overflow-y-auto">
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="application/pdf"
+        aria-label="Upload PDF to OCR and Convert"
+        onChange={(e) => {
+          if (e.target.files?.length && onUploadFiles) {
+            onUploadFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+        className="hidden"
+      />
+
       <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="space-y-1">
           <h2 className="text-base font-semibold text-slate-900">
-            OCR &amp; Layout-Preserving Office Converter
+            OCR &amp; Converter (Office &amp; High-Res Images)
           </h2>
           <p className="text-xs text-slate-500">
-            Run 100% free offline OCR or switch to optional <span className="font-semibold text-indigo-700">My Google AI</span> (uses your own signed-in Google account — never billed to developer) for faster edits and Word, Excel, and PowerPoint conversions.
+            Run 100% free offline OCR, export editable Word, Excel &amp; PowerPoint, or convert PDF pages to high-resolution JPG, PNG, WebP &amp; SVG.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <AiScannerToggle
-            engine={aiEngine}
-            onChangeEngine={(next) => {
-              setAiEngine(next);
-              setLayoutPages(null);
-            }}
-            userEmail={userEmail}
-            googleConnected={googleConnected}
-            isOnline={isOnline}
-            onConnectGoogle={onConnectGoogle}
-          />
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50/70 border border-blue-200 rounded-lg">
-            <Languages className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <select
-              value={ocrLang}
-              onChange={(e) => {
-                setOcrLang(e.target.value as typeof ocrLang);
-                setLayoutPages(null);
-                setGoogleScanHtml('');
-              }}
-              aria-label="OCR Language Pack"
-              className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[240px]"
+          {/* Mode Switcher */}
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setStudioMode('ocr-office')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                studioMode === 'ocr-office'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              {OCR_LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              OCR &amp; Office
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioMode('pdf-to-image')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                studioMode === 'pdf-to-image'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+              PDF to Image (JPG, PNG, SVG)
+            </button>
           </div>
+
+          {studioMode === 'ocr-office' && (
+            <>
+              <AiScannerToggle
+                engine={aiEngine}
+                onChangeEngine={(next) => {
+                  setAiEngine(next);
+                  setLayoutPages(null);
+                }}
+                userEmail={userEmail}
+                googleConnected={googleConnected}
+                isOnline={isOnline}
+                onConnectGoogle={onConnectGoogle}
+              />
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50/70 border border-blue-200 rounded-lg">
+                <Languages className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <select
+                  value={ocrLang}
+                  onChange={(e) => {
+                    setOcrLang(e.target.value as typeof ocrLang);
+                    setLayoutPages(null);
+                    setGoogleScanHtml('');
+                  }}
+                  aria-label="OCR Language Pack"
+                  className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[220px]"
+                >
+                  {OCR_LANGUAGE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
 
           <select
             value={activeDoc?.id || ''}
@@ -352,6 +414,18 @@ export const AiStudio: React.FC<AiStudioProps> = ({
               </option>
             ))}
           </select>
+
+          {onUploadFiles && (
+            <button
+              type="button"
+              onClick={() => uploadInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 rounded-lg whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 text-blue-600" />
+              Upload PDF
+            </button>
+          )}
+
           {activeDoc && activeBytes && savedChangeDocId === activeDoc.id && (
             <button
               type="button"
@@ -372,13 +446,39 @@ export const AiStudio: React.FC<AiStudioProps> = ({
 
       {!activeDoc || !activeBytes ? (
         <div className="flex-1 flex items-center justify-center p-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md text-center space-y-3">
-            <Sparkles className="w-8 h-8 text-blue-600 mx-auto" />
-            <h3 className="text-base font-semibold text-slate-900">Select a Document</h3>
-            <p className="text-sm text-slate-600">
-              Choose any PDF from the selector above to run free offline OCR, Q&amp;A, or convert into editable Office files.
-            </p>
+          <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md text-center space-y-4">
+            {studioMode === 'pdf-to-image' ? (
+              <ImageIcon className="w-8 h-8 text-blue-600 mx-auto" />
+            ) : (
+              <Sparkles className="w-8 h-8 text-blue-600 mx-auto" />
+            )}
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold text-slate-900">
+                {studioMode === 'pdf-to-image'
+                  ? 'Select or Upload a PDF to Convert to High-Res Images'
+                  : 'Select or Upload a PDF Document'}
+              </h3>
+              <p className="text-sm text-slate-600">
+                {studioMode === 'pdf-to-image'
+                  ? 'Export any PDF page as crisp 150–600 DPI PNG, JPG, WebP, or scalable SVG directly in your browser.'
+                  : 'Choose any PDF from the selector above or upload a local file to run free offline OCR, Q&A, Office conversion, or high-res image export.'}
+              </p>
+            </div>
+            {onUploadFiles && (
+              <button
+                type="button"
+                onClick={() => uploadInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+              >
+                <Upload className="w-4 h-4" />
+                Upload PDF File
+              </button>
+            )}
           </div>
+        </div>
+      ) : studioMode === 'pdf-to-image' ? (
+        <div className="p-4 sm:p-6 space-y-6 max-w-7xl w-full mx-auto">
+          <PdfToImagePanel activeDoc={activeDoc} activeBytes={activeBytes} />
         </div>
       ) : (
         <div className="p-4 sm:p-6 space-y-6 max-w-7xl w-full mx-auto">
@@ -428,6 +528,14 @@ export const AiStudio: React.FC<AiStudioProps> = ({
                 >
                   <Presentation className="w-3.5 h-3.5 text-amber-600" />
                   {convertingFormat === 'pptx' ? 'Generating .pptx...' : 'Export PowerPoint (.pptx)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioMode('pdf-to-image')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg whitespace-nowrap"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+                  High-Res Images (JPG, PNG, WebP, SVG)
                 </button>
               </div>
             </div>

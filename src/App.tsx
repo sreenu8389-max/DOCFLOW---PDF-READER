@@ -17,10 +17,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ensureFreshDriveTokenIfKeptLoggedIn,
   getDriveAccessToken,
+  getKeepLoggedInPreference,
   initAuth,
+  setKeepLoggedInPreference,
   signInWithGoogleDrive,
   signOutGoogle,
+  UnauthorizedDomainError,
 } from './lib/firebase';
 import {
   DriveAuthError,
@@ -70,6 +74,8 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { DownloadReaderButton } from './components/DownloadReaderButton';
 import { GoogleDriveLogo, GoogleSignInButton } from './components/GoogleSignInButton';
 import { ConfirmActionModal, type ConfirmModalRequest } from './components/ConfirmActionModal';
+import { DriveConnectModal } from './components/DriveConnectModal';
+import type { AiStudioMode } from './components/AiStudio';
 import type { LegalPageKind } from './components/LegalPages';
 import { ensureAdSenseScriptLoaded } from './lib/adsense';
 import { GoogleAdSlot } from './components/GoogleAdSlot';
@@ -161,6 +167,7 @@ function DocFlowShell() {
   const [uploadingReaderToDrive, setUploadingReaderToDrive] = useState(false);
   const [isReadingAloudActive, setIsReadingAloudActive] = useState(false);
   const [driveHandoffInfo, setDriveHandoffInfo] = useState<DriveHandoffInfo | null>(null);
+  const readerWebHandoffTriggerRef = useRef<(() => void) | null>(null);
   const [section, setSection] = useState<WorkspaceSection>(() => {
     if (typeof window === 'undefined') return 'library';
     return parseSectionRoute(window.location.pathname);
@@ -169,6 +176,10 @@ function DocFlowShell() {
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [restoringDrive, setRestoringDrive] = useState(false);
+  const [keepLoggedIn, setKeepLoggedIn] = useState<boolean>(() => getKeepLoggedInPreference());
+  const [showDriveConnectModal, setShowDriveConnectModal] = useState(false);
+  const [aiStudioMode, setAiStudioMode] = useState<AiStudioMode>('ocr-office');
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [syncing, setSyncing] = useState(false);
   const [hasPendingMetadataSync, setHasPendingMetadataSync] = useState(false);
@@ -260,6 +271,17 @@ function DocFlowShell() {
     [activeDoc, navigateSection],
   );
 
+  // If File -> Open/Edit in 123pdfworld.com is clicked in Desktop Reader with no PDF open, open 123pdfworld.com
+  useEffect(() => {
+    const native = getDocFlowNative();
+    if (!native?.onMenuAction) return;
+    return native.onMenuAction((action) => {
+      if (action === 'open-web-editor' && !readerWebHandoffTriggerRef.current) {
+        void native.openExternal('https://123pdfworld.com/');
+      }
+    });
+  }, []);
+
   const navigateLegal = useCallback((target: LegalPageKind | null) => {
     setLegalPage(target);
     if (typeof window !== 'undefined') {
@@ -310,6 +332,19 @@ function DocFlowShell() {
   const handleDriveError = useCallback(
     (err: unknown, fallbackMsg: string) => {
       if (err instanceof DriveAuthError) {
+        if (getKeepLoggedInPreference()) {
+          void ensureFreshDriveTokenIfKeptLoggedIn().then((refreshed) => {
+            if (refreshed) {
+              setUser(refreshed.user);
+              setDriveAccessToken(refreshed.accessToken);
+              showToast('Google Drive session refreshed automatically');
+            } else {
+              setDriveAccessToken(null);
+              showToast(err.message);
+            }
+          });
+          return;
+        }
         setDriveAccessToken(null);
         showToast(err.message);
         return;
@@ -400,20 +435,28 @@ function DocFlowShell() {
   // Firebase Auth listener with strictly in-memory Google Drive access token management
   useEffect(() => {
     return initAuth({
+      onRestoringDrive: (nextUser) => {
+        setUser(nextUser);
+        setRestoringDrive(true);
+        setAuthReady(true);
+      },
       onAuthSuccess: (nextUser, token) => {
         setUser(nextUser);
         setDriveAccessToken(token);
+        setRestoringDrive(false);
         setAuthReady(true);
         void runReadAndBackfillDriveSync(nextUser, token, true);
       },
       onNeedsDriveAuth: (nextUser) => {
         setUser(nextUser);
         setDriveAccessToken(null);
+        setRestoringDrive(false);
         setAuthReady(true);
       },
       onSignedOut: () => {
         setUser(null);
         setDriveAccessToken(null);
+        setRestoringDrive(false);
         setDevices([]);
         setDriveFolderId(null);
         setWorkspaceFileId(null);
@@ -444,15 +487,33 @@ function DocFlowShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [navigateSection, section]);
 
-  const handleSignIn = async () => {
+  const handleToggleKeepLoggedIn = (next: boolean) => {
+    setKeepLoggedIn(next);
+    void setKeepLoggedInPreference(next);
+  };
+
+  const handleOpenDriveConnect = () => {
+    setShowDriveConnectModal(true);
+  };
+
+  const executeGoogleDriveSignIn = async (forceAccountChooser = false) => {
     setSigningIn(true);
     try {
-      const result = await signInWithGoogleDrive();
+      const result = await signInWithGoogleDrive({
+        keepLoggedIn,
+        forceAccountChooser,
+      });
+      setShowDriveConnectModal(false);
       setUser(result.user);
       setDriveAccessToken(result.accessToken);
       await runReadAndBackfillDriveSync(result.user, result.accessToken, false);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      if (err instanceof UnauthorizedDomainError) {
+        setShowDriveConnectModal(false);
+        showToast('Google Drive sign-in is not enabled on this domain yet.');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      }
     } finally {
       setSigningIn(false);
     }
@@ -462,6 +523,7 @@ function DocFlowShell() {
     await signOutGoogle();
     resetDriveSessionCache();
     resetGoogleAiScannerCache();
+    setUser(null);
     setDriveAccessToken(null);
     setDevices([]);
     setDriveFolderId(null);
@@ -473,7 +535,7 @@ function DocFlowShell() {
   const handleSyncNow = async () => {
     if (!user || !driveAccessToken || !isOnline) {
       if (isOnline && !driveAccessToken) {
-        await handleSignIn();
+        handleOpenDriveConnect();
       }
       return;
     }
@@ -773,10 +835,248 @@ function DocFlowShell() {
     };
   }, [pendingDriveFileId, driveAccessToken, isOnline, refreshLocalLibrary, handleDriveError, showToast]);
 
-  // Reader -> Google Drive non-destructive upload + "Open with 123pdfworld.com" handoff
+  // Receive direct PDF handoff from 123PDFWORLD Offline Desktop Reader (?localHandoff=<token>&handoffPort=<port>&name=<title>)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get('localHandoff') || '').trim();
+    if (!token || !/^[a-f0-9]{48}$/.test(token)) return;
+
+    const rawPort = Number(params.get('handoffPort') || '47219');
+    const port = Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : 47219;
+    const fallbackName = (params.get('name') || 'Document').trim() || 'Document';
+
+    // Strip query parameters immediately so refreshes don't retry an expired token
+    window.history.replaceState({}, '', '/viewer');
+    setReaderMode(false);
+    setSection('viewer');
+
+    let cancelled = false;
+    const receiveLocalReaderPdf = async () => {
+      showToast(`Loading "${fallbackName}" from Offline Reader...`);
+      const candidatePorts = port === 47219 ? [47219] : [port, 47219];
+      let resp: Response | null = null;
+      for (const candidatePort of candidatePorts) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${candidatePort}/handoff/${encodeURIComponent(token)}`, {
+            method: 'GET',
+            mode: 'cors',
+            cache: 'no-store',
+          });
+          if (r.ok) {
+            resp = r;
+            break;
+          }
+        } catch {
+          // try next candidate port
+        }
+      }
+
+      if (cancelled) return;
+      if (!resp) {
+        showToast(
+          'Could not receive PDF from Offline Reader. Keep 123PDFWORLD Reader open and click "Open/Edit in 123pdfworld.com" again.',
+        );
+        return;
+      }
+
+      try {
+        const headerTitle = resp.headers.get('X-DocFlow-Title');
+        const resolvedTitle = (
+          headerTitle ? decodeURIComponent(headerTitle) : fallbackName
+        ).replace(/\.pdf$/i, '');
+        const buf = await resp.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        if (!bytes.byteLength || cancelled) return;
+
+        const { inspectPdfQuick } = await import('./lib/pdfEngine');
+        const inspected = await inspectPdfQuick(bytes);
+        if (cancelled) return;
+
+        const now = Date.now();
+        const docId = makeSafeId('doc');
+        const docRecord: DocFlowDocument = {
+          id: docId,
+          title: resolvedTitle.slice(0, 200) || 'Document',
+          folderId: '',
+          starred: false,
+          pageCount: inspected.pageCount || 1,
+          fileSize: bytes.byteLength,
+          ocrText: inspected.extractedText.slice(0, 120000),
+          summary: '',
+          sourceType: 'upload',
+          lastPlatform: 'web',
+          thumbnailDataUrl: inspected.thumbnailDataUrl,
+          hasCloudBlob: false,
+          chunkCount: 0,
+          cachedOffline: true,
+          syncState: 'local-only',
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+
+        await idbSavePdfBytes(docId, bytes);
+        await idbReplaceAnnotationsForDoc(docId, []);
+        await idbPutDocument(docRecord);
+        await refreshLocalLibrary();
+        if (cancelled) return;
+
+        setActiveDoc(docRecord);
+        setActiveBytes(bytes);
+        setActiveAnnotations([]);
+        setReaderMode(false);
+        setSection('viewer');
+        showToast(`Opened "${docRecord.title}" in 123pdfworld.com Editor`);
+
+        // If the user is already connected to Google Drive on the web, back it up in the background
+        const existingToken = getDriveAccessToken();
+        if (existingToken && navigator.onLine) {
+          void (async () => {
+            try {
+              const fId = await ensureDocFlowFolder(existingToken);
+              setDriveFolderId(fId);
+              const meta = await uploadNewPdfToGoogleDrive(existingToken, fId, docRecord, bytes);
+              const syncedDoc: DocFlowDocument = {
+                ...docRecord,
+                driveFileId: meta.id,
+                driveWebViewLink: meta.webViewLink,
+                hasCloudBlob: true,
+                syncState: 'synced',
+              };
+              await idbPutDocument(syncedDoc);
+              setActiveDoc((curr) => (curr?.id === docId ? syncedDoc : curr));
+              await refreshLocalLibrary();
+            } catch {
+              // Background Drive sync is best-effort
+            }
+          })();
+        }
+      } catch {
+        if (!cancelled) {
+          showToast('Failed to open handed-off PDF in 123pdfworld.com.');
+        }
+      }
+    };
+
+    void receiveLocalReaderPdf();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshLocalLibrary, showToast]);
+
+  // Reader -> Direct upload & open in 123pdfworld.com Web Editor
   const handleUploadReaderPdfToDrive = async (bytes: Uint8Array, title: string) => {
+    const native = getDocFlowNative();
+    const cleanTitle = (title || activeDoc?.title || 'Document').replace(/\.pdf$/i, '');
+
+    // 1. Native Electron Desktop Reader: stage PDF bytes on loopback and open 123pdfworld.com directly in the browser
+    if (native?.handoffPdfToWeb) {
+      if (!isOnline) {
+        showToast('You are offline. Reconnect to open and edit this PDF in 123pdfworld.com.');
+        return;
+      }
+      setUploadingReaderToDrive(true);
+      try {
+        const res = await native.handoffPdfToWeb(bytes, cleanTitle);
+        if (!res.ok) {
+          showToast(res.error || 'Could not open PDF in 123pdfworld.com.');
+          return;
+        }
+        showToast(`Opening "${cleanTitle}" in 123pdfworld.com...`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not open PDF in 123pdfworld.com.');
+      } finally {
+        setUploadingReaderToDrive(false);
+      }
+      return;
+    }
+
+    // 2. Web / PWA Offline Reader: save latest baked PDF into local IndexedDB and switch directly into the full Web Editor
+    if (!native) {
+      setUploadingReaderToDrive(true);
+      try {
+        const { inspectPdfQuick } = await import('./lib/pdfEngine');
+        const inspected = await inspectPdfQuick(bytes);
+        const now = Date.now();
+        const docId = activeDoc?.id || makeSafeId('doc');
+
+        const updatedDoc: DocFlowDocument = {
+          id: docId,
+          title: cleanTitle.slice(0, 200),
+          folderId: activeDoc?.folderId || '',
+          starred: activeDoc?.starred || false,
+          pageCount: inspected.pageCount || activeDoc?.pageCount || 1,
+          fileSize: bytes.byteLength,
+          ocrText: inspected.extractedText || activeDoc?.ocrText || '',
+          summary: activeDoc?.summary || '',
+          sourceType: activeDoc?.sourceType || 'upload',
+          lastPlatform: 'web',
+          thumbnailDataUrl: inspected.thumbnailDataUrl || activeDoc?.thumbnailDataUrl || '',
+          driveFileId: activeDoc?.driveFileId,
+          driveWebViewLink: activeDoc?.driveWebViewLink,
+          hasCloudBlob: activeDoc?.hasCloudBlob || false,
+          chunkCount: 0,
+          cachedOffline: true,
+          syncState: activeDoc?.driveFileId ? 'synced' : 'local-only',
+          createdAtMs: activeDoc?.createdAtMs || now,
+          updatedAtMs: now,
+        };
+
+        await idbSavePdfBytes(docId, bytes);
+        await idbReplaceAnnotationsForDoc(docId, []);
+        await idbPutDocument(updatedDoc);
+        setActiveDoc(updatedDoc);
+        setActiveBytes(bytes);
+        setActiveAnnotations([]);
+        await refreshLocalLibrary();
+
+        // Open directly in the full 123pdfworld.com Editor
+        setReaderMode(false);
+        setSection('viewer');
+        if (typeof window !== 'undefined') {
+          window.history.pushState({}, '', '/viewer');
+        }
+        showToast(`Opened "${updatedDoc.title}" in 123pdfworld.com Editor`);
+
+        // If already connected to Google Drive & online, sync quietly in the background
+        const existingToken = getDriveAccessToken();
+        if (existingToken && isOnline && !updatedDoc.driveFileId) {
+          void (async () => {
+            try {
+              const folderId = await ensureDocFlowFolder(existingToken);
+              setDriveFolderId(folderId);
+              const uploadedMeta = await uploadNewPdfToGoogleDrive(
+                existingToken,
+                folderId,
+                updatedDoc,
+                bytes,
+              );
+              const syncedDoc: DocFlowDocument = {
+                ...updatedDoc,
+                driveFileId: uploadedMeta.id,
+                driveWebViewLink: uploadedMeta.webViewLink,
+                hasCloudBlob: true,
+                syncState: 'synced',
+              };
+              await idbPutDocument(syncedDoc);
+              setActiveDoc((curr) => (curr?.id === docId ? syncedDoc : curr));
+              await refreshLocalLibrary();
+            } catch {
+              // Background Drive upload is non-blocking
+            }
+          })();
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to open PDF in 123pdfworld.com.');
+      } finally {
+        setUploadingReaderToDrive(false);
+      }
+      return;
+    }
+
+    // 3. Android / legacy native fallback: upload to Google Drive and launch 123pdfworld.com/?driveFileId=... directly
     if (!isOnline) {
-      showToast('You are offline. Reconnect to upload to Google Drive and open in 123pdfworld.com.');
+      showToast('You are offline. Reconnect to upload and open in 123pdfworld.com.');
       return;
     }
 
@@ -789,7 +1089,7 @@ function DocFlowShell() {
         setDriveAccessToken(result.accessToken);
         token = result.accessToken;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Sign in with Google to upload to Drive.');
+        showToast(err instanceof Error ? err.message : 'Sign in with Google to upload to 123pdfworld.com.');
         return;
       } finally {
         setSigningIn(false);
@@ -802,7 +1102,6 @@ function DocFlowShell() {
       const inspected = await inspectPdfQuick(bytes);
       const now = Date.now();
       const docId = activeDoc?.id || makeSafeId('doc');
-      const cleanTitle = (title || activeDoc?.title || 'Document').replace(/\.pdf$/i, '');
 
       const baseDoc: DocFlowDocument = {
         id: docId,
@@ -842,15 +1141,11 @@ function DocFlowShell() {
       setActiveAnnotations([]);
       await refreshLocalLibrary();
 
-      setDriveHandoffInfo({
-        driveFileId: uploadedMeta.id,
-        title: syncedDoc.title,
-        webViewLink: uploadedMeta.webViewLink,
-        docId: syncedDoc.id,
-      });
-      showToast(`Uploaded "${syncedDoc.title}.pdf" to Google Drive`);
+      const targetUrl = `https://123pdfworld.com/?driveFileId=${encodeURIComponent(uploadedMeta.id)}`;
+      await native.openExternal(targetUrl);
+      showToast(`Uploaded "${syncedDoc.title}.pdf" · Opening in 123pdfworld.com`);
     } catch (err) {
-      handleDriveError(err, 'Failed to upload PDF to Google Drive');
+      handleDriveError(err, 'Failed to upload PDF to 123pdfworld.com');
     } finally {
       setUploadingReaderToDrive(false);
     }
@@ -1402,13 +1697,41 @@ function DocFlowShell() {
 
             <button
               type="button"
-              onClick={() => exitReaderModeToStudio()}
-              title="Switch to full 123pdfworld.com Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap"
+              onClick={() => {
+                if (activeDoc && activeBytes) {
+                  if (readerWebHandoffTriggerRef.current) {
+                    readerWebHandoffTriggerRef.current();
+                  } else {
+                    void handleUploadReaderPdfToDrive(activeBytes, activeDoc.title);
+                  }
+                  return;
+                }
+                exitReaderModeToStudio();
+              }}
+              disabled={Boolean(activeDoc && activeBytes && uploadingReaderToDrive)}
+              title={
+                activeDoc && activeBytes
+                  ? 'Directly upload and open this PDF in 123pdfworld.com for full Editing, OCR, Organizing & Conversion'
+                  : 'Switch to full 123pdfworld.com Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)'
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">123pdfworld.com Studio</span>
-              <span className="md:hidden">Full Studio</span>
+              {activeDoc && activeBytes ? (
+                <>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>
+                    {uploadingReaderToDrive
+                      ? 'Opening in 123pdfworld.com...'
+                      : 'Open/Edit in 123pdfworld.com'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">123pdfworld.com Studio</span>
+                  <span className="md:hidden">Full Studio</span>
+                </>
+              )}
             </button>
 
             {!getDocFlowNative()?.isNativeDesktop &&
@@ -1427,12 +1750,18 @@ function DocFlowShell() {
               ) : (
                 <button
                   type="button"
-                  onClick={handleSignIn}
-                  disabled={signingIn || !isOnline}
+                  onClick={handleOpenDriveConnect}
+                  disabled={signingIn || restoringDrive || !isOnline}
                   className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap disabled:opacity-50"
                 >
                   <GoogleDriveLogo className="w-3.5 h-3.5" />
-                  {signingIn ? 'Connecting...' : user ? 'Reconnect Drive' : 'Connect Drive'}
+                  {signingIn
+                    ? 'Connecting...'
+                    : restoringDrive
+                      ? 'Restoring Drive...'
+                      : user
+                        ? 'Reconnect Drive'
+                        : 'Connect Drive'}
                 </button>
               ))}
           </div>
@@ -1477,12 +1806,15 @@ function DocFlowShell() {
                   globalOpenInputRef.current?.click();
                 }}
                 onUploadToDriveAndOpenOnline={handleUploadReaderPdfToDrive}
+                onRegisterWebHandoffTrigger={(fn) => {
+                  readerWebHandoffTriggerRef.current = fn;
+                }}
                 uploadingToDrive={uploadingReaderToDrive}
                 userEmail={user?.email || null}
                 userDisplayName={user?.displayName || null}
                 googleConnected={driveConnected}
                 isOnline={isOnline}
-                onConnectGoogle={handleSignIn}
+                onConnectGoogle={handleOpenDriveConnect}
                 nativeFilePath={activeDoc ? nativeFilePaths[activeDoc.id] || null : null}
                 onUpdateNativeFilePath={(docId, fp) =>
                   setNativeFilePaths((prev) => ({ ...prev, [docId]: fp }))
@@ -1620,6 +1952,17 @@ function DocFlowShell() {
           onConfirm={() => resolveConfirmation(true)}
           onCancel={() => resolveConfirmation(false)}
         />
+
+        <DriveConnectModal
+          open={showDriveConnectModal}
+          isReconnect={Boolean(user)}
+          accountEmail={user?.email || null}
+          keepLoggedIn={keepLoggedIn}
+          busy={signingIn}
+          onToggleKeepLoggedIn={handleToggleKeepLoggedIn}
+          onContinue={(forceChooser) => void executeGoogleDriveSignIn(Boolean(forceChooser))}
+          onClose={() => setShowDriveConnectModal(false)}
+        />
       </div>
     );
   }
@@ -1742,16 +2085,18 @@ function DocFlowShell() {
           ) : (
             <div className="flex items-center gap-2">
               <GoogleSignInButton
-                onClick={handleSignIn}
-                disabled={signingIn}
+                onClick={handleOpenDriveConnect}
+                disabled={signingIn || restoringDrive}
                 compact
                 icon="drive"
                 label={
                   signingIn
                     ? 'Connecting...'
-                    : user
-                      ? 'Reconnect Drive'
-                      : 'Connect Drive'
+                    : restoringDrive
+                      ? 'Restoring Drive...'
+                      : user
+                        ? 'Reconnect Drive'
+                        : 'Connect Drive'
                 }
               />
               {user && (
@@ -1924,11 +2269,11 @@ function DocFlowShell() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleSignIn}
-                  disabled={signingIn}
+                  onClick={handleOpenDriveConnect}
+                  disabled={signingIn || restoringDrive}
                   className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
                 >
-                  {signingIn ? 'Connecting...' : 'Sign in with Google'}
+                  {signingIn ? 'Connecting...' : restoringDrive ? 'Restoring...' : 'Sign in with Google'}
                 </button>
                 <button
                   type="button"
@@ -1958,7 +2303,7 @@ function DocFlowShell() {
               driveFolderUrl={driveFolderUrl}
               hasPendingMetadataSync={hasPendingMetadataSync}
               syncing={syncing}
-              onConnectDrive={handleSignIn}
+              onConnectDrive={handleOpenDriveConnect}
               onSyncNow={handleSyncNow}
               onUploadFiles={handleUploadFiles}
               onImportUrl={handleImportUrl}
@@ -1972,7 +2317,14 @@ function DocFlowShell() {
               onCreateFolder={handleCreateFolder}
               onDeleteFolder={handleDeleteFolder}
               onOpenScanner={() => navigateSection('scanner')}
-              onNavigateSection={navigateSection}
+              onOpenPdfToImage={() => {
+                setAiStudioMode('pdf-to-image');
+                navigateSection('ai-studio');
+              }}
+              onNavigateSection={(next) => {
+                if (next === 'ai-studio') setAiStudioMode('ocr-office');
+                navigateSection(next);
+              }}
               onNavigateLegal={navigateLegal}
             />
           )}
@@ -1990,7 +2342,7 @@ function DocFlowShell() {
                 userDisplayName={user?.displayName || null}
                 googleConnected={driveConnected}
                 isOnline={isOnline}
-                onConnectGoogle={handleSignIn}
+                onConnectGoogle={handleOpenDriveConnect}
                 onReadingAloudChange={setIsReadingAloudActive}
               />
             </Suspense>
@@ -2011,7 +2363,7 @@ function DocFlowShell() {
                 userEmail={user?.email || null}
                 googleConnected={driveConnected}
                 isOnline={isOnline}
-                onConnectGoogle={handleSignIn}
+                onConnectGoogle={handleOpenDriveConnect}
               />
             </Suspense>
           )}
@@ -2040,12 +2392,14 @@ function DocFlowShell() {
                 documents={documents}
                 activeDoc={activeDoc}
                 activeBytes={activeBytes}
+                initialMode={aiStudioMode}
                 onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'ai-studio')}
+                onUploadFiles={handleUploadFiles}
                 onUpdateOcrAndSummary={handleUpdateOcrAndSummary}
                 userEmail={user?.email || null}
                 googleConnected={driveConnected}
                 isOnline={isOnline}
-                onConnectGoogle={handleSignIn}
+                onConnectGoogle={handleOpenDriveConnect}
               />
             </Suspense>
           )}
@@ -2101,7 +2455,9 @@ function DocFlowShell() {
             currentDeviceId={currentDeviceId}
             isOnline={isOnline}
             syncing={syncing}
-            onSignIn={handleSignIn}
+            keepLoggedIn={keepLoggedIn}
+            onToggleKeepLoggedIn={handleToggleKeepLoggedIn}
+            onSignIn={() => void executeGoogleDriveSignIn(false)}
             onSyncNow={handleSyncNow}
             onRemoveDevice={handleRemoveDevice}
           />
@@ -2113,6 +2469,17 @@ function DocFlowShell() {
         busy={syncing}
         onConfirm={() => resolveConfirmation(true)}
         onCancel={() => resolveConfirmation(false)}
+      />
+
+      <DriveConnectModal
+        open={showDriveConnectModal}
+        isReconnect={Boolean(user)}
+        accountEmail={user?.email || null}
+        keepLoggedIn={keepLoggedIn}
+        busy={signingIn}
+        onToggleKeepLoggedIn={handleToggleKeepLoggedIn}
+        onContinue={(forceChooser) => void executeGoogleDriveSignIn(Boolean(forceChooser))}
+        onClose={() => setShowDriveConnectModal(false)}
       />
     </div>
   );
