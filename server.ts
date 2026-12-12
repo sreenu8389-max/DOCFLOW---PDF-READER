@@ -274,6 +274,19 @@ async function startServer() {
     serveStaticLegalHtml('terms-and-conditions.html'),
   );
 
+  // Serve /app-ads.txt and /ads.txt directly as plain UTF-8 text (200 OK) for Google AdMob & AdSense crawlers
+  const serveStaticPlainTxt = (filename: 'app-ads.txt' | 'ads.txt') => (_req: Request, res: Response) => {
+    const filePath =
+      process.env.NODE_ENV === 'production'
+        ? path.resolve(__dirname, 'dist', filename)
+        : path.resolve(__dirname, 'public', filename);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(filePath);
+  };
+  app.get('/app-ads.txt', serveStaticPlainTxt('app-ads.txt'));
+  app.get('/ads.txt', serveStaticPlainTxt('ads.txt'));
+
   // Download pre-built Firebase Hosting ZIP (contains dist/, firebase.json, .firebaserc)
   // Supports 8 MB chunked streaming so >32 MB bundles (with all Indian OCR + TTS models) never hit Cloud Run's 32 MB response cap.
   const HOSTING_ZIP_CHUNK_BYTES = 8 * 1024 * 1024;

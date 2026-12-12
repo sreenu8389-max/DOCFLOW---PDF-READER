@@ -67,6 +67,7 @@ import type {
   StampLabel,
 } from '../types/docflow';
 import { getDocFlowNative } from '../types/docflowNative';
+import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 import {
   computeDifferentialEdit,
   destroyPdfProxy,
@@ -381,9 +382,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         ? twoPageSpread
           ? Math.max(300, (containerWidth - 72) / 2)
           : Math.max(280, containerWidth - 32)
-        : 680;
-    const baseScale = Math.min(1.15, usable / 595.28) * (zoomPct / 100);
-    return { w: Math.floor(595.28 * baseScale), h: Math.floor(841.89 * baseScale) };
+        : 760;
+    const baseScale = Math.min(1.45, usable / 595.28) * (zoomPct / 100);
+    return { w: Math.round(595.28 * baseScale), h: Math.round(841.89 * baseScale) };
   });
   const [dragBox, setDragBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [freehandPts, setFreehandPts] = useState<Point2D[] | null>(null);
@@ -459,20 +460,22 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         ? twoPageSpread
           ? Math.max(300, (containerWidth - 72) / 2)
           : Math.max(280, containerWidth - 32)
-        : 720;
-    const baseFitScale = Math.min(1.15, usableWidth / Math.max(1, pdfPageSizePt.w));
+        : 760;
+    const baseFitScale = Math.min(1.45, usableWidth / Math.max(1, pdfPageSizePt.w));
     const scale = baseFitScale * (zoomPct / 100);
     setPageSize({
-      w: Math.floor(pdfPageSizePt.w * scale),
-      h: Math.floor(pdfPageSizePt.h * scale),
+      w: Math.round(pdfPageSizePt.w * scale),
+      h: Math.round(pdfPageSizePt.h * scale),
     });
   }, [isNearViewport, containerWidth, twoPageSpread, zoomPct, pdfPageSizePt]);
 
-  // Render PDF page adaptively (only when near viewport) & extract native text regions on demand
+  // Render PDF page with native-reader HiDPI vector supersampling into an offscreen buffer,
+  // then atomically swap onto the GPU-accelerated display canvas (zero white-flash on zoom).
   useEffect(() => {
     if (!isNearViewport) return;
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+    const isRapidZoom = hasRenderedCanvas;
 
     const render = async () => {
       try {
@@ -487,29 +490,69 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             ? twoPageSpread
               ? Math.max(300, (containerWidth - 72) / 2)
               : Math.max(280, containerWidth - 32)
-            : 720;
-        const baseFitScale = Math.min(1.15, usableWidth / Math.max(1, vp1.width));
+            : 760;
+        const baseFitScale = Math.min(1.45, usableWidth / Math.max(1, vp1.width));
         const scale = baseFitScale * (zoomPct / 100);
         const vp = page.getViewport({ scale, rotation: effectiveRot });
         if (cancelled) return;
-        setPageSize({ w: Math.floor(vp.width), h: Math.floor(vp.height) });
+
+        const cssW = Math.max(1, Math.round(vp.width));
+        const cssH = Math.max(1, Math.round(vp.height));
+        setPageSize({ w: cssW, h: cssH });
 
         const canvas = canvasRef.current;
         if (!canvas) return;
-        // Cap DPR to 1.5 on phones/Android and 1.75 on desktop for sharp text at ~45% lower raster cost
-        const maxDpr = typeof window !== 'undefined' && window.innerWidth < 640 ? 1.5 : 1.75;
-        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-        canvas.width = Math.max(1, Math.floor(vp.width * dpr));
-        canvas.height = Math.max(1, Math.floor(vp.height * dpr));
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, vp.width, vp.height);
 
-        renderTask = page.render({ canvasContext: ctx, viewport: vp, canvas });
+        // Native-reader crispness: supersample at least 2.0x on standard monitors and up to 3.0x
+        // on Retina/Android HiDPI displays, bounded cleanly by memory-safe canvas dimensions.
+        const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+        const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 640;
+        const desiredScale = Math.min(Math.max(rawDpr, 2), 3);
+        const maxSide = isSmallScreen ? 4096 : 6144;
+        const maxPixels = isSmallScreen ? 14_000_000 : 28_000_000;
+        const sideCap = Math.min(maxSide / cssW, maxSide / cssH);
+        const areaCap = Math.sqrt(maxPixels / (cssW * cssH));
+        const outputScale = Math.max(1, Math.min(desiredScale, sideCap, areaCap));
+
+        const pixelW = Math.max(1, Math.floor(vp.width * outputScale));
+        const pixelH = Math.max(1, Math.floor(vp.height * outputScale));
+
+        // Render to an offscreen buffer first so zooming never flashes blank white
+        const buffer = document.createElement('canvas');
+        buffer.width = pixelW;
+        buffer.height = pixelH;
+        const bufCtx = buffer.getContext('2d', { alpha: false });
+        if (!bufCtx) return;
+
+        bufCtx.fillStyle = '#FFFFFF';
+        bufCtx.fillRect(0, 0, pixelW, pixelH);
+        bufCtx.imageSmoothingEnabled = true;
+        bufCtx.imageSmoothingQuality = 'high';
+
+        const renderTransform =
+          outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
+
+        renderTask = page.render({
+          canvasContext: bufCtx,
+          viewport: vp,
+          transform: renderTransform,
+          intent: 'display',
+          canvas: buffer,
+        });
         await renderTask.promise;
         if (cancelled) return;
+
+        // Atomically blit the crisp rendered page onto the GPU-accelerated visible canvas
+        if (canvas.width !== pixelW || canvas.height !== pixelH) {
+          canvas.width = pixelW;
+          canvas.height = pixelH;
+        }
+        const displayCtx = canvas.getContext('2d', { alpha: false });
+        if (displayCtx) {
+          displayCtx.imageSmoothingEnabled = true;
+          displayCtx.imageSmoothingQuality = 'high';
+          displayCtx.drawImage(buffer, 0, 0);
+        }
         setHasRenderedCanvas(true);
 
         // Extract exact native text regions on-demand once per visible page
@@ -519,7 +562,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
           const { regions: extracted } = await extractPageTextRegions(page, pageNumber);
           if (cancelled) return;
           if (extracted.length > 0) {
-            const sampled = sampleRegionColorsFromCanvas(canvas, extracted);
+            const sampled = sampleRegionColorsFromCanvas(buffer, extracted);
             sampledOnceRef.current = `${pageNumber}_${sampled.length}_${sampled[0]?.id || ''}`;
             onPageRegionsExtracted(pageNumber, sampled);
             return;
@@ -530,7 +573,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         const sig = `${pageNumber}_${currentRegions.length}_${currentRegions[0]?.id || ''}`;
         if (currentRegions.length > 0 && sampledOnceRef.current !== sig) {
           sampledOnceRef.current = sig;
-          const sampled = sampleRegionColorsFromCanvas(canvas, currentRegions);
+          const sampled = sampleRegionColorsFromCanvas(buffer, currentRegions);
           onPageColorsSampled(pageNumber, sampled);
         }
       } catch (err) {
@@ -540,9 +583,15 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         }
       }
     };
-    render();
+
+    // Tiny debounce only on rapid zoom/resize updates so continuous pinch/wheel stays silky smooth
+    const timer = isRapidZoom ? window.setTimeout(() => void render(), 45) : null;
+    if (!isRapidZoom) {
+      void render();
+    }
     return () => {
       cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
       try {
         renderTask?.cancel();
       } catch {
@@ -2018,7 +2067,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const pageTextCacheRef = useRef<Record<number, string>>({});
   const pageSpeechChunksCacheRef = useRef<Record<number, SpeechChunkItem[]>>({});
 
-  // Multi-language Read Aloud (Telugu, Hindi, Tamil, English — Online & Offline) + Automatic Live Word Highlighting
+  // Multi-language Read Aloud (English + all 22 Scheduled Indian Languages offline & all World Languages online AI) + Live Highlighting
   const [showReadAloudBar, setShowReadAloudBar] = useState(() => isMobileReader);
   const [speechRate, setSpeechRate] = useState<number>(() => getSavedSpeechRate());
   const [speechLang, setSpeechLang] = useState<SpeechLangCode>(() => getSavedSpeechLang());
@@ -2192,6 +2241,62 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     ro.observe(el);
     return () => ro.disconnect();
   }, [pdfDoc, showThumbs]);
+
+  // Native-reader smooth Ctrl/Cmd+Wheel zoom (Desktop/Web) & 2-finger Pinch-to-Zoom (Android/Touch)
+  const zoomPctRef = useRef(zoomPct);
+  zoomPctRef.current = zoomPct;
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 15 : -15;
+      setZoomPct((prev) => Math.max(50, Math.min(500, Math.round((prev + delta) / 5) * 5)));
+    };
+
+    let pinchStartDist = 0;
+    let pinchStartZoom = 100;
+    const getTouchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        pinchStartDist = getTouchDist(e.touches[0], e.touches[1]);
+        pinchStartZoom = zoomPctRef.current;
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDist > 10) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const nextZoom = Math.max(
+          50,
+          Math.min(500, Math.round(((pinchStartZoom * dist) / pinchStartDist) / 5) * 5),
+        );
+        if (Math.abs(nextZoom - zoomPctRef.current) >= 5) {
+          setZoomPct(nextZoom);
+        }
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [pdfDoc]);
 
   useEffect(() => {
     setUndoStack([]);
@@ -3740,16 +3845,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       {/* Compact Mobile Reader Header (shown when idle on mobile; completely collapsed while reading aloud so ONLY Read Aloud bar + Document remain visible) */}
       {isMobileReader && !isReadingAloud && (
         <div className="bg-slate-900 text-white border-b border-slate-800 px-2 py-1.5 flex items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={onBackToLibrary}
-              title="Back to Reader Home"
-              className="p-1.5 rounded-md text-slate-200 hover:bg-slate-800 shrink-0"
+              title="Back to 123PDFWORLD Reader Home"
+              className="inline-flex items-center gap-1 p-1 rounded-md text-slate-200 hover:bg-slate-800 shrink-0"
             >
               <ChevronLeft className="w-4 h-4" />
+              <span className="w-6 h-6 rounded-md bg-white p-0.5 flex items-center justify-center overflow-hidden shadow-xs">
+                <img
+                  src={logo123PdfWorld}
+                  alt="123PDFWORLD"
+                  className="w-full h-full object-contain"
+                  draggable={false}
+                />
+              </span>
             </button>
-            <span className="text-xs font-semibold text-white truncate max-w-[115px]">
+            <span className="text-xs font-semibold text-white truncate max-w-[96px]">
               {docItem.title}
             </span>
           </div>
@@ -3779,6 +3892,34 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center bg-slate-800 rounded-md">
+              <button
+                type="button"
+                onClick={() => setZoomPct((z) => Math.max(50, z - 25))}
+                disabled={zoomPct <= 50}
+                title="Zoom out"
+                className="p-1 text-slate-200 disabled:opacity-35"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomPct(100)}
+                title="Reset zoom to 100%"
+                className="px-1 text-[10px] font-mono tabular-nums text-slate-100"
+              >
+                {zoomPct}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomPct((z) => Math.min(500, z + 25))}
+                disabled={zoomPct >= 500}
+                title="Zoom in"
+                className="p-1 text-slate-200 disabled:opacity-35"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setShowReadAloudBar((v) => !v)}
@@ -3812,6 +3953,21 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       {!collapseTopMenus && (
       <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
+          {isReader && (
+            <button
+              type="button"
+              onClick={onBackToLibrary}
+              title="123PDFWORLD Reader Home"
+              className="md:hidden w-7 h-7 rounded-lg bg-white ring-1 ring-slate-200 p-0.5 flex items-center justify-center overflow-hidden shrink-0"
+            >
+              <img
+                src={logo123PdfWorld}
+                alt="123PDFWORLD"
+                className="w-full h-full object-contain"
+                draggable={false}
+              />
+            </button>
+          )}
           {isReader && onOpenLocalFile ? (
             <>
               <button
@@ -3912,20 +4068,35 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50">
             <button
               type="button"
-              onClick={() => setZoomPct((z) => Math.max(50, z - 25))}
+              onClick={() => setZoomPct((z) => Math.max(50, z <= 200 ? z - 25 : z - 50))}
               disabled={zoomPct <= 50}
               className="p-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-35"
-              title="Zoom out"
+              title="Zoom out (Ctrl + Scroll)"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
-            <span className="px-2 text-xs font-mono tabular-nums text-slate-700">{zoomPct}%</span>
+            <select
+              value={zoomPct}
+              onChange={(e) => setZoomPct(Number(e.target.value))}
+              aria-label="Zoom level"
+              title="Select zoom percentage (50%–500%)"
+              className="px-1 py-1 text-xs font-mono tabular-nums text-slate-700 bg-transparent outline-none cursor-pointer"
+            >
+              {![50, 75, 100, 125, 150, 200, 250, 300, 400, 500].includes(zoomPct) && (
+                <option value={zoomPct}>{zoomPct}%</option>
+              )}
+              {[50, 75, 100, 125, 150, 200, 250, 300, 400, 500].map((pct) => (
+                <option key={pct} value={pct}>
+                  {pct}%
+                </option>
+              ))}
+            </select>
             <button
               type="button"
-              onClick={() => setZoomPct((z) => Math.min(300, z + 25))}
-              disabled={zoomPct >= 300}
+              onClick={() => setZoomPct((z) => Math.min(500, z < 200 ? z + 25 : z + 50))}
+              disabled={zoomPct >= 500}
               className="p-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-35"
-              title="Zoom in"
+              title="Zoom in (Ctrl + Scroll)"
             >
               <ZoomIn className="w-4 h-4" />
             </button>
@@ -3997,7 +4168,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             title={
               isReadingAloud
                 ? 'Stop reading aloud'
-                : 'Read current page aloud (English, Telugu, Hindi, Tamil + speed controls)'
+                : 'Read current page aloud (English & all 22 Indian languages offline + all World languages online AI)'
             }
             className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium ${
               isReadingAloud || showReadAloudBar
@@ -4114,7 +4285,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Multi-Language Read Aloud Bar (Telugu, Hindi, Tamil, English + Voice, Speed & Live Highlighter Controls) */}
+      {/* Multi-Language Read Aloud Bar (English & all 22 Indian languages offline + World AI online) */}
       {showReadAloudBar && (
         <div
           className={`bg-blue-50/90 border-b border-blue-200 flex flex-wrap items-center justify-between text-xs ${
@@ -4282,12 +4453,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               </select>
             )}
 
-            {/* OCR Read button for scanned / legacy-font Telugu, Hindi, Tamil PDFs */}
+            {/* OCR Read button for scanned / legacy-font Indian & World language PDFs */}
             <button
               type="button"
               onClick={() => void startReadingCurrentPage({ forceOcr: true })}
               disabled={speechOcrBusy}
-              title="Run offline OCR on this page to read scanned or legacy-font Telugu, Hindi, or Tamil PDFs"
+              title="Run OCR on this page to read scanned or legacy-font PDFs across English & all 22 Indian languages offline (plus World AI online)"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 font-medium disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -5268,7 +5439,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             className={`mx-auto ${
               twoPageSpread
                 ? 'grid grid-cols-1 xl:grid-cols-2 gap-6 justify-items-center max-w-[1600px]'
-                : 'flex flex-col items-center gap-6'
+                : 'w-fit min-w-full flex flex-col items-center gap-6'
             }`}
           >
             {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => {

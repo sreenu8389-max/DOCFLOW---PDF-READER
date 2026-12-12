@@ -31,6 +31,7 @@ export default defineConfig(() => {
           'privacy-policy.html',
           'terms-and-conditions.html',
           'ads.txt',
+          'app-ads.txt',
         ],
         manifest: {
           id: '/',
@@ -136,6 +137,7 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/ads\.txt$/,
+            /^\/app-ads\.txt$/,
             /^\/robots\.txt$/,
             /^\/sitemap(\.xml)?\/?$/,
             /^\/privacy-policy(\/|\.html)?$/,
@@ -151,6 +153,20 @@ export default defineConfig(() => {
                 cacheName: 'docflow-fast-ocr-cache',
                 expiration: {
                   maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/raw\.githubusercontent\.com\/tesseract-ocr\/tessdata_fast\/main\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'docflow-github-tessdata-cache',
+                expiration: {
+                  maxEntries: 60,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

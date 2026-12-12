@@ -1,4 +1,5 @@
 import React from 'react';
+import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 
 interface DocFlowLogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -24,7 +25,7 @@ export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
         }`}
       >
         <img
-          src="./logo-123pdfworld.png"
+          src={logo123PdfWorld}
           alt="123PDFWORLD"
           className="w-full h-full object-contain"
           draggable={false}

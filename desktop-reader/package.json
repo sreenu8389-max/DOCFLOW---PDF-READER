@@ -1,8 +1,8 @@
 {
   "name": "docflow-pdf-reader-desktop",
   "productName": "123PDFWORLD Reader",
-  "version": "1.1.5",
-  "description": "Standalone offline PDF reader with view, highlight, 128-bit password lock, eSign, X.509 certificate signing, automatic USB DSC token detection, and Google Drive handoff to 123pdfworld.com.",
+  "version": "1.2.0",
+  "description": "Standalone offline PDF reader with crisp HiDPI zoom (up to 500%), offline OCR & Read Aloud for English and all 22 Indian languages, highlights, 128-bit password lock, eSign, X.509 & USB DSC token signing, and handoff to 123pdfworld.com.",
   "author": "123pdfworld.com <ceo@123pdfworld.com>",
   "homepage": "https://123pdfworld.com",
   "license": "MIT",
@@ -97,7 +97,7 @@
           "arch": ["x64"]
         }
       ],
-      "icon": "build/icons",
+      "icon": "build/icon.png",
       "category": "Office;Viewer;",
       "mimeTypes": ["application/pdf"]
     },

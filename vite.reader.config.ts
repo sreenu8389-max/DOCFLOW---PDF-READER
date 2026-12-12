@@ -93,13 +93,16 @@ export default defineConfig(() => {
             fs.copyFileSync(legacyWorkerSrc, path.join(outDir, 'pdf.worker.min.mjs'));
           }
 
-          // Always ensure desktop-reader/build/ contains required Windows & Linux installer icons
+          // Always ensure desktop-reader/build/ and build/icons/ contain required Windows & Linux installer icons
           const desktopBuildDir = path.resolve(rootDir, 'desktop-reader/build');
-          fs.mkdirSync(desktopBuildDir, { recursive: true });
+          const desktopIconsDir = path.join(desktopBuildDir, 'icons');
+          fs.mkdirSync(desktopIconsDir, { recursive: true });
           const iconCopies: Array<[string, string]> = [
             ['public/docflow-app.ico', 'icon.ico'],
             ['public/pdf-file-icon.ico', 'pdf-file-icon.ico'],
             ['public/pwa-512x512.png', 'icon.png'],
+            ['public/pwa-512x512.png', 'icons/512x512.png'],
+            ['public/pwa-192x192.png', 'icons/192x192.png'],
           ];
           for (const [srcRel, destName] of iconCopies) {
             const srcAbs = path.resolve(rootDir, srcRel);
@@ -113,12 +116,13 @@ export default defineConfig(() => {
             '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "123pdfworld.com"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://123pdfworld.com"\n!macroend\n',
           );
 
-          // Keep offline OCR traineddata (ocr/) and offline Indic TTS WASM (tts/) so standalone
-          // desktop & Android readers read native and scanned Telugu/Hindi/Tamil PDFs 100% offline.
+          // Keep all 16 offline Indian OCR traineddata models (ocr/) and offline Indic TTS WASM (tts/)
+          // so standalone desktop & Android readers support English + all 22 Indian languages 100% offline.
           // Only prune web-only SEO/ads assets.
           for (const rel of [
             'og-card.jpg',
             'ads.txt',
+            'app-ads.txt',
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',

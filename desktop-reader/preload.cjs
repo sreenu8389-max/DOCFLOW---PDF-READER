@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld('docflowNative', {
   /** Manually check for Windows/Linux desktop reader updates */
   checkForUpdates: () => ipcRenderer.invoke('docflow:checkForUpdates'),
 
-  /** Native offline OS speech synthesis fallback (Telugu, Hindi, Tamil, English) */
+  /** Native offline OS speech synthesis fallback (English + all 22 Indian languages) */
   speakText: (payload) => ipcRenderer.invoke('docflow:speakText', payload),
   stopSpeak: () => ipcRenderer.invoke('docflow:stopSpeak'),
 

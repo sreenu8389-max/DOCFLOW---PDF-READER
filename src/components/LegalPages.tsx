@@ -87,7 +87,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 <strong className="text-slate-900">Effective Date:</strong> December 5, 2026
               </span>
               <span>
-                <strong className="text-slate-900">Last Updated:</strong> December 10, 2026
+                <strong className="text-slate-900">Last Updated:</strong> December 11, 2026
               </span>
             </div>
           </div>
@@ -104,6 +104,8 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
             >
               https://123pdfworld.com
             </a>
+            ) and our Android mobile game <strong>JiggyBoard</strong> (
+            <code className="font-mono text-xs bg-white/80 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>
             ), operated by <strong>123pdfworld.com</strong>, HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India. Contact:{' '}
             <a
               href="mailto:ceo@123pdfworld.com"
@@ -119,7 +121,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-2">
                 <h2 className="font-display text-lg font-bold text-slate-900">1. Introduction &amp; Scope</h2>
                 <p>
-                  <strong>123PDFWORLD</strong> (<a href="https://123pdfworld.com/" className="text-[#2563EB] underline underline-offset-2">https://123pdfworld.com</a>) is a privacy-first PDF editor, document scanner, organizer, OCR engine, voice reader, and format converter. Most PDF tools run entirely on your device without an account or server uploads. This Privacy Policy details what personal information and Google user data 123PDFWORLD collects or accesses, how it is used, protected, retained, and how you can delete it or revoke access anytime.
+                  <strong>123PDFWORLD</strong> (<a href="https://123pdfworld.com/" className="text-[#2563EB] underline underline-offset-2">https://123pdfworld.com</a>) is a privacy-first PDF editor, document scanner, organizer, OCR engine, voice reader, and format converter. This Privacy Policy also applies to our Android mobile game <strong>JiggyBoard</strong> (<code className="font-mono text-xs bg-slate-100 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>) published on Google Play. Most PDF tools and game features run entirely on your device without an account or server uploads. This Privacy Policy details what information and Google user data our apps collect or access, how third-party ads (Google AdSense and Google AdMob) operate, how data is protected and retained, and how you can delete it or opt out anytime.
                 </p>
               </section>
 
@@ -257,9 +259,19 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               </section>
 
               <section className="space-y-2">
-                <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, Local Storage &amp; Google AdSense</h2>
+                <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, Local Storage, Google AdSense &amp; Android Game (Google AdMob)</h2>
                 <p>
-                  123PDFWORLD uses IndexedDB, PWA Cache Storage, and <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality and sign-in preferences. To keep 123PDFWORLD free, Google AdSense displays advertisements when online using advertising cookies strictly isolated from Google Drive data. You may opt out of personalized ads at{' '}
+                  123PDFWORLD uses IndexedDB, PWA Cache Storage, and <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality and sign-in preferences. To keep 123PDFWORLD free, Google AdSense displays advertisements when online using advertising cookies strictly isolated from Google Drive data.
+                </p>
+                <p>
+                  <strong>Android Game (JiggyBoard &mdash; <code className="font-mono text-xs bg-slate-100 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>) &amp; Google AdMob:</strong> JiggyBoard does not require an account or login; gameplay progress, scores, and settings are stored strictly locally on your Android device (and can be cleared anytime via Android App Info &rarr; Clear storage or uninstalling). To keep the game free, JiggyBoard integrates the <strong>Google Mobile Ads (AdMob) SDK</strong> (publisher <code className="font-mono text-xs bg-slate-100 rounded px-1">pub-6143720767085940</code>, verified at{' '}
+                  <a href="/app-ads.txt" className="text-[#2563EB] underline underline-offset-2">
+                    123pdfworld.com/app-ads.txt
+                  </a>
+                  ) to show interstitial and other ads. Google AdMob may automatically collect technical information such as your Android Advertising ID (AAID), IP address (coarse region), device/OS info, ad interaction metrics, and crash/diagnostic telemetry to deliver ads and prevent fraud.
+                </p>
+                <p>
+                  You can reset or delete your Android Advertising ID or opt out of personalized ads on Android via <em>Settings &rarr; Google &rarr; Ads</em>, or on the web at{' '}
                   <a
                     href="https://www.google.com/settings/ads"
                     target="_blank"
@@ -277,6 +289,15 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                   >
                     aboutads.info
                   </a>
+                  , and review{' '}
+                  <a
+                    href="https://policies.google.com/technologies/partner-sites"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#2563EB] underline underline-offset-2"
+                  >
+                    Google&rsquo;s Partner Sites &amp; Apps Privacy Policy
+                  </a>
                   .
                 </p>
               </section>
@@ -284,7 +305,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section className="space-y-2">
                 <h2 className="font-display text-lg font-bold text-slate-900">10. Your Privacy Rights, Children&rsquo;s Privacy &amp; Contact Us</h2>
                 <p>
-                  Depending on your jurisdiction (GDPR, CCPA/CPRA, India DPDP Act 2023), you have rights to access, export, correct, delete your data, and withdraw consent for Google Drive integration at any time. 123PDFWORLD is not directed to children under 13 and does not knowingly collect their personal data. For any privacy inquiry, contact <strong>123pdfworld.com</strong> at{' '}
+                  Depending on your jurisdiction (GDPR, CCPA/CPRA, India DPDP Act 2023), you have rights to access, export, correct, delete your data, and withdraw consent for Google Drive integration or personalized ads at any time. Neither 123PDFWORLD nor JiggyBoard is directed to children under 13 and we do not knowingly collect their personal data. For any privacy inquiry, contact <strong>123pdfworld.com</strong> at{' '}
                   <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">
                     ceo@123pdfworld.com
                   </a>{' '}

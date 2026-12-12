@@ -21,6 +21,7 @@ import type { DocFlowDocument } from '../types/docflow';
 import { getDocFlowNative } from '../types/docflowNative';
 import { useUsbTokenAutoDetect } from '../lib/usbTokenBridge';
 import { downloadLatestReaderAsset } from './DownloadReaderButton';
+import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 
 interface StandaloneReaderHomeProps {
   documents: DocFlowDocument[];
@@ -83,7 +84,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
         >
           <div className="w-16 h-16 rounded-2xl bg-white ring-1 ring-slate-200 p-1.5 flex items-center justify-center mx-auto shadow-md shadow-blue-600/10 mb-4 overflow-hidden">
             <img
-              src="./logo-123pdfworld.png"
+              src={logo123PdfWorld}
               alt="123PDFWORLD"
               className="w-full h-full object-contain"
               draggable={false}
@@ -93,8 +94,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
             123PDFWORLD Offline PDF Reader
           </h1>
           <p className="text-sm text-slate-600 max-w-xl mx-auto mt-2">
-            Lightweight standalone reader for local PDFs — view, highlight, lock with 128-bit password,
-            and sign using handwritten eSign, X.509 certificates, or auto-detected USB DSC tokens 100% offline.
+            Lightweight standalone reader for local PDFs — crisp HiDPI zoom (up to 500%), offline OCR &amp; Read Aloud across English and all 22 Indian languages, highlights, 128-bit password lock, and eSign / USB DSC token signing 100% offline.
           </p>
 
           {(tokenCertCount > 0 || connectedUsbCount > 0) && (
@@ -187,8 +187,8 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
             {
               icon: Highlighter,
               iconClass: 'bg-amber-100 text-amber-700',
-              title: 'View & Highlight',
-              desc: 'Continuous zoom, thumbnails, paper/sepia/night tints, print & multi-color highlights.',
+              title: 'Crisp View, OCR & Read Aloud',
+              desc: 'HiDPI zoom up to 500%, pinch/wheel zoom, offline OCR & Read Aloud for all 22 Indian languages, tints & highlights.',
             },
             {
               icon: Lock,

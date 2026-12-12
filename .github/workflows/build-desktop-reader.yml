@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.1.5). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.0). Leave empty for artifacts only.'
         required: false
-        default: '1.1.5'
+        default: '1.2.0'
         type: string
   push:
     tags:
@@ -53,6 +53,30 @@ jobs:
 
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Ensure all 16 Indian offline OCR language packs (22 Indian languages + English)
+        shell: pwsh
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const zlib = require('zlib');
+            const langs = ['eng','hin','tel','tam','kan','mal','ben','mar','guj','pan','ori','asm','urd','san','nep','snd'];
+            const dir = path.resolve('public/ocr');
+            fs.mkdirSync(dir, { recursive: true });
+            (async () => {
+              for (const lang of langs) {
+                const dest = path.join(dir, lang + '.traineddata.gz');
+                if (fs.existsSync(dest) && fs.statSync(dest).size > 50000) continue;
+                const url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/' + lang + '.traineddata';
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('Failed to fetch ' + url + ' (' + res.status + ')');
+                const buf = Buffer.from(await res.arrayBuffer());
+                fs.writeFileSync(dest, zlib.gzipSync(buf, { level: 9 }));
+                console.log('Bundled offline OCR model:', lang, dest);
+              }
+            })().catch((e) => { console.error(e); process.exit(1); });
+          "
 
       - name: Build lightweight offline Reader renderer bundle
         run: npm run build:reader
@@ -114,6 +138,30 @@ jobs:
 
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Ensure all 16 Indian offline OCR language packs (22 Indian languages + English)
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const zlib = require('zlib');
+            const langs = ['eng','hin','tel','tam','kan','mal','ben','mar','guj','pan','ori','asm','urd','san','nep','snd'];
+            const dir = path.resolve('public/ocr');
+            fs.mkdirSync(dir, { recursive: true });
+            (async () => {
+              for (const lang of langs) {
+                const dest = path.join(dir, lang + '.traineddata.gz');
+                if (fs.existsSync(dest) && fs.statSync(dest).size > 50000) continue;
+                const url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/' + lang + '.traineddata';
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('Failed to fetch ' + url + ' (' + res.status + ')');
+                const buf = Buffer.from(await res.arrayBuffer());
+                fs.writeFileSync(dest, zlib.gzipSync(buf, { level: 9 }));
+                console.log('Bundled offline OCR model:', lang, dest);
+              }
+            })().catch((e) => { console.error(e); process.exit(1); });
+          "
 
       - name: Build lightweight offline Reader renderer bundle
         run: npm run build:reader
@@ -179,6 +227,30 @@ jobs:
 
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Ensure all 16 Indian offline OCR language packs (22 Indian languages + English)
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const zlib = require('zlib');
+            const langs = ['eng','hin','tel','tam','kan','mal','ben','mar','guj','pan','ori','asm','urd','san','nep','snd'];
+            const dir = path.resolve('public/ocr');
+            fs.mkdirSync(dir, { recursive: true });
+            (async () => {
+              for (const lang of langs) {
+                const dest = path.join(dir, lang + '.traineddata.gz');
+                if (fs.existsSync(dest) && fs.statSync(dest).size > 50000) continue;
+                const url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/' + lang + '.traineddata';
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('Failed to fetch ' + url + ' (' + res.status + ')');
+                const buf = Buffer.from(await res.arrayBuffer());
+                fs.writeFileSync(dest, zlib.gzipSync(buf, { level: 9 }));
+                console.log('Bundled offline OCR model:', lang, dest);
+              }
+            })().catch((e) => { console.error(e); process.exit(1); });
+          "
 
       - name: Build offline Reader renderer & sync into Android assets
         run: npm run build:reader

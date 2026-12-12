@@ -88,19 +88,70 @@ function supportsWasmSimd(): boolean {
   return cachedSimdSupport;
 }
 
+const GITHUB_TESSDATA_FAST_BASE =
+  'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main';
+
+const localModelAvailabilityCache = new Map<string, boolean>();
+
 /**
- * Loads a fast, 100% local, offline-capable Google Tesseract LSTM worker backed by bundled
- * SIMD-accelerated WASM (`/ocr/tesseract-core-simd-lstm.wasm.js` with automatic fallback)
- * and bundled Indian language models `/ocr/{eng,hin,tel,tam,kan,mal,ben,mar,guj,pan,ori,asm,urd,san,nep,snd}.traineddata.gz`.
- * When online and a world language is selected, loads fast world models from Tesseract tessdata_fast CDN.
+ * Checks whether all requested Tesseract `.traineddata.gz` files are locally hosted in `/ocr/`.
+ * Native Desktop & Android offline Readers always bundle all 16 Indian models locally;
+ * slim Firebase Hosting web builds omit `.traineddata.gz` to stay well under 32 MB and
+ * automatically stream & PWA-cache them directly from GitHub `tesseract-ocr/tessdata_fast`.
+ */
+async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Promise<boolean> {
+  if (typeof window === 'undefined') return true;
+  const nativeBridge = (window as unknown as { docflowNative?: { isNativeDesktop?: boolean } })
+    .docflowNative;
+  if (nativeBridge?.isNativeDesktop || window.location.protocol === 'file:') {
+    return true;
+  }
+  const codes = tessCode
+    .split('+')
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (codes.length === 0) return false;
+
+  for (const code of codes) {
+    const cacheKey = `${ocrBase}/${code}`;
+    if (localModelAvailabilityCache.has(cacheKey)) {
+      if (!localModelAvailabilityCache.get(cacheKey)) return false;
+      continue;
+    }
+    try {
+      const res = await fetch(`${ocrBase}/${code}.traineddata.gz`, {
+        method: 'HEAD',
+        cache: 'force-cache',
+      });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      // Firebase Hosting SPA fallback rewrites missing files to index.html (200 text/html)
+      const ok = res.ok && !ct.includes('text/html');
+      localModelAvailabilityCache.set(cacheKey, ok);
+      if (!ok) return false;
+    } catch {
+      localModelAvailabilityCache.set(cacheKey, false);
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Loads a fast, offline-capable Google Tesseract LSTM worker backed by bundled SIMD WASM.
+ * Uses locally bundled `/ocr/*.traineddata.gz` in the Desktop & Android offline Reader apps,
+ * and seamlessly loads & caches language packs directly from GitHub `tesseract-ocr/tessdata_fast`
+ * on slim web deployments where `.traineddata.gz` files are excluded from the Hosting ZIP.
  */
 async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): Promise<ReusableTesseractWorker> {
   const isBundled = isOcrLangBundledOffline(lang);
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   const effectiveLang: OcrLanguageId = !isBundled && isOffline ? 'eng+hin+tel+tam' : lang;
   const tessCode = resolveTesseractLangCode(effectiveLang);
-  const useLocalLangPath = isOcrLangBundledOffline(effectiveLang);
-  const cacheKey = `${useLocalLangPath ? 'local' : 'cdn'}:${tessCode}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const ocrBase = origin && origin !== 'null' ? `${origin}/ocr` : './ocr';
+  const useLocalLangPath =
+    isOcrLangBundledOffline(effectiveLang) && (await areTrainedDataFilesLocal(ocrBase, tessCode));
+  const cacheKey = `${useLocalLangPath ? 'local' : 'github'}:${tessCode}`;
 
   const existing = workerCache.get(cacheKey);
   if (existing) return existing;
@@ -117,17 +168,13 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
 
   const promise = (async () => {
     const tesseract = await import('tesseract.js');
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const ocrBase = origin && origin !== 'null' ? `${origin}/ocr` : './ocr';
     const coreFile = supportsWasmSimd()
       ? 'tesseract-core-simd-lstm.wasm.js'
       : 'tesseract-core-lstm.wasm.js';
     const worker = await tesseract.createWorker(tessCode, 1, {
       workerPath: `${ocrBase}/worker.min.js`,
       corePath: `${ocrBase}/${coreFile}`,
-      langPath: useLocalLangPath
-        ? ocrBase
-        : 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main',
+      langPath: useLocalLangPath ? ocrBase : GITHUB_TESSDATA_FAST_BASE,
       workerBlobURL: false,
       gzip: useLocalLangPath,
     });
