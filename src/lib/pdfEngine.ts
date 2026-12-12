@@ -1,5 +1,15 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { PDFDocument, rgb, StandardFonts, degrees, LineCapStyle } from 'pdf-lib';
+import {
+  PDFBool,
+  PDFDict,
+  PDFDocument,
+  PDFName,
+  PDFString,
+  rgb,
+  StandardFonts,
+  degrees,
+  LineCapStyle,
+} from 'pdf-lib';
 import type {
   CompressionPreset,
   DetectedTextRegion,
@@ -30,6 +40,358 @@ export interface PdfInspectionResult {
   thumbnailDataUrl: string;
   extractedText: string;
   nativeTextRegions: DetectedTextRegion[];
+}
+
+export interface SelectableTextSpan {
+  id: string;
+  str: string;
+  leftNorm: number;
+  topNorm: number;
+  widthNorm: number;
+  heightNorm: number;
+  fontSizePt: number;
+  angleDeg: number;
+  fontFamily: 'Helvetica' | 'Times' | 'Courier';
+  hasEOL: boolean;
+}
+
+export interface PdfPageLink {
+  id: string;
+  leftNorm: number;
+  topNorm: number;
+  widthNorm: number;
+  heightNorm: number;
+  url?: string;
+  destPage?: number;
+  title?: string;
+}
+
+function sanitizeSafeExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol.toLowerCase();
+    if (proto === 'https:' || proto === 'http:' || proto === 'mailto:' || proto === 'tel:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts normalized selectable text spans and clickable PDF hyperlinks
+ * (both external URLs and internal page destinations) for a page in viewing mode.
+ * Works identically on native non-OCR PDFs across Desktop, Web, and Android WebView.
+ */
+export async function extractPageSelectableTextAndLinks(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  page: pdfjsLib.PDFPageProxy,
+  effectiveRotation: number,
+): Promise<{ spans: SelectableTextSpan[]; links: PdfPageLink[] }> {
+  const vp1 = page.getViewport({ scale: 1.0, rotation: effectiveRotation });
+  const pageW = Math.max(1, vp1.width);
+  const pageH = Math.max(1, vp1.height);
+
+  const spans: SelectableTextSpan[] = [];
+  const links: PdfPageLink[] = [];
+
+  try {
+    const tc = await page.getTextContent();
+    const styles = (tc.styles || {}) as Record<string, { fontFamily?: string }>;
+    const rawSpans: SelectableTextSpan[] = [];
+
+    for (let i = 0; i < tc.items.length; i++) {
+      const item = tc.items[i];
+      if (!('str' in item)) continue;
+      const str = item.str;
+      if (!str) continue;
+
+      const tx = pdfjsLib.Util.transform(vp1.transform, item.transform);
+      const fontHeightPt = Math.max(
+        4,
+        Math.hypot(tx[2], tx[3]) || Math.hypot(tx[0], tx[1]) || Math.abs(item.height || 10) || 10,
+      );
+      const angleRad = Math.atan2(tx[1], tx[0]);
+      const angleDeg = (angleRad * 180) / Math.PI;
+      const widthPt = Math.max(0, Math.abs(item.width || 0));
+
+      const leftNorm = tx[4] / pageW;
+      const topNorm = (tx[5] - fontHeightPt * 0.88) / pageH;
+      const widthNorm = widthPt > 0 ? widthPt / pageW : Math.min(1, (str.length * fontHeightPt * 0.5) / pageW);
+      const heightNorm = (fontHeightPt * 1.15) / pageH;
+
+      if (leftNorm > 1.05 || topNorm > 1.05 || leftNorm + widthNorm < -0.05 || topNorm + heightNorm < -0.05) {
+        continue;
+      }
+
+      const styleFont = styles[item.fontName]?.fontFamily || item.fontName || '';
+      rawSpans.push({
+        id: `sp_${i}`,
+        str,
+        leftNorm: Math.max(0, Math.min(0.995, leftNorm)),
+        topNorm: Math.max(0, Math.min(0.995, topNorm)),
+        widthNorm: Math.max(0.002, Math.min(1, widthNorm)),
+        heightNorm: Math.max(0.005, Math.min(0.4, heightNorm)),
+        fontSizePt: fontHeightPt,
+        angleDeg: Math.abs(angleDeg) < 1.5 ? 0 : angleDeg,
+        fontFamily: mapFontName(styleFont),
+        hasEOL: Boolean(item.hasEOL),
+      });
+    }
+
+    // Sort spans in natural visual reading order (top-to-bottom, left-to-right per line)
+    // so dragging across text on Web/Android copies coherent sentences.
+    rawSpans.sort((a, b) => {
+      const tol = Math.max(a.heightNorm, b.heightNorm) * 0.45;
+      if (Math.abs(a.topNorm - b.topNorm) > tol) {
+        return a.topNorm - b.topNorm;
+      }
+      return a.leftNorm - b.leftNorm;
+    });
+
+    for (let i = 0; i < rawSpans.length; i++) {
+      const cur = rawSpans[i];
+      const next = rawSpans[i + 1];
+      let text = cur.str;
+      if (next && !/\s$/.test(text) && !/^\s/.test(next.str)) {
+        const sameLine = Math.abs(next.topNorm - cur.topNorm) <= Math.max(cur.heightNorm, next.heightNorm) * 0.45;
+        if (sameLine) {
+          const gapNorm = next.leftNorm - (cur.leftNorm + cur.widthNorm);
+          const spaceThreshold = (cur.fontSizePt * 0.18) / pageW;
+          if (gapNorm > spaceThreshold) {
+            text += ' ';
+          }
+        } else {
+          text += '\n';
+        }
+      } else if (cur.hasEOL && !/\n$/.test(text)) {
+        text += '\n';
+      }
+      spans.push({ ...cur, str: text });
+    }
+  } catch {
+    // Ignore malformed text streams cleanly
+  }
+
+  try {
+    const anns = await page.getAnnotations({ intent: 'display' });
+    for (let i = 0; i < anns.length; i++) {
+      const ann = anns[i] as {
+        subtype?: string;
+        rect?: number[];
+        url?: string;
+        unsafeUrl?: string;
+        dest?: unknown;
+        title?: string;
+      };
+      if (ann.subtype !== 'Link' || !Array.isArray(ann.rect) || ann.rect.length < 4) continue;
+
+      const [vx1, vy1] = vp1.convertToViewportPoint(ann.rect[0], ann.rect[1]);
+      const [vx2, vy2] = vp1.convertToViewportPoint(ann.rect[2], ann.rect[3]);
+      const minX = Math.min(vx1, vx2);
+      const maxX = Math.max(vx1, vx2);
+      const minY = Math.min(vy1, vy2);
+      const maxY = Math.max(vy1, vy2);
+      const leftNorm = Math.max(0, Math.min(1, minX / pageW));
+      const topNorm = Math.max(0, Math.min(1, minY / pageH));
+      const widthNorm = Math.max(0.004, Math.min(1 - leftNorm, (maxX - minX) / pageW));
+      const heightNorm = Math.max(0.004, Math.min(1 - topNorm, (maxY - minY) / pageH));
+
+      const safeUrl = sanitizeSafeExternalUrl(ann.url || ann.unsafeUrl);
+      if (safeUrl) {
+        links.push({
+          id: `lnk_${i}`,
+          leftNorm,
+          topNorm,
+          widthNorm,
+          heightNorm,
+          url: safeUrl,
+          title: ann.title || safeUrl,
+        });
+        continue;
+      }
+
+      if (ann.dest) {
+        try {
+          const explicit =
+            typeof ann.dest === 'string'
+              ? await pdfDoc.getDestination(ann.dest)
+              : Array.isArray(ann.dest)
+                ? ann.dest
+                : null;
+          if (Array.isArray(explicit) && explicit.length > 0 && explicit[0] != null) {
+            let destPage = 0;
+            if (typeof explicit[0] === 'number') {
+              destPage = explicit[0] + 1;
+            } else if (typeof explicit[0] === 'object') {
+              const idx = await pdfDoc.getPageIndex(explicit[0] as Parameters<typeof pdfDoc.getPageIndex>[0]);
+              destPage = idx + 1;
+            }
+            if (destPage >= 1 && destPage <= pdfDoc.numPages) {
+              links.push({
+                id: `lnk_${i}`,
+                leftNorm,
+                topNorm,
+                widthNorm,
+                heightNorm,
+                destPage,
+                title: `Go to page ${destPage}`,
+              });
+            }
+          }
+        } catch {
+          // Ignore unresolvable internal destination
+        }
+      }
+    }
+  } catch {
+    // Ignore annotation parse failures
+  }
+
+  // Also auto-detect plain-text https:// / http:// URLs when no explicit PDF /Link annotation covers them
+  const urlRegex = /\bhttps?:\/\/[^\s<>"')\]}]+/i;
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i];
+    const m = sp.str.match(urlRegex);
+    if (!m) continue;
+    const cleaned = m[0].replace(/[.,;:!?]+$/, '');
+    const safeUrl = sanitizeSafeExternalUrl(cleaned);
+    if (!safeUrl) continue;
+    const overlapsExisting = links.some((lnk) => {
+      const ix = Math.max(0, Math.min(sp.leftNorm + sp.widthNorm, lnk.leftNorm + lnk.widthNorm) - Math.max(sp.leftNorm, lnk.leftNorm));
+      const iy = Math.max(0, Math.min(sp.topNorm + sp.heightNorm, lnk.topNorm + lnk.heightNorm) - Math.max(sp.topNorm, lnk.topNorm));
+      return ix * iy > 0;
+    });
+    if (overlapsExisting) continue;
+    links.push({
+      id: `autolnk_${i}`,
+      leftNorm: sp.leftNorm,
+      topNorm: sp.topNorm,
+      widthNorm: sp.widthNorm,
+      heightNorm: sp.heightNorm,
+      url: safeUrl,
+      title: safeUrl,
+    });
+  }
+
+  return { spans, links };
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Saves any PDFDocument in strict compliance with ISO 32000-2 (PDF 2.0):
+ * - Header `%PDF-2.0` (exact 8-byte replacement preserving compressed /XRef byte offsets)
+ * - Document Catalog `/Version /2.0` (Clause 7.7.2)
+ * - Compressed Object Streams `/ObjStm` & Cross-Reference Streams `/XRef` (Clause 7.5.7 / 7.5.8)
+ * - Uncompressed UTF-8 XMP Metadata Stream (`/Type /Metadata`, `/Subtype /XML`) (Clause 14.3.2)
+ * - `/ViewerPreferences << /DisplayDocTitle true >>` & `/Lang` accessibility tag (Clauses 12.2 & 14.9.2)
+ */
+export async function saveAsPdf20(
+  pdfDoc: PDFDocument,
+  opts?: {
+    title?: string;
+    lang?: string;
+    addDefaultPage?: boolean;
+  },
+): Promise<Uint8Array> {
+  const nowIso = new Date().toISOString();
+  const producer = '123PDFWORLD (ISO 32000-2 / PDF 2.0)';
+  const creator = '123PDFWORLD PDF 2.0 Engine';
+
+  if (opts?.title !== undefined) {
+    pdfDoc.setTitle(opts.title);
+  }
+  const existingTitle = (pdfDoc.getTitle() || opts?.title || 'Document').trim() || 'Document';
+  pdfDoc.setProducer(producer);
+  pdfDoc.setCreator(creator);
+  pdfDoc.setModificationDate(new Date());
+
+  // Clause 7.7.2: Catalog /Version /2.0
+  pdfDoc.catalog.set(PDFName.of('Version'), PDFName.of('2.0'));
+
+  // Clause 14.9.2: Document natural language identifier
+  if (!pdfDoc.catalog.has(PDFName.of('Lang'))) {
+    pdfDoc.catalog.set(PDFName.of('Lang'), PDFString.of(opts?.lang || 'en-US'));
+  }
+
+  // Clause 12.2: ViewerPreferences DisplayDocTitle
+  try {
+    const existingVp = pdfDoc.catalog.lookup(PDFName.of('ViewerPreferences'));
+    if (existingVp instanceof PDFDict) {
+      existingVp.set(PDFName.of('DisplayDocTitle'), PDFBool.True);
+    } else {
+      const vpDict = pdfDoc.context.obj({ DisplayDocTitle: true });
+      pdfDoc.catalog.set(PDFName.of('ViewerPreferences'), vpDict);
+    }
+  } catch {
+    // Non-fatal if existing dictionary is unusual
+  }
+
+  // Clause 14.3.2: Embed uncompressed UTF-8 XMP Metadata Stream in Document Catalog
+  try {
+    const xmpXml = [
+      '<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>',
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="123PDFWORLD ISO 32000-2 Engine">',
+      '  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+      '    <rdf:Description rdf:about=""',
+      '      xmlns:dc="http://purl.org/dc/elements/1.1/"',
+      '      xmlns:pdf="http://ns.adobe.com/pdf/1.3/"',
+      '      xmlns:xmp="http://ns.adobe.com/xap/1.0/">',
+      '      <dc:format>application/pdf</dc:format>',
+      `      <dc:title><rdf:Alt><rdf:li xml:lang="x-default">${escapeXml(existingTitle)}</rdf:li></rdf:Alt></dc:title>`,
+      `      <pdf:Producer>${escapeXml(producer)}</pdf:Producer>`,
+      '      <pdf:PDFVersion>2.0</pdf:PDFVersion>',
+      `      <xmp:CreatorTool>${escapeXml(creator)}</xmp:CreatorTool>`,
+      `      <xmp:ModifyDate>${escapeXml(nowIso)}</xmp:ModifyDate>`,
+      `      <xmp:MetadataDate>${escapeXml(nowIso)}</xmp:MetadataDate>`,
+      '    </rdf:Description>',
+      '  </rdf:RDF>',
+      '</x:xmpmeta>',
+      '<?xpacket end="w"?>',
+    ].join('\n');
+    const xmpBytes = new TextEncoder().encode(xmpXml);
+    const metaStream = pdfDoc.context.stream(xmpBytes, {
+      Type: 'Metadata',
+      Subtype: 'XML',
+    });
+    const metaRef = pdfDoc.context.register(metaStream);
+    pdfDoc.catalog.set(PDFName.of('Metadata'), metaRef);
+  } catch {
+    // Continue even if XMP attachment encounters an edge case
+  }
+
+  const saved = await pdfDoc.save({
+    useObjectStreams: true,
+    ...(opts?.addDefaultPage !== undefined ? { addDefaultPage: opts.addDefaultPage } : {}),
+  });
+
+  // Upgrade 8-byte header `%PDF-1.x` -> `%PDF-2.0` in-place (exact same byte length keeps /XRef offsets intact)
+  if (
+    saved.length >= 8 &&
+    saved[0] === 0x25 && // %
+    saved[1] === 0x50 && // P
+    saved[2] === 0x44 && // D
+    saved[3] === 0x46 && // F
+    saved[4] === 0x2d && // -
+    saved[6] === 0x2e // .
+  ) {
+    saved[5] = 0x32; // '2'
+    saved[7] = 0x30; // '0'
+  }
+
+  return saved;
 }
 
 function hexToRgb01(hex?: string): { r: number; g: number; b: number } {
@@ -1518,7 +1880,7 @@ export async function flattenAnnotationsToPdf(
     }
   }
 
-  return pdfDoc.save({ useObjectStreams: true });
+  return saveAsPdf20(pdfDoc);
 }
 
 export interface OrganizePageSpec {
@@ -1540,7 +1902,7 @@ export async function organizePdf(
     page.setRotation(degrees(totalRot));
     out.addPage(page);
   });
-  return out.save({ useObjectStreams: true });
+  return saveAsPdf20(out);
 }
 
 export async function splitPdf(
@@ -1554,7 +1916,7 @@ export async function splitPdf(
     .filter((idx) => idx >= 0 && idx < src.getPageCount());
   const copied = await out.copyPages(src, indices);
   copied.forEach((p) => out.addPage(p));
-  return out.save({ useObjectStreams: true });
+  return saveAsPdf20(out);
 }
 
 export async function mergePdfs(bytesList: Uint8Array[]): Promise<Uint8Array> {
@@ -1564,7 +1926,7 @@ export async function mergePdfs(bytesList: Uint8Array[]): Promise<Uint8Array> {
     const copied = await out.copyPages(src, src.getPageIndices());
     copied.forEach((p) => out.addPage(p));
   }
-  return out.save({ useObjectStreams: true });
+  return saveAsPdf20(out);
 }
 
 export async function compressPdf(
@@ -1573,10 +1935,7 @@ export async function compressPdf(
 ): Promise<Uint8Array> {
   if (preset === 'high') {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-    doc.setTitle('');
-    doc.setProducer('DocFlow Web');
-    doc.setCreator('DocFlow Web');
-    return doc.save({ useObjectStreams: true, addDefaultPage: false });
+    return saveAsPdf20(doc, { title: '', addDefaultPage: false });
   }
 
   const scale = preset === 'extreme' ? 1.15 : 1.65;
@@ -1610,7 +1969,7 @@ export async function compressPdf(
   }
 
   await destroyPdfProxy(pdfJsDoc);
-  return outDoc.save({ useObjectStreams: true });
+  return saveAsPdf20(outDoc);
 }
 
 export async function createPdfFromScannedCanvases(dataUrls: string[]): Promise<Uint8Array> {
@@ -1633,7 +1992,7 @@ export async function createPdfFromScannedCanvases(dataUrls: string[]): Promise<
     });
   }
 
-  return out.save({ useObjectStreams: true });
+  return saveAsPdf20(out);
 }
 
 export function triggerDownload(bytes: Uint8Array | Blob, filename: string, mimeType = 'application/pdf') {

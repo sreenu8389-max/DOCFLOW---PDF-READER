@@ -93,9 +93,9 @@
     platform: 'android',
     appVersion: (function () {
       try {
-        return String(bridge.getAppVersion() || '1.1.5');
+        return String(bridge.getAppVersion() || '1.2.1');
       } catch (_) {
-        return '1.1.5';
+        return '1.2.1';
       }
     })(),
 
@@ -164,6 +164,36 @@
         return Promise.resolve(Boolean(bridge.openExternal(String(url || ''))));
       } catch (_) {
         return Promise.resolve(false);
+      }
+    },
+
+    shareText: function (title, text) {
+      try {
+        if (typeof bridge.shareText === 'function') {
+          return Promise.resolve(Boolean(bridge.shareText(String(title || ''), String(text || ''))));
+        }
+        return Promise.resolve(false);
+      } catch (_) {
+        return Promise.resolve(false);
+      }
+    },
+
+    sharePdf: function (fileName, bytes) {
+      try {
+        if (typeof bridge.commitSharePdf !== 'function') {
+          return Promise.resolve({ shared: false, error: 'Update app to enable PDF sharing.' });
+        }
+        var uploadId = uploadBytes(bytes);
+        return callAsync(function (cbId) {
+          bridge.commitSharePdf(cbId, uploadId, String(fileName || 'Document.pdf'));
+        }).then(function (res) {
+          return res || { shared: false, error: 'Share cancelled.' };
+        });
+      } catch (err) {
+        return Promise.resolve({
+          shared: false,
+          error: err && err.message ? err.message : 'Unable to share PDF.',
+        });
       }
     },
 

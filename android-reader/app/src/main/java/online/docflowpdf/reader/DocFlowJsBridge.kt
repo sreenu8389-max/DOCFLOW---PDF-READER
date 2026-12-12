@@ -111,6 +111,24 @@ class DocFlowJsBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun shareText(title: String, text: String): Boolean {
+        return activity.shareText(title, text)
+    }
+
+    @JavascriptInterface
+    fun commitSharePdf(callbackId: String, uploadId: String, fileName: String) {
+        val file = activeUploads.remove(uploadId)
+        if (file == null || !file.exists()) {
+            activity.resolveJsCallback(
+                callbackId,
+                JSONObject().put("shared", false).put("error", "Upload buffer expired.").toString(),
+            )
+            return
+        }
+        activity.sharePdfFile(callbackId, file, fileName)
+    }
+
+    @JavascriptInterface
     fun speakText(callbackId: String, text: String, lang: String, rate: Double) {
         activity.speakNativeText(callbackId, text, lang, rate.toFloat())
     }

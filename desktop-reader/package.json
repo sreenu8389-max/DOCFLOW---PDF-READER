@@ -1,7 +1,7 @@
 {
   "name": "docflow-pdf-reader-desktop",
   "productName": "123PDFWORLD Reader",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Standalone offline PDF reader with crisp HiDPI zoom (up to 500%), offline OCR & Read Aloud for English and all 22 Indian languages, highlights, 128-bit password lock, eSign, X.509 & USB DSC token signing, and handoff to 123pdfworld.com.",
   "author": "123pdfworld.com <ceo@123pdfworld.com>",
   "homepage": "https://123pdfworld.com",

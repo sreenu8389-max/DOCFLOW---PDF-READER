@@ -71,6 +71,7 @@ import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 import {
   computeDifferentialEdit,
   destroyPdfProxy,
+  extractPageSelectableTextAndLinks,
   extractPageTextRegions,
   flattenAnnotationsToPdf,
   loadPdfJsDocument,
@@ -78,7 +79,10 @@ import {
   renderPdfPageToDataUrl,
   sampleRegionColorsFromCanvas,
   triggerDownload,
+  type PdfPageLink,
+  type SelectableTextSpan,
 } from '../lib/pdfEngine';
+import { MobileReaderAppMenu } from './MobileReaderAppMenu';
 import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
 import { regionsToReadingOrderOutput } from '../lib/readingOrder';
 import {
@@ -314,6 +318,7 @@ interface PageCanvasProps {
   onFinishEditAnn: (ann: PdfAnnotation) => void;
   onPageRegionsExtracted: (pageNumber: number, regions: DetectedTextRegion[]) => void;
   onPageColorsSampled: (pageNumber: number, sampled: DetectedTextRegion[]) => void;
+  onJumpToPage: (pageNumber: number) => void;
   docId: string;
   registerPageEl: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
@@ -354,6 +359,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   onFinishEditAnn,
   onPageRegionsExtracted,
   onPageColorsSampled,
+  onJumpToPage,
   docId,
   registerPageEl,
 }) => {
@@ -413,6 +419,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   const justMovedRef = useRef(false);
   const sampledOnceRef = useRef<string>('');
   const extractedDocRef = useRef<PDFDocumentProxy | null>(null);
+  const textLinkCacheKeyRef = useRef<string>('');
+  const [selectableSpans, setSelectableSpans] = useState<SelectableTextSpan[]>([]);
+  const [pageLinks, setPageLinks] = useState<PdfPageLink[]>([]);
 
   // Lazy-activate pages only when scrolled within 600px of the viewport
   useEffect(() => {
@@ -439,6 +448,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   useEffect(() => {
     sampledOnceRef.current = '';
     extractedDocRef.current = null;
+    textLinkCacheKeyRef.current = '';
+    setSelectableSpans([]);
+    setPageLinks([]);
     setHasRenderedCanvas(false);
     setIsNearViewport(pageNumber <= 2);
   }, [pdfDoc, pageNumber]);
@@ -554,6 +566,22 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
           displayCtx.drawImage(buffer, 0, 0);
         }
         setHasRenderedCanvas(true);
+
+        // Extract selectable text spans & clickable links once per (page, effectiveRotation)
+        // so native text selection and hyperlinks work on every non-OCR PDF across Web, Desktop & Android
+        const tlKey = `${pageNumber}_${effectiveRot}`;
+        if (textLinkCacheKeyRef.current !== tlKey) {
+          textLinkCacheKeyRef.current = tlKey;
+          const { spans, links } = await extractPageSelectableTextAndLinks(
+            pdfDoc,
+            page,
+            effectiveRot,
+          );
+          if (!cancelled) {
+            setSelectableSpans(spans);
+            setPageLinks(links);
+          }
+        }
 
         // Extract exact native text regions on-demand once per visible page
         const currentRegions = pageRegionsRef.current;
@@ -942,6 +970,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   };
 
   const handleOverlayPointerUp = () => {
+    if (overlayRef.current) {
+      overlayRef.current.style.pointerEvents = '';
+    }
     if (resizingRef.current) {
       const { id, resized } = resizingRef.current;
       resizingRef.current = null;
@@ -1079,6 +1110,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       ? 'touch-none'
       : 'touch-auto';
 
+  const isSelectMode = activeTool === 'select';
+  const nativeBridge = getDocFlowNative();
+
   return (
     <div
       ref={(el) => {
@@ -1086,7 +1120,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         registerPageEl(pageNumber, el);
       }}
       data-page-number={pageNumber}
-      className="relative bg-white shadow-sm border border-slate-200 select-none mx-auto"
+      className={`relative bg-white shadow-sm border border-slate-200 mx-auto ${
+        isSelectMode ? 'select-text' : 'select-none'
+      }`}
       style={{ width: pageSize.w, height: pageSize.h }}
     >
       <canvas
@@ -1100,6 +1136,109 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         </div>
       )}
 
+      {/* Native Selectable Text Layer (active in viewing/select mode on Web, Desktop & Android WebView) */}
+      {isSelectMode && selectableSpans.length > 0 && (
+        <div
+          onPointerDown={() => {
+            if (selectedAnnId) onSelectAnn(null);
+          }}
+          className="absolute inset-0 overflow-hidden z-10 select-text cursor-text"
+          style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
+        >
+          {selectableSpans.map((sp) => {
+            const fontPx = Math.max(4, sp.fontSizePt * liveScale);
+            const targetW = sp.widthNorm * pageSize.w;
+            const fontStack = cssFontFamily(sp.fontFamily);
+            const measuredW = measureCssTextWidth(sp.str.trimEnd(), fontPx, fontStack, false, false);
+            const rawScaleX =
+              measuredW > 1 && targetW > 1 ? targetW / measuredW : 1;
+            const scaleX = Math.max(0.55, Math.min(1.85, rawScaleX));
+            const transformParts: string[] = [];
+            if (sp.angleDeg !== 0) transformParts.push(`rotate(${sp.angleDeg}deg)`);
+            if (Math.abs(scaleX - 1) > 0.04) transformParts.push(`scaleX(${scaleX.toFixed(3)})`);
+
+            return (
+              <span
+                key={sp.id}
+                className="absolute whitespace-pre text-transparent selection:bg-blue-500/35 leading-none origin-top-left"
+                style={{
+                  left: `${sp.leftNorm * 100}%`,
+                  top: `${sp.topNorm * 100}%`,
+                  fontSize: `${fontPx}px`,
+                  fontFamily: fontStack,
+                  transform: transformParts.length ? transformParts.join(' ') : undefined,
+                  userSelect: 'text',
+                  WebkitUserSelect: 'text',
+                }}
+              >
+                {sp.str}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Clickable PDF Hyperlinks Layer (external URLs & internal page destinations in viewing mode) */}
+      {isSelectMode && pageLinks.length > 0 && (
+        <div className="absolute inset-0 pointer-events-none z-20">
+          {pageLinks.map((lnk) => {
+            const boxStyle: React.CSSProperties = {
+              left: `${lnk.leftNorm * 100}%`,
+              top: `${lnk.topNorm * 100}%`,
+              width: `${lnk.widthNorm * 100}%`,
+              height: `${lnk.heightNorm * 100}%`,
+            };
+
+            if (lnk.url) {
+              return (
+                <a
+                  key={lnk.id}
+                  href={lnk.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={lnk.title || lnk.url}
+                  aria-label={`Open link ${lnk.url}`}
+                  onClick={(e) => {
+                    // If user dragged to select text across a link, do not trigger navigation
+                    const sel = window.getSelection?.()?.toString().trim();
+                    if (sel && sel.length > 0) {
+                      e.preventDefault();
+                      return;
+                    }
+                    if (nativeBridge?.openExternal) {
+                      e.preventDefault();
+                      void nativeBridge.openExternal(lnk.url!);
+                    }
+                  }}
+                  style={boxStyle}
+                  className="absolute pointer-events-auto cursor-pointer rounded-[2px] hover:bg-blue-500/15 hover:ring-1 hover:ring-blue-500/50 active:bg-blue-500/25 transition-colors"
+                />
+              );
+            }
+
+            if (lnk.destPage) {
+              return (
+                <button
+                  key={lnk.id}
+                  type="button"
+                  title={lnk.title || `Go to page ${lnk.destPage}`}
+                  aria-label={`Go to page ${lnk.destPage}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const sel = window.getSelection?.()?.toString().trim();
+                    if (sel && sel.length > 0) return;
+                    onJumpToPage(lnk.destPage!);
+                  }}
+                  style={boxStyle}
+                  className="absolute pointer-events-auto cursor-pointer rounded-[2px] hover:bg-blue-500/15 hover:ring-1 hover:ring-blue-500/50 active:bg-blue-500/25 transition-colors"
+                />
+              );
+            }
+            return null;
+          })}
+        </div>
+      )}
+
       {/* Interactive Annotation & Sejda In-Place Edit Layer */}
       <div
         ref={overlayRef}
@@ -1107,9 +1246,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         onPointerMove={handleOverlayPointerMove}
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
-        className={`absolute inset-0 ${touchActionClass} ${
+        className={`absolute inset-0 z-15 ${touchActionClass} ${
           activeTool === 'select'
-            ? 'cursor-default'
+            ? 'pointer-events-none cursor-default'
             : activeTool === 'addText' || activeTool === 'editText'
               ? 'cursor-text'
               : 'cursor-crosshair'
@@ -1189,7 +1328,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       left: `calc(${Math.min(0.96, ann.x + ann.width) * 100}% - 10px)`,
                       top: `calc(${Math.max(0.02, ann.y) * 100}% - 12px)`,
                     }}
-                    className="absolute z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
+                    className="absolute pointer-events-auto z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -1283,6 +1422,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 origY: ann.y,
                 moved: false,
               };
+              if (overlayRef.current) overlayRef.current.style.pointerEvents = 'auto';
               overlayRef.current?.setPointerCapture(e.pointerId);
             };
 
@@ -1341,7 +1481,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     onStartEditAnn(ann.id);
                   }}
                   title="Click to edit text or drag to move"
-                  className={`absolute touch-none rounded-[2px] transition-colors ${
+                  className={`absolute pointer-events-auto touch-none rounded-[2px] transition-colors ${
                     isEditing
                       ? 'z-25 border-b-2 border-blue-600 bg-blue-500/8 cursor-move'
                       : isSelected
@@ -1396,7 +1536,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   <div
                     onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => e.stopPropagation()}
-                    className="hidden sm:flex flex-col gap-1.5 p-2 bg-slate-900 text-white rounded-xl shadow-xl border border-slate-700 absolute z-40"
+                    className="hidden sm:flex pointer-events-auto flex-col gap-1.5 p-2 bg-slate-900 text-white rounded-xl shadow-xl border border-slate-700 absolute z-40"
                     style={{
                       left: popoverLeftPx,
                       width: popoverWidthPx,
@@ -1573,6 +1713,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               origY: ann.y,
               moved: false,
             };
+            if (overlayRef.current) overlayRef.current.style.pointerEvents = 'auto';
             overlayRef.current?.setPointerCapture(e.pointerId);
           };
 
@@ -1598,6 +1739,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               aspectRatio: pxW / Math.max(1, pxH),
               resized: false,
             };
+            if (overlayRef.current) overlayRef.current.style.pointerEvents = 'auto';
             overlayRef.current?.setPointerCapture(e.pointerId);
           };
 
@@ -1633,7 +1775,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   onStartEditAnn(ann.id);
                 }
               }}
-              className={`absolute group ${isTextOrNote ? '' : 'touch-none'} ${
+              className={`absolute pointer-events-auto group ${isTextOrNote ? '' : 'touch-none'} ${
                 isSelected ? 'ring-2 ring-blue-600 ring-offset-1 z-25' : 'z-15'
               } ${isTextOrNote ? 'cursor-text' : 'cursor-move'}`}
               style={{
@@ -3945,6 +4087,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               {mobileMenusOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
               <span>{mobileMenusOpen ? 'Close' : 'Menu'}</span>
             </button>
+            <MobileReaderAppMenu
+              activeDocTitle={docItem.title}
+              activePdfBytes={pdfBytes}
+              onOpenLocalFile={onOpenLocalFile}
+              onShowToast={(msg) => setSavingStatus(msg)}
+              variant="dark"
+            />
           </div>
         </div>
       )}
@@ -5498,6 +5647,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   onFinishEditAnn={handleFinishEditAnn}
                   onPageRegionsExtracted={handlePageRegionsExtracted}
                   onPageColorsSampled={handlePageColorsSampled}
+                  onJumpToPage={scrollToPage}
                   docId={docItem.id}
                   registerPageEl={registerPageEl}
                 />
@@ -5558,8 +5708,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   </div>
                   {docMeta.pdfVersion && (
                     <div className="grid grid-cols-[110px_1fr] gap-2">
-                      <span className="font-semibold text-slate-500">PDF Version</span>
-                      <span className="font-mono">{docMeta.pdfVersion}</span>
+                      <span className="font-semibold text-slate-500">PDF Standard</span>
+                      <span className="font-mono flex items-center gap-1.5 flex-wrap">
+                        <span>PDF {docMeta.pdfVersion}</span>
+                        {docMeta.pdfVersion.startsWith('2.') && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-sans font-semibold">
+                            ISO 32000-2
+                          </span>
+                        )}
+                      </span>
                     </div>
                   )}
                   {docMeta.title && (

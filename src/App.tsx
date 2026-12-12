@@ -81,6 +81,7 @@ import { ensureAdSenseScriptLoaded } from './lib/adsense';
 import { GoogleAdSlot } from './components/GoogleAdSlot';
 import { DocFlowLogo } from './components/DocFlowLogo';
 import { StandaloneReaderHome } from './components/StandaloneReaderHome';
+import { MobileReaderAppMenu } from './components/MobileReaderAppMenu';
 import { parseSectionRoute, sectionToPath, usePageSeo } from './hooks/usePageSeo';
 import { getDocFlowNative, type NativePdfFilePayload } from './types/docflowNative';
 
@@ -1319,11 +1320,15 @@ function DocFlowShell() {
   };
 
   const handleCreateBlankPdf = async () => {
-    const { PDFDocument } = await import('pdf-lib');
+    const [{ PDFDocument }, { saveAsPdf20 }] = await Promise.all([
+      import('pdf-lib'),
+      import('./lib/pdfEngine'),
+    ]);
+    const title = `Untitled Document ${documents.length + 1}`;
     const pdf = await PDFDocument.create();
     pdf.addPage([595.28, 841.89]);
-    const bytes = await pdf.save();
-    const created = await createAndStorePdfDocument(bytes, `Untitled Document ${documents.length + 1}`, 'upload');
+    const bytes = await saveAsPdf20(pdf, { title });
+    const created = await createAndStorePdfDocument(bytes, title, 'upload');
     setActiveDoc(created);
     setActiveBytes(bytes);
     setActiveAnnotations([]);
@@ -1908,6 +1913,35 @@ function DocFlowShell() {
                         : 'Connect Drive'}
                 </button>
               ))}
+
+            <MobileReaderAppMenu
+              activeDocTitle={activeDoc?.title}
+              activePdfBytes={activeBytes}
+              onOpenLocalFile={() => {
+                const native = getDocFlowNative();
+                if (native) {
+                  void native.pickPdfFiles().then((payloads) => {
+                    if (!payloads?.length) return;
+                    const files = payloads.map((p) => {
+                      const b = p.bytes instanceof Uint8Array ? p.bytes : new Uint8Array(p.bytes);
+                      const copy = new Uint8Array(b.byteLength);
+                      copy.set(b);
+                      return new File([copy.buffer], p.fileName || 'document.pdf', {
+                        type: 'application/pdf',
+                      });
+                    });
+                    void handleUploadFiles(
+                      files,
+                      payloads.map((p) => p.filePath || ''),
+                    );
+                  });
+                  return;
+                }
+                globalOpenInputRef.current?.click();
+              }}
+              onShowToast={showToast}
+              variant="dark"
+            />
           </div>
         </header>
 

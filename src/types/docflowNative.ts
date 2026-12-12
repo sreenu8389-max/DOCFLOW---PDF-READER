@@ -33,6 +33,11 @@ export interface DocFlowNativeBridge {
     bytes: Uint8Array,
   ) => Promise<{ saved: boolean; filePath?: string }>;
   openExternal: (url: string) => Promise<boolean>;
+  shareText?: (title: string, text: string) => Promise<boolean>;
+  sharePdf?: (
+    fileName: string,
+    bytes: Uint8Array,
+  ) => Promise<{ shared: boolean; error?: string }>;
   handoffPdfToWeb?: (
     bytes: Uint8Array,
     title: string,

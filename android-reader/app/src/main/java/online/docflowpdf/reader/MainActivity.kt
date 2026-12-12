@@ -27,6 +27,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -132,9 +133,9 @@ class MainActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
             }
-            info.versionName ?: "1.2.0"
+            info.versionName ?: "1.2.1"
         } catch (_: Exception) {
-            "1.2.0"
+            "1.2.1"
         }
     }
 
@@ -334,6 +335,8 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            isLongClickable = true
+            isHapticFeedbackEnabled = true
         }
         container.addView(webView)
         setContentView(container)
@@ -430,7 +433,12 @@ class MainActivity : AppCompatActivity() {
                 if (url.startsWith("https://$ASSET_HOST/")) {
                     return false
                 }
-                if (url.startsWith("https://") || url.startsWith("http://")) {
+                if (
+                    url.startsWith("https://") ||
+                    url.startsWith("http://") ||
+                    url.startsWith("mailto:") ||
+                    url.startsWith("tel:")
+                ) {
                     openExternalUrl(url)
                     return true
                 }
@@ -752,6 +760,105 @@ class MainActivity : AppCompatActivity() {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    fun shareText(title: String, text: String): Boolean {
+        return try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "123PDFWORLD Reader" })
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            mainHandler.post {
+                try {
+                    startActivity(Intent.createChooser(shareIntent, title.ifBlank { "Share" }))
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun sharePdfFile(callbackId: String, tempFile: File, fileName: String) {
+        ioExecutor.execute {
+            try {
+                val safeBase = fileName
+                    .replace(Regex("[<>:\"/\\\\|?*\\x00-\\x1F]+"), "_")
+                    .trim()
+                    .ifBlank { "Document.pdf" }
+                val safeName = if (safeBase.endsWith(".pdf", ignoreCase = true)) safeBase else "$safeBase.pdf"
+
+                val shareDir = File(cacheDir, "docflow_shared_pdfs").apply { mkdirs() }
+                // Clean up older cached share files (>1 hour old)
+                val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+                shareDir.listFiles()?.forEach { old ->
+                    if (old.lastModified() < cutoff) {
+                        try {
+                            old.delete()
+                        } catch (_: Exception) {
+                            // ignore
+                        }
+                    }
+                }
+
+                val targetFile = File(shareDir, safeName)
+                FileInputStream(tempFile).use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                try {
+                    tempFile.delete()
+                } catch (_: Exception) {
+                    // ignore
+                }
+
+                val contentUri = FileProvider.getUriForFile(
+                    this,
+                    "$packageName.fileprovider",
+                    targetFile,
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    putExtra(Intent.EXTRA_SUBJECT, safeName)
+                    putExtra(Intent.EXTRA_TITLE, safeName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+
+                mainHandler.post {
+                    try {
+                        startActivity(Intent.createChooser(shareIntent, "Share $safeName"))
+                        resolveJsCallback(callbackId, JSONObject().put("shared", true).toString())
+                    } catch (e: Exception) {
+                        resolveJsCallback(
+                            callbackId,
+                            JSONObject()
+                                .put("shared", false)
+                                .put("error", e.message ?: "Unable to open Android share sheet.")
+                                .toString(),
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                try {
+                    tempFile.delete()
+                } catch (_: Exception) {
+                    // ignore
+                }
+                resolveJsCallback(
+                    callbackId,
+                    JSONObject()
+                        .put("shared", false)
+                        .put("error", e.message ?: "Failed to prepare PDF for sharing.")
+                        .toString(),
+                )
+            }
         }
     }
 
