@@ -3,6 +3,7 @@ import {
   PDFBool,
   PDFDict,
   PDFDocument,
+  PDFHexString,
   PDFName,
   PDFString,
   rgb,
@@ -12,12 +13,16 @@ import {
 } from 'pdf-lib';
 import type {
   CompressionPreset,
+  DetectedImageRegion,
   DetectedTextRegion,
   PdfAnnotation,
 } from '../types/docflow';
 import {
+  buildWorldCssFontStack,
+  classifyPdfFontFamily,
+  hasNonLatinScript,
   hasNonWinAnsiChars,
-  INDIC_FONT_FALLBACK,
+  isRtlScriptText,
 } from './ocrLanguages';
 import {
   endsWithNonTamilVirama,
@@ -29,7 +34,8 @@ import { regionsToReadingOrderOutput } from './readingOrder';
 import { getDocFlowNative } from '../types/docflowNative';
 
 // Served as a static asset from public/ so Vite never injects /@vite/client (which references HTMLElement) into the Web Worker.
-const rawWorkerPath = `${import.meta.env.BASE_URL}pdf.worker.min.mjs`;
+const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+const rawWorkerPath = `${baseUrl}pdf.worker.min.mjs`;
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   typeof window !== 'undefined' && window.location?.href
     ? new URL(rawWorkerPath, window.location.href).href
@@ -417,30 +423,7 @@ function rgbToHex(r: number, g: number, b: number): string {
 }
 
 function mapFontName(rawFont: string): 'Helvetica' | 'Times' | 'Courier' {
-  const lower = rawFont.toLowerCase();
-  if (
-    lower.includes('times') ||
-    lower.includes('serif') ||
-    lower.includes('georgia') ||
-    lower.includes('garamond') ||
-    lower.includes('cambria') ||
-    lower.includes('palatino') ||
-    lower.includes('minion') ||
-    lower.includes('century')
-  ) {
-    return 'Times';
-  }
-  if (
-    lower.includes('courier') ||
-    lower.includes('mono') ||
-    lower.includes('consolas') ||
-    lower.includes('menlo') ||
-    lower.includes('monaco') ||
-    lower.includes('typewriter')
-  ) {
-    return 'Courier';
-  }
-  return 'Helvetica';
+  return classifyPdfFontFamily(rawFont);
 }
 
 function sanitizeWinAnsiText(text: string): string {
@@ -455,14 +438,11 @@ function sanitizeWinAnsiText(text: string): string {
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, ' ');
 }
 
-function getCanvasFontStack(fontFamily?: 'Helvetica' | 'Times' | 'Courier'): string {
-  if (fontFamily === 'Times') {
-    return `${INDIC_FONT_FALLBACK}, "Times New Roman", Georgia, serif`;
-  }
-  if (fontFamily === 'Courier') {
-    return `${INDIC_FONT_FALLBACK}, "Courier New", Courier, monospace`;
-  }
-  return `${INDIC_FONT_FALLBACK}, Helvetica, Arial, sans-serif`;
+function getCanvasFontStack(
+  fontFamily?: 'Helvetica' | 'Times' | 'Courier',
+  textSample?: string,
+): string {
+  return buildWorldCssFontStack(fontFamily || 'Helvetica', textSample);
 }
 
 async function renderUnicodeLinesToPng(
@@ -473,6 +453,7 @@ async function renderUnicodeLinesToPng(
   italic: boolean,
   colorHex: string,
   maxWidthPt?: number,
+  underline = false,
 ): Promise<{
   bytes: Uint8Array;
   widthPt: number;
@@ -490,7 +471,9 @@ async function renderUnicodeLinesToPng(
     }
   }
 
-  const stack = getCanvasFontStack(fontFamily);
+  const joinedSample = lines.join(' ');
+  const isRtl = isRtlScriptText(joinedSample);
+  const stack = getCanvasFontStack(fontFamily, joinedSample);
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
   if (!mCtx) return null;
@@ -520,7 +503,7 @@ async function renderUnicodeLinesToPng(
     padTopPt + ascentPt + (lines.length - 1) * lineHeightPt + padBottomPt,
   );
 
-  const scale = 4; // 288 DPI crisp vector-like Indic glyphs
+  const scale = 4; // 288 DPI crisp vector-like multilingual glyphs
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.ceil(widthPt * scale));
   canvas.height = Math.max(1, Math.ceil(heightPt * scale));
@@ -531,11 +514,26 @@ async function renderUnicodeLinesToPng(
   ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${effectiveFontSizePt}px ${stack}`;
   ctx.fillStyle = colorHex || '#111827';
   ctx.textBaseline = 'alphabetic';
+  if ('direction' in ctx) {
+    ctx.direction = isRtl ? 'rtl' : 'ltr';
+  }
+  ctx.textAlign = isRtl ? 'right' : 'left';
 
   const baselineFromTopPt = padTopPt + ascentPt;
+  const ulThick = Math.max(0.75, effectiveFontSizePt * 0.068);
+  const ulOffset = Math.max(1.2, effectiveFontSizePt * 0.14);
   lines.forEach((line, idx) => {
     if (!line) return;
-    ctx.fillText(line, padXPt, baselineFromTopPt + idx * lineHeightPt);
+    const baseY = baselineFromTopPt + idx * lineHeightPt;
+    const drawX = isRtl ? widthPt - padXPt : padXPt;
+    ctx.fillText(line, drawX, baseY);
+    if (underline) {
+      const lw = ctx.measureText(line).width;
+      if (lw > 1) {
+        const ulStartX = isRtl ? Math.max(padXPt, widthPt - padXPt - lw) : padXPt;
+        ctx.fillRect(ulStartX, baseY + ulOffset, lw, ulThick);
+      }
+    }
   });
 
   const dataUrl = canvas.toDataURL('image/png');
@@ -613,6 +611,7 @@ interface ExtractedItem {
   hasExactColor: boolean;
   bold: boolean;
   italic: boolean;
+  underline: boolean;
   order: number;
   explicitSpaceBefore?: boolean;
 }
@@ -621,22 +620,9 @@ function buildCssFontStack(
   fontFamily: 'Helvetica' | 'Times' | 'Courier',
   loadedName?: string,
   fallbackName?: string,
+  textSample?: string,
 ): string {
-  const generic =
-    fontFamily === 'Times'
-      ? `${INDIC_FONT_FALLBACK}, "Times New Roman", Georgia, serif`
-      : fontFamily === 'Courier'
-        ? `${INDIC_FONT_FALLBACK}, "Courier New", Courier, monospace`
-        : `${INDIC_FONT_FALLBACK}, Helvetica, Arial, sans-serif`;
-  const parts: string[] = [];
-  if (loadedName && /^[a-zA-Z0-9 _-]+$/.test(loadedName)) {
-    parts.push(`"${loadedName}"`);
-  }
-  if (fallbackName && fallbackName !== 'sans-serif' && fallbackName !== 'serif' && fallbackName !== 'monospace') {
-    parts.push(fallbackName);
-  }
-  parts.push(generic);
-  return parts.join(', ');
+  return buildWorldCssFontStack(fontFamily, textSample, loadedName, fallbackName);
 }
 
 function normalizeColorHexFromOp(fn: number, args: unknown[], OPS: typeof pdfjsLib.OPS): string | null {
@@ -669,23 +655,89 @@ export async function extractPageTextRegions(
 ): Promise<{ regions: DetectedTextRegion[]; lines: string[] }> {
   const vp = page.getViewport({ scale: 1.0 });
 
-  // Populate page.commonObjs font descriptors & exact fill colors from operator list
+  // Populate page.commonObjs font descriptors, exact fill colors & vector underline rules from operator list
   const fontColorMap = new Map<string, string>();
   const fontRunColors: string[] = [];
+  const underlineRules: Array<{ x0: number; x1: number; y: number }> = [];
   try {
     const opList = await page.getOperatorList();
     const OPS = pdfjsLib.OPS;
     const colorStack: string[] = ['#111827'];
+    const ctmStack: number[][] = [];
     let currentColor = '#111827';
     let currentFont = '';
+    let ctm: number[] = [1, 0, 0, 1, 0, 0];
+
+    const recordCandidateRule = (xA: number, yA: number, xB: number, yB: number, thick = 1) => {
+      const m = pdfjsLib.Util.transform(vp.transform, ctm);
+      const px0 = m[0] * xA + m[2] * yA + m[4];
+      const py0 = m[1] * xA + m[3] * yA + m[5];
+      const px1 = m[0] * xB + m[2] * yB + m[4];
+      const py1 = m[1] * xB + m[3] * yB + m[5];
+      const w = Math.abs(px1 - px0);
+      const dy = Math.abs(py1 - py0);
+      const scaleY = Math.hypot(m[2], m[3]) || 1;
+      const effThick = Math.max(dy, thick * scaleY);
+      if (w >= 5 && effThick <= 3.2 && w > effThick * 2.2) {
+        underlineRules.push({
+          x0: Math.min(px0, px1),
+          x1: Math.max(px0, px1),
+          y: (py0 + py1) / 2,
+        });
+      }
+    };
+
     for (let i = 0; i < opList.fnArray.length; i++) {
       const fn = opList.fnArray[i];
       const args = (opList.argsArray[i] || []) as unknown[];
       if (fn === OPS.save) {
         colorStack.push(currentColor);
+        ctmStack.push([...ctm]);
       } else if (fn === OPS.restore) {
         if (colorStack.length > 1) {
           currentColor = colorStack.pop() || '#111827';
+        }
+        ctm = ctmStack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (fn === OPS.transform && args.length >= 6) {
+        ctm = pdfjsLib.Util.transform(ctm, args as number[]);
+      } else if (fn === OPS.constructPath && Array.isArray(args[0]) && Array.isArray(args[1])) {
+        const subOps = args[0] as number[];
+        const coords = args[1] as number[];
+        let ci = 0;
+        let curX = 0;
+        let curY = 0;
+        for (const sop of subOps) {
+          if (sop === OPS.moveTo) {
+            curX = coords[ci++] || 0;
+            curY = coords[ci++] || 0;
+          } else if (sop === OPS.lineTo) {
+            const nx = coords[ci++] || 0;
+            const ny = coords[ci++] || 0;
+            recordCandidateRule(curX, curY, nx, ny, 0.8);
+            curX = nx;
+            curY = ny;
+          } else if (sop === OPS.curveTo) {
+            curX = coords[ci + 4] || 0;
+            curY = coords[ci + 5] || 0;
+            ci += 6;
+          } else if (sop === OPS.curveTo2 || sop === OPS.curveTo3) {
+            curX = coords[ci + 2] || 0;
+            curY = coords[ci + 3] || 0;
+            ci += 4;
+          } else if (sop === OPS.rectangle) {
+            const rx = coords[ci++] || 0;
+            const ry = coords[ci++] || 0;
+            const rw = coords[ci++] || 0;
+            const rh = coords[ci++] || 0;
+            if (Math.abs(rh) <= 3.2 && Math.abs(rw) >= 5) {
+              recordCandidateRule(rx, ry + rh / 2, rx + rw, ry + rh / 2, Math.abs(rh));
+            }
+          }
+        }
+      } else if (fn === OPS.rectangle && args.length >= 4) {
+        const [rx, ry, rw, rh] = args.map((v) => Number(v) || 0);
+        if (Math.abs(rh) <= 3.2 && Math.abs(rw) >= 5) {
+          recordCandidateRule(rx, ry + rh / 2, rx + rw, ry + rh / 2, Math.abs(rh));
         }
       } else if (fn === OPS.setFont && typeof args[0] === 'string') {
         currentFont = args[0];
@@ -802,14 +854,29 @@ export async function extractPageTextRegions(
       /italic|oblique|slant|[-_]it\b|[-_]i\b/i.test(fontDescriptorStr);
 
     const mappedFamily = mapFontName(fontDescriptorStr);
-    const cssFont = buildCssFontStack(mappedFamily, fontObj?.loadedName, fontObj?.fallbackName);
+    const cssFont = buildCssFontStack(mappedFamily, fontObj?.loadedName, fontObj?.fallbackName, item.str);
     const opColor = fontRunColors[order] || fontColorMap.get(item.fontName) || '';
+
+    const itemX0 = Math.max(0, xPt);
+    const itemX1 = Math.min(vp.width, xPt + itemW);
+    const itemBaseY = Math.max(0, Math.min(vp.height, baselineYPt));
+    const spanW = Math.max(1, itemX1 - itemX0);
+    const underline = underlineRules.some((r) => {
+      const dy = r.y - itemBaseY;
+      if (dy < 0.25 || dy > Math.max(4.5, fontSizePt * 0.36)) return false;
+      const overlap = Math.min(itemX1, r.x1) - Math.max(itemX0, r.x0);
+      if (overlap / spanW < 0.6) return false;
+      // Ignore full-page horizontal dividers / wide table cell rules extending far beyond this word
+      const ruleW = r.x1 - r.x0;
+      if (ruleW > vp.width * 0.85 && spanW < vp.width * 0.45) return false;
+      return true;
+    });
 
     rawItems.push({
       str: item.str,
-      xPt: Math.max(0, xPt),
-      endXPt: Math.min(vp.width, xPt + itemW),
-      baselineYPt: Math.max(0, Math.min(vp.height, baselineYPt)),
+      xPt: itemX0,
+      endXPt: itemX1,
+      baselineYPt: itemBaseY,
       topPt,
       bottomPt,
       fontSizePt,
@@ -819,6 +886,7 @@ export async function extractPageTextRegions(
       hasExactColor: Boolean(opColor),
       bold,
       italic,
+      underline,
       order: order++,
       explicitSpaceBefore,
     });
@@ -886,6 +954,92 @@ export async function extractPageTextRegions(
 
   buckets.sort((a, b) => a.baselineYPt - b.baselineYPt);
 
+  // Page-Wide Vertical Column Gutter River Detector (XY-Cut whitespace river analysis):
+  // Finds consistent vertical gutters shared across 3+ rows (e.g., 1.5%-3% magazine/newspaper
+  // column gaps) so two side-by-side columns are NEVER glued into one full-width line,
+  // while genuine full-width single lines (headlines, subheadings, footers) remain 100% intact!
+  interface GutterCorridor {
+    x0: number;
+    x1: number;
+    minY: number;
+    maxY: number;
+    rows: number;
+    x0s: number[];
+    x1s: number[];
+  }
+  const candidateCorridors: GutterCorridor[] = [];
+  const minRiverGapPt = Math.max(5.5, vp.width * 0.0115);
+  const minOverlapPt = Math.max(2.0, vp.width * 0.004);
+
+  for (const bucket of buckets) {
+    if (bucket.items.length < 2) continue;
+    const sorted = [...bucket.items].sort((a, b) => a.xPt - b.xPt);
+    const rowStartX = sorted[0].xPt;
+    const rowEndX = Math.max(...sorted.map((s) => s.endXPt));
+    let runMaxEndX = sorted[0].endXPt;
+
+    for (let i = 1; i < sorted.length; i++) {
+      const it = sorted[i];
+      const gap = it.xPt - runMaxEndX;
+      if (
+        gap >= minRiverGapPt &&
+        runMaxEndX > vp.width * 0.14 &&
+        it.xPt < vp.width * 0.86 &&
+        runMaxEndX - rowStartX >= vp.width * 0.04 &&
+        rowEndX - it.xPt >= vp.width * 0.04
+      ) {
+        const gx0 = runMaxEndX;
+        const gx1 = it.xPt;
+        const match = candidateCorridors.find((c) => {
+          const overlap = Math.min(c.x1, gx1) - Math.max(c.x0, gx0);
+          return overlap >= minOverlapPt;
+        });
+        if (match) {
+          match.x0s.push(gx0);
+          match.x1s.push(gx1);
+          match.x0 = Math.max(match.x0, Math.min(gx0, match.x1 - minOverlapPt));
+          match.x1 = Math.min(match.x1, Math.max(gx1, match.x0 + minOverlapPt));
+          match.minY = Math.min(match.minY, bucket.baselineYPt);
+          match.maxY = Math.max(match.maxY, bucket.baselineYPt);
+          match.rows += 1;
+        } else {
+          candidateCorridors.push({
+            x0: gx0,
+            x1: gx1,
+            minY: bucket.baselineYPt,
+            maxY: bucket.baselineYPt,
+            rows: 1,
+            x0s: [gx0],
+            x1s: [gx1],
+          });
+        }
+      }
+      runMaxEndX = Math.max(runMaxEndX, it.endXPt);
+    }
+  }
+
+  const verticalGutters = candidateCorridors
+    .filter((c) => {
+      const sorted0 = [...c.x0s].sort((a, b) => a - b);
+      const sorted1 = [...c.x1s].sort((a, b) => a - b);
+      const medX0 = sorted0[Math.floor(sorted0.length / 2)] ?? c.x0;
+      const medX1 = sorted1[Math.floor(sorted1.length / 2)] ?? c.x1;
+      const medW = medX1 - medX0;
+      return c.rows >= 3 || (c.rows >= 2 && medW >= vp.width * 0.028);
+    })
+    .map((c) => {
+      const sorted0 = [...c.x0s].sort((a, b) => a - b);
+      const sorted1 = [...c.x1s].sort((a, b) => a - b);
+      const medX0 = sorted0[Math.floor(sorted0.length / 2)] ?? c.x0;
+      const medX1 = sorted1[Math.floor(sorted1.length / 2)] ?? c.x1;
+      return {
+        x0: medX0,
+        x1: medX1,
+        minY: c.minY,
+        maxY: c.maxY,
+      };
+    });
+
   const lines: string[] = [];
   const regions: DetectedTextRegion[] = [];
   const usedIds = new Set<string>();
@@ -924,12 +1078,23 @@ export async function extractPageTextRegions(
       const mustStayAttached =
         startsWithIndicDependentMark(it.str) || endsWithNonTamilVirama(prev.str);
 
+      const crossesColumnGutter = verticalGutters.some(
+        (g) =>
+          bucket.baselineYPt >= g.minY - 8 &&
+          bucket.baselineYPt <= g.maxY + 8 &&
+          prevMaxEndX <= g.x1 + 3 &&
+          it.xPt >= g.x0 - 3 &&
+          gap >= Math.max(4.5, vp.width * 0.0095),
+      );
+
       const shouldSplit =
         !mustStayAttached &&
-        (gap > avgFont * 1.05 ||
+        (crossesColumnGutter ||
+          gap > avgFont * 1.05 ||
           fontDiff > 0.18 ||
           prev.bold !== it.bold ||
           prev.italic !== it.italic ||
+          prev.underline !== it.underline ||
           prev.fontFamily !== it.fontFamily ||
           (prev.hasExactColor && it.hasExactColor && prev.colorHex !== it.colorHex));
 
@@ -1077,6 +1242,7 @@ export async function extractPageTextRegions(
         fontFamily: seg.dominant.fontFamily,
         bold: seg.dominant.bold,
         italic: seg.dominant.italic,
+        underline: seg.dominant.underline,
       });
     });
   }
@@ -1093,7 +1259,181 @@ export async function extractPageTextRegions(
 }
 
 /**
- * Samples actual background color (around the perimeter) and foreground text ink color
+ * Extracts embedded raster images from a PDF page via the PDF operator list
+ * (tracking CTM save/restore/transform stacks accurately across all rotations).
+ * Enables Adobe/Sejda-class Click-to-Replace, Move/Resize, and Delete on embedded PDF images.
+ */
+export async function extractPageImageRegions(
+  page: pdfjsLib.PDFPageProxy,
+  pageNumber: number,
+  effectiveRotation?: number,
+): Promise<DetectedImageRegion[]> {
+  const rot = effectiveRotation !== undefined ? effectiveRotation : ((page.rotate || 0) % 360 + 360) % 360;
+  const vp1 = page.getViewport({ scale: 1.0, rotation: rot });
+  const pageW = Math.max(1, vp1.width);
+  const pageH = Math.max(1, vp1.height);
+
+  try {
+    const opList = await page.getOperatorList();
+    const { OPS } = pdfjsLib;
+    const stack: number[][] = [];
+    let ctm: number[] = [1, 0, 0, 1, 0, 0];
+    const found: DetectedImageRegion[] = [];
+
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i];
+      const args = opList.argsArray[i];
+
+      if (fn === OPS.save) {
+        stack.push([...ctm]);
+      } else if (fn === OPS.restore) {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (fn === OPS.transform && Array.isArray(args) && args.length >= 6) {
+        ctm = pdfjsLib.Util.transform(ctm, args as number[]);
+      } else if (
+        fn === OPS.paintImageXObject ||
+        fn === OPS.paintInlineImageXObject ||
+        fn === OPS.paintImageXObjectRepeat ||
+        fn === (OPS as Record<string, number>).paintJpegXObject
+      ) {
+        // Project the unit image square (0,0)-(1,1) into viewport pixel space
+        const fullM = pdfjsLib.Util.transform(vp1.transform, ctm);
+        const corners: Array<[number, number]> = [
+          [0, 0],
+          [1, 0],
+          [0, 1],
+          [1, 1],
+        ].map(([ux, uy]) => [
+          fullM[0] * ux + fullM[2] * uy + fullM[4],
+          fullM[1] * ux + fullM[3] * uy + fullM[5],
+        ]);
+        const xs = corners.map((c) => c[0]);
+        const ys = corners.map((c) => c[1]);
+        const minX = Math.max(0, Math.min(...xs));
+        const maxX = Math.min(pageW, Math.max(...xs));
+        const minY = Math.max(0, Math.min(...ys));
+        const maxY = Math.min(pageH, Math.max(...ys));
+
+        const x = minX / pageW;
+        const y = minY / pageH;
+        const width = (maxX - minX) / pageW;
+        const height = (maxY - minY) / pageH;
+
+        // Ignore tiny 1px spacer/mask tiles and full-page background scans (>94% both axes)
+        if (width < 0.02 || height < 0.02) continue;
+        if (width > 0.94 && height > 0.94) continue;
+
+        // Deduplicate nearly identical overlapping image ops (e.g. SMask + image)
+        const dup = found.some(
+          (prev) =>
+            Math.abs(prev.x - x) < 0.012 &&
+            Math.abs(prev.y - y) < 0.012 &&
+            Math.abs(prev.width - width) < 0.015 &&
+            Math.abs(prev.height - height) < 0.015,
+        );
+        if (dup) continue;
+
+        found.push({
+          id: `p${pageNumber}_img_${found.length}`,
+          pageNumber,
+          x,
+          y,
+          width,
+          height,
+          bgHex: '#FFFFFF',
+        });
+      }
+    }
+
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Samples the surrounding paper/cell background color around each detected embedded PDF image
+ * so Delete Image and Replace Image blend seamlessly without leaving white rectangles on tinted pages.
+ */
+export function sampleImageRegionsBgFromCanvas(
+  canvas: HTMLCanvasElement,
+  images: DetectedImageRegion[],
+): DetectedImageRegion[] {
+  if (!images.length || canvas.width < 4 || canvas.height < 4) return images;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return images;
+
+  let imgData: ImageData;
+  try {
+    imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } catch {
+    return images;
+  }
+
+  const { data, width: cw, height: ch } = imgData;
+  const getPixel = (px: number, py: number): [number, number, number] => {
+    const cx = Math.max(0, Math.min(cw - 1, Math.round(px)));
+    const cy = Math.max(0, Math.min(ch - 1, Math.round(py)));
+    const off = (cy * cw + cx) * 4;
+    return [data[off], data[off + 1], data[off + 2]];
+  };
+
+  return images.map((img) => {
+    const x0 = Math.floor(img.x * cw);
+    const y0 = Math.floor(img.y * ch);
+    const x1 = Math.ceil((img.x + img.width) * cw);
+    const y1 = Math.ceil((img.y + img.height) * ch);
+    const margin = Math.max(2, Math.min(6, Math.round(Math.min(cw, ch) * 0.004)));
+    const samples: Array<[number, number, number]> = [];
+    const steps = 8;
+    for (let i = 0; i <= steps; i++) {
+      const sx = x0 + ((x1 - x0) * i) / steps;
+      const sy = y0 + ((y1 - y0) * i) / steps;
+      samples.push(getPixel(sx, y0 - margin));
+      samples.push(getPixel(sx, y1 + margin));
+      samples.push(getPixel(x0 - margin, sy));
+      samples.push(getPixel(x1 + margin, sy));
+    }
+    const rs = samples.map((p) => p[0]).sort((a, b) => a - b);
+    const gs = samples.map((p) => p[1]).sort((a, b) => a - b);
+    const bs = samples.map((p) => p[2]).sort((a, b) => a - b);
+    // 65th percentile avoids thin dark borders right beside embedded images
+    const idx = Math.min(samples.length - 1, Math.floor(samples.length * 0.65));
+    return {
+      ...img,
+      bgHex: rgbToHex(rs[idx], gs[idx], bs[idx]),
+    };
+  });
+}
+
+/**
+ * Crops an embedded PDF image region directly from the rendered HiDPI page canvas
+ * so users can move or resize existing PDF images cleanly in place.
+ */
+export function cropRegionFromCanvas(
+  canvas: HTMLCanvasElement,
+  region: { x: number; y: number; width: number; height: number },
+): string | null {
+  if (!canvas || canvas.width < 4 || canvas.height < 4) return null;
+  const sx = Math.max(0, Math.floor(region.x * canvas.width));
+  const sy = Math.max(0, Math.floor(region.y * canvas.height));
+  const sw = Math.max(2, Math.min(canvas.width - sx, Math.ceil(region.width * canvas.width)));
+  const sh = Math.max(2, Math.min(canvas.height - sy, Math.ceil(region.height * canvas.height)));
+  const out = document.createElement('canvas');
+  out.width = sw;
+  out.height = sh;
+  const ctx = out.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  try {
+    return out.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Samples actual background color (table-border-aware) and foreground text ink color
  * (highest-contrast pixels inside the text bounding box) from a rendered PDF page canvas.
  */
 export function sampleRegionColorsFromCanvas(
@@ -1131,34 +1471,38 @@ export function sampleRegionColorsFromCanvas(
     const rw = Math.max(2, x1 - x0);
     const rh = Math.max(2, y1 - y0);
 
-    // 1. Sample perimeter pixels just outside the text box to find true paper/cell background
+    // 1. Sample interior-edge & tight-perimeter pixels to capture cell/paper background
+    // while ignoring thin 1-2px dark table borders or underlines immediately outside the text
     const bgSamples: Array<[number, number, number]> = [];
     const steps = 10;
     for (let i = 0; i <= steps; i++) {
       const sx = x0 + (rw * i) / steps;
-      bgSamples.push(getPixel(sx, y0 - 2));
-      bgSamples.push(getPixel(sx, y1 + 2));
+      bgSamples.push(getPixel(sx, y0));
+      bgSamples.push(getPixel(sx, y1));
+      bgSamples.push(getPixel(sx, Math.max(0, y0 - 1)));
+      bgSamples.push(getPixel(sx, Math.min(ch - 1, y1 + 1)));
     }
-    bgSamples.push(getPixel(x0 - 2, y0 + rh * 0.5));
-    bgSamples.push(getPixel(x1 + 2, y0 + rh * 0.5));
-    bgSamples.push(getPixel(x0 - 2, y0 - 2));
-    bgSamples.push(getPixel(x1 + 2, y1 + 2));
+    bgSamples.push(getPixel(Math.max(0, x0 - 1), y0 + rh * 0.5));
+    bgSamples.push(getPixel(Math.min(cw - 1, x1 + 1), y0 + rh * 0.5));
 
-    // Median RGB (robust against table gridlines or stray neighbor pixels)
-    const rs = bgSamples.map((p) => p[0]).sort((a, b) => a - b);
-    const gs = bgSamples.map((p) => p[1]).sort((a, b) => a - b);
-    const bs = bgSamples.map((p) => p[2]).sort((a, b) => a - b);
-    const mid = Math.floor(bgSamples.length / 2);
-    const bgRgb: [number, number, number] = [rs[mid], gs[mid], bs[mid]];
-    const bgHex = rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]);
+    // Sort complete RGB pixel tuples by luminance (never mixing channels from different pixels!)
+    // and pick the 72nd-percentile sample to ignore dark 1-2px callout/table gridlines & strokes
+    const lumOf = (rgb: [number, number, number]) =>
+      0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+    const sortedBg = [...bgSamples].sort((a, b) => lumOf(a) - lumOf(b));
+    const bgIdx = Math.min(sortedBg.length - 1, Math.floor(sortedBg.length * 0.72));
+    let bgRgb: [number, number, number] = sortedBg[bgIdx] || [255, 255, 255];
+    let bgHex = rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]);
 
     // 2. Sample interior pixels and take median of highest-contrast ink pixels
     const fgCandidates: Array<{ rgb: [number, number, number]; dist: number }> = [];
+    const interiorPixels: Array<[number, number, number]> = [];
     const stepX = Math.max(1, Math.floor(rw / 24));
     const stepY = Math.max(1, Math.floor(rh / 12));
     for (let py = y0 + 1; py < y1 - 1; py += stepY) {
       for (let px = x0 + 1; px < x1 - 1; px += stepX) {
         const pxRgb = getPixel(px, py);
+        interiorPixels.push(pxRgb);
         const dist = colorDistSq(pxRgb, bgRgb);
         if (dist > 900) {
           fgCandidates.push({ rgb: pxRgb, dist });
@@ -1171,14 +1515,74 @@ export function sampleRegionColorsFromCanvas(
       if (fgCandidates.length >= 3) {
         fgCandidates.sort((a, b) => b.dist - a.dist);
         const topSlice = fgCandidates.slice(0, Math.max(3, Math.floor(fgCandidates.length * 0.25)));
-        const fr = topSlice.map((p) => p.rgb[0]).sort((a, b) => a - b);
-        const fg = topSlice.map((p) => p.rgb[1]).sort((a, b) => a - b);
-        const fb = topSlice.map((p) => p.rgb[2]).sort((a, b) => a - b);
+        topSlice.sort((a, b) => lumOf(a.rgb) - lumOf(b.rgb));
         const fMid = Math.floor(topSlice.length / 2);
-        colorHex = rgbToHex(fr[fMid], fg[fMid], fb[fMid]);
+        const midRgb = topSlice[fMid].rgb;
+        colorHex = rgbToHex(midRgb[0], midRgb[1], midRgb[2]);
       } else {
-        const lum = 0.299 * bgRgb[0] + 0.587 * bgRgb[1] + 0.114 * bgRgb[2];
+        const lum = lumOf(bgRgb);
         colorHex = lum < 128 ? '#FFFFFF' : '#111827';
+      }
+    }
+
+    // 2b. Guaranteed readability contrast guard:
+    // Prevent dark-on-dark (e.g. callout border pixel mistakenly sampled as bgHex for black text)
+    // or light-on-light combinations during inline editing.
+    const parseHexRgb = (hex: string): [number, number, number] | null => {
+      const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
+      if (!m) return null;
+      const n = parseInt(m[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const fgRgbParsed = parseHexRgb(colorHex);
+    if (fgRgbParsed) {
+      const bgLum = lumOf(bgRgb);
+      const fgLum = lumOf(fgRgbParsed);
+      if (Math.abs(bgLum - fgLum) < 72) {
+        if (reg.hasExactColor && interiorPixels.length >= 4) {
+          // Trust exact PDF ink color and pick the highest-contrast interior paper/fill pixel
+          const sortedInt = [...interiorPixels].sort((a, b) => lumOf(a) - lumOf(b));
+          const candidate =
+            fgLum < 128
+              ? sortedInt[Math.min(sortedInt.length - 1, Math.floor(sortedInt.length * 0.85))]
+              : sortedInt[Math.floor(sortedInt.length * 0.15)];
+          if (candidate && Math.abs(lumOf(candidate) - fgLum) >= 72) {
+            bgRgb = candidate;
+            bgHex = rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]);
+          } else {
+            bgHex = fgLum < 128 ? '#FFFFFF' : '#111827';
+          }
+        } else {
+          colorHex = bgLum < 128 ? '#FFFFFF' : '#111827';
+        }
+      }
+    }
+
+    // 3. Canvas-based underline fallback (detects solid underline bar right under baseline
+    // while ignoring full-width table borders extending far outside left & right of the text)
+    let underline = Boolean(reg.underline);
+    if (!underline && rw >= 12 && rh >= 8) {
+      const basePx = Math.round((reg.baselineY || reg.y + reg.height * 0.82) * ch);
+      const ulStart = Math.max(0, basePx + 1);
+      const ulEnd = Math.min(ch - 1, basePx + Math.max(3, Math.round(rh * 0.25)));
+      for (let py = ulStart; py <= ulEnd; py++) {
+        let inkHits = 0;
+        let totalChecks = 0;
+        const sampleStep = Math.max(1, Math.floor(rw / 32));
+        for (let px = x0 + 1; px < x1 - 1; px += sampleStep) {
+          totalChecks++;
+          if (colorDistSq(getPixel(px, py), bgRgb) > 1200) {
+            inkHits++;
+          }
+        }
+        if (totalChecks >= 6 && inkHits / totalChecks >= 0.78) {
+          const farLeftInk = colorDistSq(getPixel(x0 - Math.max(8, Math.round(rh)), py), bgRgb) > 1200;
+          const farRightInk = colorDistSq(getPixel(x1 + Math.max(8, Math.round(rh)), py), bgRgb) > 1200;
+          if (!(farLeftInk && farRightInk)) {
+            underline = true;
+            break;
+          }
+        }
       }
     }
 
@@ -1186,6 +1590,7 @@ export function sampleRegionColorsFromCanvas(
       ...reg,
       bgHex,
       colorHex,
+      underline,
     };
   });
 }
@@ -1224,6 +1629,7 @@ export function computeDifferentialEdit(ann: PdfAnnotation): DifferentialEditPla
       Math.abs((ann.fontSize ?? ann.origFontSize) - ann.origFontSize) >= 0.2) ||
     (ann.origBold !== undefined && Boolean(ann.bold) !== Boolean(ann.origBold)) ||
     (ann.origItalic !== undefined && Boolean(ann.italic) !== Boolean(ann.origItalic)) ||
+    (ann.origUnderline !== undefined && Boolean(ann.underline) !== Boolean(ann.origUnderline)) ||
     (ann.origColor !== undefined &&
       (ann.color || ann.origColor).toUpperCase() !== ann.origColor.toUpperCase());
 
@@ -1571,21 +1977,28 @@ export async function flattenAnnotationsToPdf(
         const diffLines = renderText.split('\n');
         const isSingleLine = diffLines.length === 1;
 
-        // 1. Differential mask: ONLY covers removed/replaced characters (zero mask for pure appends like "s"!)
+        // 1. Tight border-safe differential mask: covers ONLY replaced glyphs without touching adjacent lines or borders
+        // (When masking an originally underlined word, extend slightly downward so the old underline disappears cleanly)
         if (diff.needsMask && diff.maskW > 0) {
           const bg = hexToRgb01(ann.bgColor || '#FFFFFF');
-          const padLeftNorm = diff.preservePrefixLen > 0 ? Math.min(0.001, 0.4 / Math.max(1, pw)) : Math.min(0.004, 1.4 / Math.max(1, pw));
-          const padRightNorm = Math.min(0.004, 1.4 / Math.max(1, pw));
-          const padYNorm = Math.min(0.0025, 1.0 / Math.max(1, ph));
+          const padLeftNorm =
+            diff.preservePrefixLen > 0
+              ? Math.min(0.0006, 0.25 / Math.max(1, pw))
+              : Math.min(0.0012, 0.45 / Math.max(1, pw));
+          const padRightNorm = Math.min(0.0012, 0.45 / Math.max(1, pw));
+          const padTopNorm = Math.min(0.0008, 0.3 / Math.max(1, ph));
+          const padBottomNorm = ann.origUnderline
+            ? Math.min(0.0055, Math.max(2.0, baseFontSize * 0.22) / Math.max(1, ph))
+            : padTopNorm;
           const p1 = mapPoint(
             Math.max(0, diff.maskX - padLeftNorm),
-            Math.max(0, diff.maskY - padYNorm),
+            Math.max(0, diff.maskY - padTopNorm),
             crop,
             rot,
           );
           const p2 = mapPoint(
             Math.min(1, diff.maskX + diff.maskW + padRightNorm),
-            Math.min(1, diff.maskY + diff.maskH + padYNorm),
+            Math.min(1, diff.maskY + diff.maskH + padBottomNorm),
             crop,
             rot,
           );
@@ -1598,9 +2011,9 @@ export async function flattenAnnotationsToPdf(
           });
         }
 
-        // 2. Draw added/changed text cleanly (Vector Helvetica/Times/Courier for WinAnsi, 4x-DPI HarfBuzz PNG for Telugu/Tamil/Hindi Unicode)
+        // 2. Draw added/changed text cleanly (Vector Helvetica/Times/Courier for WinAnsi, 4x-DPI HarfBuzz PNG for Unicode)
         if (renderText.length > 0) {
-          const maxAvailPt = Math.max(12, diff.availableDrawWidth * pw);
+          const maxAvailPt = Math.max(10, diff.availableDrawWidth * pw - 1.0);
           const deltaY = ann.origY !== undefined ? ann.y - ann.origY : 0;
           const baselineYNorm =
             ann.baselineY !== undefined
@@ -1615,7 +2028,8 @@ export async function flattenAnnotationsToPdf(
               Boolean(ann.bold),
               Boolean(ann.italic),
               ann.color || '#111827',
-              isSingleLine ? maxAvailPt : undefined,
+              maxAvailPt,
+              Boolean(ann.underline),
             );
             if (rendered) {
               const embedded = await pdfDoc.embedPng(rendered.bytes);
@@ -1628,24 +2042,45 @@ export async function flattenAnnotationsToPdf(
               page.drawImage(embedded, {
                 x: anchor.x + rx,
                 y: anchor.y + ry,
-                width: rendered.widthPt,
+                width: Math.min(rendered.widthPt, maxAvailPt + rendered.padXPt * 2),
                 height: rendered.heightPt,
                 rotate: rot ? degrees(rot) : undefined,
               });
             }
           } else {
+            // Strictly clamp drawFontSize across ALL lines (single-line AND multi-line!) so exported PDF
+            // text NEVER overflows horizontally into adjacent columns or vertically onto neighboring lines!
             let drawFontSize = baseFontSize;
-            if (isSingleLine) {
-              const measured = font.widthOfTextAtSize(diffLines[0], drawFontSize);
-              if (measured > maxAvailPt && measured > 0) {
-                drawFontSize = Math.max(6, drawFontSize * (maxAvailPt / measured));
-              }
+            const slotHeightPt = Math.max(7, h);
+            if (isSingleLine && !diff.isDifferential) {
+              drawFontSize = Math.min(drawFontSize, Math.max(5.0, slotHeightPt * 0.84));
             }
-            const lineHeight = drawFontSize * 1.18;
+            let maxLineWidthPt = 0;
+            for (const ln of diffLines) {
+              if (!ln) continue;
+              const lw = font.widthOfTextAtSize(ln, drawFontSize);
+              if (lw > maxLineWidthPt) maxLineWidthPt = lw;
+            }
+            if (maxLineWidthPt > maxAvailPt && maxLineWidthPt > 0) {
+              drawFontSize = Math.max(4.5, drawFontSize * (maxAvailPt / maxLineWidthPt));
+            }
+
+            const lineHeight = isSingleLine
+              ? drawFontSize * 1.15
+              : Math.min(drawFontSize * 1.16, Math.max(5.5, slotHeightPt / Math.max(1, diffLines.length)));
+
+            const effectiveFirstBaselineNorm =
+              isSingleLine && !diff.isDifferential
+                ? Math.min(
+                    0.992,
+                    ann.y + Math.min(ann.height * 0.86, (slotHeightPt * 0.5 + drawFontSize * 0.32) / Math.max(1, ph)),
+                  )
+                : baselineYNorm;
 
             diffLines.forEach((line, idx) => {
               if (!line) return;
-              const lineBaselineNorm = baselineYNorm + (idx * lineHeight) / Math.max(1, ph);
+              const lineBaselineNorm =
+                effectiveFirstBaselineNorm + (idx * lineHeight) / Math.max(1, ph);
               const anchor = mapPoint(diff.drawX, lineBaselineNorm, crop, rot);
               page.drawText(line, {
                 x: anchor.x,
@@ -1655,6 +2090,20 @@ export async function flattenAnnotationsToPdf(
                 color: rgb(c.r, c.g, c.b),
                 rotate: rot ? degrees(rot) : undefined,
               });
+              if (ann.underline) {
+                const lineW = font.widthOfTextAtSize(line, drawFontSize);
+                if (lineW > 0.5) {
+                  const ulYNorm = lineBaselineNorm + Math.max(1.1, drawFontSize * 0.14) / Math.max(1, ph);
+                  const uStart = mapPoint(diff.drawX, ulYNorm, crop, rot);
+                  const uEnd = mapPoint(Math.min(1, diff.drawX + lineW / Math.max(1, pw)), ulYNorm, crop, rot);
+                  page.drawLine({
+                    start: uStart,
+                    end: uEnd,
+                    thickness: Math.max(0.6, drawFontSize * 0.065),
+                    color: rgb(c.r, c.g, c.b),
+                  });
+                }
+              }
             });
           }
         }
@@ -1674,6 +2123,8 @@ export async function flattenAnnotationsToPdf(
               Boolean(ann.bold),
               Boolean(ann.italic),
               ann.color || '#111827',
+              undefined,
+              Boolean(ann.underline),
             );
             if (rendered) {
               const embedded = await pdfDoc.embedPng(rendered.bytes);
@@ -1706,6 +2157,20 @@ export async function flattenAnnotationsToPdf(
                 rotate: rot ? degrees(rot) : undefined,
                 ...(!isSingleLine ? { maxWidth: Math.max(w, 40) } : {}),
               });
+              if (ann.underline) {
+                const lineW = font.widthOfTextAtSize(line, baseFontSize);
+                if (lineW > 0.5) {
+                  const ulYNorm = lineBaselineNorm + Math.max(1.1, baseFontSize * 0.14) / Math.max(1, ph);
+                  const uStart = mapPoint(ann.x, ulYNorm, crop, rot);
+                  const uEnd = mapPoint(Math.min(1, ann.x + lineW / Math.max(1, pw)), ulYNorm, crop, rot);
+                  page.drawLine({
+                    start: uStart,
+                    end: uEnd,
+                    thickness: Math.max(0.6, baseFontSize * 0.065),
+                    color: rgb(c.r, c.g, c.b),
+                  });
+                }
+              }
             });
           }
         }
@@ -1880,7 +2345,210 @@ export async function flattenAnnotationsToPdf(
     }
   }
 
+  // Persist compact re-editable text snapshots in a private PDF Info entry so saved edits
+  // (including Unicode/Indic edits & erased words) remain cleanly re-editable on reload without old covered text ghosting back.
+  try {
+    const textLikeAnns = annotations.filter(
+      (a) => a.kind === 'editText' || (a.kind === 'text' && (a.text || '').trim().length > 0),
+    );
+    if (textLikeAnns.length > 0) {
+      pdfDoc.setModificationDate(new Date());
+      const infoDict = pdfDoc.context.lookupMaybe(pdfDoc.context.trailerInfo.Info, PDFDict);
+      if (infoDict) {
+        let existingEdits: EmbeddedDocFlowEdit[] = [];
+        const rawExisting = infoDict.get(PDFName.of('DocFlowEdits'));
+        if (rawExisting instanceof PDFHexString || rawExisting instanceof PDFString) {
+          try {
+            const parsed = JSON.parse(rawExisting.decodeText());
+            if (Array.isArray(parsed)) existingEdits = parsed as EmbeddedDocFlowEdit[];
+          } catch {
+            existingEdits = [];
+          }
+        }
+
+        const merged = [...existingEdits];
+        for (const ann of textLikeAnns) {
+          const origX = ann.origX ?? ann.x;
+          const origY = ann.origY ?? ann.y;
+          const origW = ann.origWidth ?? ann.width;
+          const origH = ann.origHeight ?? ann.height;
+          const textVal = ann.text ?? '';
+          const deltaY = ann.origY !== undefined ? ann.y - ann.origY : 0;
+          const entry: EmbeddedDocFlowEdit = {
+            id: ann.id,
+            pageNumber: ann.pageNumber,
+            x: Number(ann.x.toFixed(5)),
+            y: Number(ann.y.toFixed(5)),
+            width: Number(Math.max(0.015, ann.width).toFixed(5)),
+            height: Number(Math.max(0.01, ann.height).toFixed(5)),
+            origX: Number(origX.toFixed(5)),
+            origY: Number(origY.toFixed(5)),
+            origWidth: Number(Math.max(0.015, origW).toFixed(5)),
+            origHeight: Number(Math.max(0.01, origH).toFixed(5)),
+            baselineY:
+              ann.baselineY !== undefined ? Number((ann.baselineY + deltaY).toFixed(5)) : undefined,
+            maxWidth: ann.maxWidth !== undefined ? Number(ann.maxWidth.toFixed(5)) : undefined,
+            text: textVal,
+            fontFamily: ann.fontFamily || 'Helvetica',
+            fontSizePt: ann.fontSize || 12,
+            bold: Boolean(ann.bold),
+            italic: Boolean(ann.italic),
+            underline: Boolean(ann.underline),
+            colorHex: ann.color || '#111827',
+            bgHex: ann.bgColor || '#FFFFFF',
+            deleted: textVal.trim().length === 0,
+          };
+
+          // Replace any prior saved edit covering the same region on the same page
+          const matchIdx = merged.findIndex((prev) => {
+            if (prev.pageNumber !== entry.pageNumber) return false;
+            if (prev.id === entry.id) return true;
+            const ix = Math.max(0, Math.min(prev.x + prev.width, entry.origX + entry.origWidth) - Math.max(prev.x, entry.origX));
+            const iy = Math.max(0, Math.min(prev.y + prev.height, entry.origY + entry.origHeight) - Math.max(prev.y, entry.origY));
+            const inter = ix * iy;
+            const minArea = Math.min(prev.width * prev.height, entry.origWidth * entry.origHeight);
+            return minArea > 0 && inter / minArea >= 0.45;
+          });
+          if (matchIdx >= 0) {
+            merged[matchIdx] = entry;
+          } else {
+            merged.push(entry);
+          }
+        }
+
+        const serialized = JSON.stringify(merged.slice(-400));
+        infoDict.set(PDFName.of('DocFlowEdits'), PDFHexString.fromText(serialized));
+      }
+    }
+  } catch {
+    // Never block PDF saving if custom metadata serialization fails
+  }
+
   return saveAsPdf20(pdfDoc);
+}
+
+export interface EmbeddedDocFlowEdit {
+  id: string;
+  pageNumber: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  origX: number;
+  origY: number;
+  origWidth: number;
+  origHeight: number;
+  baselineY?: number;
+  maxWidth?: number;
+  text: string;
+  fontFamily: 'Helvetica' | 'Times' | 'Courier';
+  fontSizePt: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  colorHex: string;
+  bgHex: string;
+  deleted?: boolean;
+}
+
+/**
+ * Reads previously saved DocFlow text edits embedded inside a PDF's Info dictionary so
+ * edited words remain cleanly clickable and re-editable across saves, downloads, and reloads.
+ */
+export async function extractEmbeddedDocFlowEdits(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+): Promise<EmbeddedDocFlowEdit[]> {
+  try {
+    const meta = await pdfDoc.getMetadata().catch(() => null);
+    const info = (meta?.info || {}) as Record<string, unknown>;
+    const raw =
+      info.Custom instanceof Map
+        ? info.Custom.get('DocFlowEdits')
+        : info.Custom && typeof info.Custom === 'object'
+          ? (info.Custom as Record<string, unknown>).DocFlowEdits ?? info.DocFlowEdits
+          : info.DocFlowEdits;
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e): e is EmbeddedDocFlowEdit =>
+        Boolean(e && typeof e === 'object' && typeof e.pageNumber === 'number' && typeof e.x === 'number'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Merges saved DocFlow edits into a page's extracted text regions: removes underlying masked
+ * original text so old words never ghost back, and surfaces every saved edit (including
+ * Unicode/Indic words) as a crisp, directly re-editable region.
+ */
+export function mergeEmbeddedEditsIntoRegions(
+  pageNumber: number,
+  nativeRegions: DetectedTextRegion[],
+  embeddedEdits: EmbeddedDocFlowEdit[],
+): DetectedTextRegion[] {
+  const pageEdits = embeddedEdits.filter((e) => e.pageNumber === pageNumber);
+  if (pageEdits.length === 0) return nativeRegions;
+
+  const overlapsBox = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number },
+  ): boolean => {
+    const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+    if (ix <= 0 || iy <= 0) return false;
+    const inter = ix * iy;
+    const minArea = Math.min(a.width * a.height, b.width * b.height);
+    if (minArea <= 0) return false;
+    const yOverlap = iy / Math.max(0.001, Math.min(a.height, b.height));
+    return inter / minArea >= 0.35 || (yOverlap >= 0.55 && ix >= Math.min(a.width, b.width) * 0.45);
+  };
+
+  // Drop native regions covered by either the original masked area or the newly painted edited text
+  const filteredNative = nativeRegions.filter((reg) => {
+    return !pageEdits.some(
+      (ed) =>
+        overlapsBox(reg, { x: ed.origX, y: ed.origY, width: ed.origWidth, height: ed.origHeight }) ||
+        overlapsBox(reg, { x: ed.x, y: ed.y, width: ed.width, height: ed.height }),
+    );
+  });
+
+  const restoredRegions: DetectedTextRegion[] = pageEdits
+    .filter((ed) => !ed.deleted && ed.text.trim().length > 0)
+    .map((ed, idx) => {
+      const cleanText = normalizeIndicText(ed.text);
+      const baselineY = ed.baselineY ?? Math.min(0.99, ed.y + ed.height * 0.82);
+      return {
+        id: `saved_edit_${makeRegionEditId(pageNumber, ed.x, baselineY)}_${idx}`,
+        pageNumber,
+        text: cleanText,
+        x: ed.x,
+        y: ed.y,
+        width: Math.max(0.02, ed.width),
+        height: Math.max(0.011, ed.height),
+        baselineY,
+        maxWidth: ed.maxWidth ?? Math.max(ed.width, 0.96 - ed.x),
+        fontSizePt: ed.fontSizePt || 12,
+        colorHex: ed.colorHex || '#111827',
+        bgHex: ed.bgHex || '#FFFFFF',
+        fontFamily: ed.fontFamily || 'Helvetica',
+        cssFont:
+          hasNonLatinScript(cleanText) || hasIndicOrCombiningChars(cleanText)
+            ? buildWorldCssFontStack(ed.fontFamily || 'Helvetica', cleanText)
+            : undefined,
+        bold: Boolean(ed.bold),
+        italic: Boolean(ed.italic),
+        underline: Boolean(ed.underline),
+      };
+    });
+
+  return [...filteredNative, ...restoredRegions].sort((a, b) => {
+    const dy = a.y - b.y;
+    if (Math.abs(dy) > 0.008) return dy;
+    return a.x - b.x;
+  });
 }
 
 export interface OrganizePageSpec {

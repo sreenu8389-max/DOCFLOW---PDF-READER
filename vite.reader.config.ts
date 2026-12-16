@@ -23,6 +23,11 @@ export default defineConfig(() => {
     'src/components/PdfOrganizer.tsx': 'export function PdfOrganizer() { return null; }\n',
     'src/components/GoogleAdSlot.tsx': 'export function GoogleAdSlot() { return null; }\n',
     'src/lib/adsense.ts': 'export function ensureAdSenseScriptLoaded() {}\n',
+    'src/lib/analytics.ts':
+      'export function getGaMeasurementId() { return null; }\nexport function initGoogleAnalytics() { return false; }\nexport function trackAnalyticsPageView() {}\nexport function trackAnalyticsEvent() {}\n',
+    'src/lib/siteTraffic.ts':
+      'export const SITE_ADMIN_EMAIL = "";\nexport function recordSiteTrafficHit() {}\nexport function isVerifiedFirebaseAdmin() { return false; }\nexport async function fetchAdminSiteTraffic() { throw new Error("OFFLINE"); }\n',
+    'src/components/AdminTrafficModal.tsx': 'export function AdminTrafficModal() { return null; }\n',
   };
 
   return {
@@ -67,6 +72,12 @@ export default defineConfig(() => {
               /<\/head>/i,
               '  <script src="./android-bridge.js"></script>\n</head>',
             )
+            // Remove Google Tag / Google Analytics scripts from native offline reader
+            .replace(
+              /<script[^>]*googletagmanager\.com\/(?:gtm\.js|gtag\/js)[\s\S]*?<\/script>/gi,
+              '',
+            )
+            .replace(/<script>\s*window\.dataLayer\s*=[\s\S]*?<\/script>/gi, '')
             // Remove online Google AdSense script from native offline reader
             .replace(
               /<script[^>]*googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[\s\S]*?<\/script>/gi,
@@ -123,6 +134,7 @@ export default defineConfig(() => {
             'og-card.jpg',
             'ads.txt',
             'app-ads.txt',
+            'llms.txt',
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',

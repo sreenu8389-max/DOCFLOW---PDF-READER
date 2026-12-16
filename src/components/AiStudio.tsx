@@ -12,15 +12,12 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import type { DocFlowDocument, LayoutPage } from '../types/docflow';
+import type { DocFlowDocument } from '../types/docflow';
 import { triggerDownload } from '../lib/pdfEngine';
 import { PdfToImagePanel } from './PdfToImagePanel';
-import {
-  exportLayoutToDocx,
-  exportLayoutToPptx,
-  exportLayoutToXlsx,
-  extractLayoutPagesFromPdf,
-} from '../lib/officeConverter';
+import { exportPdfBytesToStyledXlsx } from '../lib/pdfToExcelEngine';
+import { exportPdfBytesToStyledDocx } from '../lib/pdfToDocxEngine';
+import { exportPdfBytesToStyledPptx } from '../lib/pdfToPptxEngine';
 import { answerDocumentQuestionLocally, runFreeLocalOcr } from '../lib/localOcrQa';
 import {
   detectDocumentLanguages,
@@ -31,8 +28,6 @@ import {
 import { callOnlineGeminiQa } from '../lib/onlineAiClient';
 import { getDriveAccessToken } from '../lib/firebase';
 import {
-  exportPdfToWordWithGoogleAccount,
-  parseGoogleHtmlToLayoutPages,
   runGoogleAccountPdfOcr,
   tryBrowserOnDeviceAiText,
   useAiScannerEngine,
@@ -87,9 +82,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
   const [qaInput, setQaInput] = useState('');
   const [qaLoading, setQaLoading] = useState(false);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-  const [layoutPages, setLayoutPages] = useState<LayoutPage[] | null>(null);
   const [googleScanUrl, setGoogleScanUrl] = useState<string | null>(null);
-  const [googleScanHtml, setGoogleScanHtml] = useState<string>('');
   const [convertingFormat, setConvertingFormat] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -140,9 +133,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           activeDoc.pageCount || 1,
           (msg) => setOcrProgress(msg),
         );
-        setLayoutPages(null);
         setGoogleScanUrl(result.googleDocUrl || null);
-        setGoogleScanHtml(result.html || '');
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
         setSavedChangeDocId(activeDoc.id);
       } else {
@@ -153,7 +144,6 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           ocrLang,
           { preferOnlineAi: isOnline, title: activeDoc.title },
         );
-        setLayoutPages(null);
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
         setSavedChangeDocId(activeDoc.id);
       }
@@ -191,7 +181,6 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           );
           contextText = extracted.fullText;
           setGoogleScanUrl(extracted.googleDocUrl || null);
-          setGoogleScanHtml(extracted.html || '');
           if (contextText.trim()) {
             await onUpdateOcrAndSummary(activeDoc.id, extracted.fullText, extracted.summary);
           }
@@ -254,69 +243,46 @@ export const AiStudio: React.FC<AiStudioProps> = ({
         : 'Preparing free offline conversion...',
     );
     try {
-      if (useGoogleAi && token) {
-        if (format === 'docx' && activeBytes.byteLength <= 10 * 1024 * 1024) {
-          const docRef = await exportPdfToWordWithGoogleAccount(
-            token,
-            activeBytes,
-            ocrLang,
-            activeDoc.title,
-            (msg) => setConvertProgress(msg),
-          );
-          setGoogleScanUrl(docRef.googleDocUrl);
-          return;
-        }
-
-        // For .xlsx, .pptx, or large >10MB PDFs: extract semantic HTML/text via user's Google AI
-        let html = googleScanHtml;
-        let plainText = activeDoc.ocrText || '';
-        if (!html && !plainText.trim()) {
-          const scanned = await runGoogleAccountPdfOcr(
-            token,
-            activeBytes,
-            ocrLang,
-            activeDoc.title,
-            activeDoc.pageCount || 1,
-            (msg) => setConvertProgress(msg),
-          );
-          html = scanned.html;
-          plainText = scanned.fullText;
-          setGoogleScanHtml(scanned.html);
-          setGoogleScanUrl(scanned.googleDocUrl || null);
-          await onUpdateOcrAndSummary(activeDoc.id, scanned.fullText, scanned.summary);
-        }
-
-        const googlePages = parseGoogleHtmlToLayoutPages(html, plainText);
-        if (googlePages.length > 0) {
-          setLayoutPages(googlePages);
-          setConvertProgress(`Building editable .${format} from Google AI layout...`);
-          if (format === 'docx') {
-            await exportLayoutToDocx(googlePages, activeDoc.title);
-          } else if (format === 'xlsx') {
-            exportLayoutToXlsx(googlePages, activeDoc.title);
-          } else {
-            await exportLayoutToPptx(googlePages, activeDoc.title);
-          }
-          return;
-        }
+      // Excel (.xlsx): ALWAYS use our vector-aware styled PDF-to-Excel engine directly on the PDF bytes
+      // so exact table gridlines, borders, cell fill colors, fonts, bold/italic/underline, wrapped multi-line
+      // cells, merged boxes, embedded logos, number formats, and multi-page tables are 100% preserved!
+      if (format === 'xlsx') {
+        await exportPdfBytesToStyledXlsx(activeBytes, activeDoc.title, {
+          maxPages: 100,
+          ocrLang,
+          preferOnlineAi: isOnline,
+          googleAccessToken: useGoogleAi && token ? token : undefined,
+          onProgress: (msg) => setConvertProgress(msg),
+        });
+        return;
       }
 
-      const pages =
-        layoutPages ??
-        (await extractLayoutPagesFromPdf(
-          activeBytes,
-          50,
-          (msg) => setConvertProgress(msg),
-          ocrLang,
-        ));
-      setLayoutPages(pages);
-      setConvertProgress(`Building editable .${format}...`);
+      // Word (.docx): ALWAYS use our vector-aware styled PDF-to-Word engine directly on the PDF bytes
+      // so exact page sizes, side-by-side two-column headers, colored bordered boxes, shaded banners,
+      // table gridlines & fills, logos, underline/bold/italic, and clean pagination are 100% preserved!
       if (format === 'docx') {
-        await exportLayoutToDocx(pages, activeDoc.title);
-      } else if (format === 'xlsx') {
-        exportLayoutToXlsx(pages, activeDoc.title);
-      } else {
-        await exportLayoutToPptx(pages, activeDoc.title);
+        await exportPdfBytesToStyledDocx(activeBytes, activeDoc.title, {
+          maxPages: 100,
+          ocrLang,
+          preferOnlineAi: isOnline,
+          googleAccessToken: useGoogleAi && token ? token : undefined,
+          onProgress: (msg) => setConvertProgress(msg),
+        });
+        return;
+      }
+
+      // PowerPoint (.pptx): ALWAYS use our vector-aware styled PDF-to-PowerPoint engine directly on PDF bytes
+      // so exact slide aspect ratio, page/slide background color, standalone colored shapes, bordered boxes,
+      // multi-column tables (fills, borders, merges), logos, fonts, sizes, colors, and RTL scripts are preserved!
+      if (format === 'pptx') {
+        await exportPdfBytesToStyledPptx(activeBytes, activeDoc.title, {
+          maxPages: 100,
+          ocrLang,
+          preferOnlineAi: isOnline,
+          googleAccessToken: useGoogleAi && token ? token : undefined,
+          onProgress: (msg) => setConvertProgress(msg),
+        });
+        return;
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Office conversion failed.');
@@ -387,7 +353,6 @@ export const AiStudio: React.FC<AiStudioProps> = ({
                 engine={aiEngine}
                 onChangeEngine={(next) => {
                   setAiEngine(next);
-                  setLayoutPages(null);
                 }}
                 userEmail={userEmail}
                 googleConnected={googleConnected}
@@ -400,8 +365,6 @@ export const AiStudio: React.FC<AiStudioProps> = ({
                   value={ocrLang}
                   onChange={(e) => {
                     setOcrLang(e.target.value as typeof ocrLang);
-                    setLayoutPages(null);
-                    setGoogleScanHtml('');
                   }}
                   aria-label="OCR Language Pack"
                   className="text-xs font-medium bg-transparent text-slate-800 outline-none max-w-[235px]"
@@ -432,9 +395,7 @@ export const AiStudio: React.FC<AiStudioProps> = ({
             onChange={(e) => {
               const found = documents.find((d) => d.id === e.target.value);
               if (found) {
-                setLayoutPages(null);
                 setGoogleScanUrl(null);
-                setGoogleScanHtml('');
                 setChatHistory([]);
                 setSavedChangeDocId(null);
                 onSelectDoc(found);
@@ -579,24 +540,6 @@ export const AiStudio: React.FC<AiStudioProps> = ({
 
             {convertProgress && (
               <div className="text-xs text-blue-600 font-medium">{convertProgress}</div>
-            )}
-
-            {layoutPages && (
-              <div className="pt-3 border-t border-slate-100 text-xs text-slate-600 flex flex-wrap items-center gap-4 tabular-nums">
-                <span>Analyzed pages: {layoutPages.length}</span>
-                <span>·</span>
-                <span>
-                  Detected blocks: {layoutPages.reduce((acc, p) => acc + p.blocks.length, 0)}
-                </span>
-                <span>·</span>
-                <span>
-                  Tables: {layoutPages.reduce((acc, p) => acc + p.blocks.filter((b) => b.type === 'table').length, 0)}
-                </span>
-                <span>·</span>
-                <span>
-                  Preserved images: {layoutPages.reduce((acc, p) => acc + p.blocks.filter((b) => b.type === 'image_region').length, 0)}
-                </span>
-              </div>
             )}
           </section>
 

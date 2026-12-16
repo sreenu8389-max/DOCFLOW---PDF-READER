@@ -8,12 +8,12 @@ def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '1020
 
 android {
     namespace 'online.docflowpdf.reader'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId "online.docflowpdf.reader"
         minSdk 24
-        targetSdk 34
+        targetSdk 35
         versionCode resolvedVersionCode
         versionName resolvedVersionName
     }
@@ -58,6 +58,18 @@ android {
     androidResources {
         // Keep pre-compressed OCR traineddata (.gz) and WASM binaries uncompressed for fast mmap/streaming
         noCompress 'gz', 'wasm', 'mjs'
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
+        density {
+            enableSplit = false
+        }
+        abi {
+            enableSplit = true
+        }
     }
 
     packaging {

@@ -6,10 +6,12 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   setPersistence,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
@@ -29,18 +31,12 @@ interface PersistedDriveSessionPref {
   authMode?: 'firebase' | 'gis';
 }
 
-const resolvedAuthDomain =
-  typeof window !== 'undefined' &&
-  (window.location.hostname === '123pdfworld.com' ||
-    window.location.hostname === 'www.123pdfworld.com')
-    ? window.location.hostname
-    : firebaseConfig.authDomain;
-
-const app = initializeApp({
-  ...firebaseConfig,
-  authDomain: resolvedAuthDomain,
-});
+// Always keep Firebase's dedicated *.firebaseapp.com authDomain for Firebase Auth popups.
+// Routing Firebase Auth through the custom domain (123pdfworld.com/__/auth/handler) can be
+// intercepted by cached PWA service workers and cause a recursive home-page popup loop.
+const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 // Strictly in-memory OAuth access token & session timers
 // (NEVER stored in localStorage or sessionStorage)
@@ -49,7 +45,6 @@ let cachedTokenExpiresAtMs = 0;
 let cachedDirectUser: User | null = null;
 let isSigningIn = false;
 let silentRenewTimer: ReturnType<typeof setTimeout> | null = null;
-let silentRestoreInFlight: Promise<{ user: User; accessToken: string } | null> | null = null;
 let activeListeners: DriveAuthListener | null = null;
 
 function readPersistedSessionPref(): PersistedDriveSessionPref {
@@ -293,115 +288,38 @@ function recordActiveSession(
 
 function scheduleSilentTokenRenewal(user: User, expiresInSec: number): void {
   clearSilentRenewalTimer();
-  if (!getKeepLoggedInPreference()) return;
-  const email = user.email || getSavedLoginHint();
-  if (!email) return;
-
   const delayMs = Math.max(60_000, expiresInSec * 1000 - RENEW_BUFFER_MS);
   silentRenewTimer = setTimeout(() => {
     silentRenewTimer = null;
-    if (!getKeepLoggedInPreference()) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    void trySilentDriveTokenRestore(user, email).then((restored) => {
-      if (restored) {
-        activeListeners?.onAuthSuccess?.(restored.user, restored.accessToken);
-      }
-    });
+    // Never invoke GIS requestAccessToken() from a timer without a user click gesture,
+    // because browsers block non-user-initiated OAuth popups. Mark token expired so the
+    // user can refresh with one click when ready.
+    if (Date.now() >= cachedTokenExpiresAtMs - RENEW_BUFFER_MS) {
+      cachedAccessToken = null;
+      activeListeners?.onNeedsDriveAuth?.(user);
+    }
   }, delayMs);
 }
 
 /**
- * Attempts a zero-prompt silent OAuth2 token refresh using Google Identity Services
- * (prompt: '', hint: user's email). Keeps the token strictly in memory.
- * Returns null cleanly if browser popup rules or revoked consent require a manual click.
+ * Returns the active in-memory Drive session if still valid.
+ * Never opens a background GIS popup without a user click gesture (which browsers block).
  */
 export async function trySilentDriveTokenRestore(
   knownUser?: User | null,
-  explicitHint?: string | null,
 ): Promise<{ user: User; accessToken: string } | null> {
-  if (typeof window === 'undefined' || !GOOGLE_OAUTH_CLIENT_ID) return null;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
-  if (!getKeepLoggedInPreference()) return null;
-
-  const pref = readPersistedSessionPref();
-  const hint = explicitHint || knownUser?.email || auth.currentUser?.email || pref.loginHint;
-  if (!hint) return null;
-
-  if (silentRestoreInFlight) {
-    return silentRestoreInFlight;
+  const activeUser = knownUser || auth.currentUser || cachedDirectUser;
+  const hasValidToken =
+    Boolean(cachedAccessToken) && Date.now() < cachedTokenExpiresAtMs - 30_000;
+  if (activeUser && hasValidToken && cachedAccessToken) {
+    return { user: activeUser, accessToken: cachedAccessToken };
   }
-
-  silentRestoreInFlight = (async () => {
-    try {
-      await preloadGoogleIdentityScript();
-      const win = window as GoogleIdentityWindow;
-      const oauth2 = win.google?.accounts?.oauth2;
-      if (!oauth2?.initTokenClient) return null;
-
-      const tokenResult = await new Promise<{ token: string; expiresInSec: number } | null>(
-        (resolve) => {
-          let settled = false;
-          const finish = (val: { token: string; expiresInSec: number } | null) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timeoutId);
-            resolve(val);
-          };
-          const timeoutId = setTimeout(() => finish(null), 6500);
-
-          try {
-            const client = oauth2.initTokenClient({
-              client_id: GOOGLE_OAUTH_CLIENT_ID,
-              scope: `${DRIVE_SCOPES.join(' ')} openid email profile`,
-              hint,
-              callback: (response) => {
-                if (response.error || !response.access_token) {
-                  finish(null);
-                  return;
-                }
-                const parsedExp = Number(response.expires_in) || DEFAULT_TOKEN_LIFETIME_SEC;
-                finish({ token: response.access_token, expiresInSec: parsedExp });
-              },
-              error_callback: () => {
-                finish(null);
-              },
-            });
-            client.requestAccessToken({ prompt: '', hint });
-          } catch {
-            finish(null);
-          }
-        },
-      );
-
-      if (!tokenResult) return null;
-
-      const resolvedUser: User =
-        knownUser ||
-        auth.currentUser ||
-        cachedDirectUser ||
-        ({
-          uid: pref.uid || `gis_${hint}`,
-          email: hint,
-          displayName: pref.displayName || hint.split('@')[0],
-          photoURL: pref.photoURL || null,
-        } as User);
-
-      const mode: 'firebase' | 'gis' = auth.currentUser ? 'firebase' : 'gis';
-      recordActiveSession(resolvedUser, tokenResult.token, tokenResult.expiresInSec, true, mode);
-      return { user: resolvedUser, accessToken: tokenResult.token };
-    } catch {
-      return null;
-    } finally {
-      silentRestoreInFlight = null;
-    }
-  })();
-
-  return silentRestoreInFlight;
+  return null;
 }
 
 /**
- * Checks whether the in-memory Drive token is missing or near expiry and silently
- * renews it if "Keep me logged in" is enabled. Safe to call on tab focus / online events.
+ * Checks whether an unexpired in-memory Drive token is currently available.
+ * Safe to call on tab focus / online events without triggering blocked browser popups.
  */
 export async function ensureFreshDriveTokenIfKeptLoggedIn(): Promise<{
   user: User;
@@ -410,15 +328,11 @@ export async function ensureFreshDriveTokenIfKeptLoggedIn(): Promise<{
   if (!getKeepLoggedInPreference()) return null;
   const activeUser = auth.currentUser || cachedDirectUser;
   const hasValidToken =
-    Boolean(cachedAccessToken) && Date.now() < cachedTokenExpiresAtMs - RENEW_BUFFER_MS;
+    Boolean(cachedAccessToken) && Date.now() < cachedTokenExpiresAtMs - 30_000;
   if (activeUser && hasValidToken && cachedAccessToken) {
     return { user: activeUser, accessToken: cachedAccessToken };
   }
-  const restored = await trySilentDriveTokenRestore(activeUser);
-  if (restored) {
-    activeListeners?.onAuthSuccess?.(restored.user, restored.accessToken);
-  }
-  return restored;
+  return null;
 }
 
 export function initAuth(listeners: DriveAuthListener): () => void {
@@ -438,21 +352,8 @@ export function initAuth(listeners: DriveAuthListener): () => void {
   ).catch(() => {});
 
   const handleSessionWithoutToken = (restoredUser: User) => {
-    const latestPref = readPersistedSessionPref();
-    if (latestPref.keepLoggedIn && (restoredUser.email || latestPref.loginHint)) {
-      listeners.onRestoringDrive?.(restoredUser);
-      void trySilentDriveTokenRestore(restoredUser, restoredUser.email || latestPref.loginHint).then(
-        (restored) => {
-          if (restored) {
-            listeners.onAuthSuccess?.(restored.user, restored.accessToken);
-          } else {
-            listeners.onNeedsDriveAuth?.(restoredUser);
-          }
-        },
-      );
-    } else {
-      listeners.onNeedsDriveAuth?.(restoredUser);
-    }
+    // Do not attempt an automatic GIS popup on page load; prompt the user to click once to reconnect.
+    listeners.onNeedsDriveAuth?.(restoredUser);
   };
 
   const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
@@ -492,21 +393,15 @@ export function initAuth(listeners: DriveAuthListener): () => void {
     listeners.onSignedOut?.();
   });
 
-  // Automatically keep token fresh when returning to the tab or regaining internet
+  // Check in-memory token expiry when returning to the tab without opening background popups
   const onResumeCheck = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    if (!getKeepLoggedInPreference() || isSigningIn) return;
+    if (isSigningIn) return;
     const activeUser = auth.currentUser || cachedDirectUser;
     if (!activeUser) return;
-    const needsRefresh =
-      !cachedAccessToken || Date.now() >= cachedTokenExpiresAtMs - RENEW_BUFFER_MS;
-    if (needsRefresh) {
-      void trySilentDriveTokenRestore(activeUser).then((restored) => {
-        if (restored) {
-          listeners.onAuthSuccess?.(restored.user, restored.accessToken);
-        }
-      });
+    if (cachedAccessToken && Date.now() >= cachedTokenExpiresAtMs - 30_000) {
+      cachedAccessToken = null;
+      listeners.onNeedsDriveAuth?.(activeUser);
     }
   };
 
@@ -641,13 +536,27 @@ export async function signInWithGoogleDriveDirect(
     }
 
     // If a stale Firebase Auth user exists for a different email, clear it so the new GIS user takes precedence
-    if (auth.currentUser && email && auth.currentUser.email && auth.currentUser.email !== email) {
+    if (
+      auth.currentUser &&
+      email &&
+      auth.currentUser.email &&
+      auth.currentUser.email.toLowerCase() !== email.toLowerCase()
+    ) {
       await signOut(auth).catch(() => {});
+    }
+
+    // Automatically synchronize Firebase Auth using the newly granted Google OAuth access token
+    // (no second popup!). This guarantees Firestore security rules see a verified `request.auth`
+    // immediately after connecting Google Drive (e.g. for private admin traffic stats).
+    if (!auth.currentUser) {
+      await syncFirebaseAuthWithAccessToken(token, keepLoggedIn);
     }
 
     const matchesFirebaseUser =
       Boolean(auth.currentUser) &&
-      (!email || !auth.currentUser?.email || auth.currentUser.email === email);
+      (!email ||
+        !auth.currentUser?.email ||
+        auth.currentUser.email.toLowerCase() === email.toLowerCase());
 
     const directUser = (
       matchesFirebaseUser && auth.currentUser
@@ -779,4 +688,103 @@ export async function signOutGoogle(): Promise<void> {
     // ignore if session was direct GIS-only
   }
   activeListeners?.onSignedOut?.();
+}
+
+/**
+ * Silently signs into Firebase Auth using a Google OAuth2 access token already granted
+ * by Google Identity Services (GIS), avoiding any duplicate OAuth popup.
+ */
+async function syncFirebaseAuthWithAccessToken(
+  accessToken: string,
+  keepLoggedIn?: boolean,
+): Promise<User | null> {
+  if (!accessToken) return null;
+  const persistLocal =
+    keepLoggedIn !== undefined ? keepLoggedIn : getKeepLoggedInPreference();
+  try {
+    await setPersistence(
+      auth,
+      persistLocal ? browserLocalPersistence : browserSessionPersistence,
+    ).catch(() => {});
+    const credential = GoogleAuthProvider.credential(null, accessToken);
+    const result = await signInWithCredential(auth, credential);
+    return result.user;
+  } catch (err) {
+    console.warn(
+      'Silent Firebase Auth sync from Drive token skipped:',
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
+
+/**
+ * Ensures `auth.currentUser` is populated whenever a valid in-memory Google Drive
+ * access token is already present (zero popups).
+ */
+export async function ensureFirebaseAuthFromDriveSession(): Promise<User | null> {
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  if (cachedAccessToken && Date.now() < cachedTokenExpiresAtMs - 15_000) {
+    const prevSigningIn = isSigningIn;
+    isSigningIn = true;
+    try {
+      return await syncFirebaseAuthWithAccessToken(cachedAccessToken);
+    } finally {
+      isSigningIn = prevSigningIn;
+    }
+  }
+  return null;
+}
+
+/**
+ * Authenticates the site admin directly into Firebase Auth so Firestore
+ * admin-only security rules (`request.auth.token.email == 'sreenu8389@gmail.com'`)
+ * can verify the session even if Drive was connected via GIS OAuth.
+ */
+export async function signInAdminFirebaseAuth(loginHint?: string | null): Promise<User> {
+  const expectedEmail = (loginHint || 'sreenu8389@gmail.com').toLowerCase();
+
+  // First try silent zero-popup verification using the active Drive OAuth token
+  const syncedUser = await ensureFirebaseAuthFromDriveSession();
+  if (
+    syncedUser &&
+    syncedUser.emailVerified &&
+    syncedUser.email?.toLowerCase() === expectedEmail
+  ) {
+    return syncedUser;
+  }
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({
+    login_hint: expectedEmail,
+    prompt: 'select_account',
+  });
+
+  const prevSigningIn = isSigningIn;
+  isSigningIn = true;
+  try {
+    await setPersistence(
+      auth,
+      getKeepLoggedInPreference() ? browserLocalPersistence : browserSessionPersistence,
+    ).catch(() => {});
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new UnauthorizedDomainError(host);
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google verification window was closed before signing in. Please try again.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.');
+    }
+    throw err;
+  } finally {
+    isSigningIn = prevSigningIn;
+  }
 }

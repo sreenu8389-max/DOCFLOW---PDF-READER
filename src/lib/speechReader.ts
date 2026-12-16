@@ -663,9 +663,15 @@ let cachedEspeakFactoryPromise: Promise<ESpeakNgFactory> | null = null;
 let cachedEspeakWasmBytesPromise: Promise<Uint8Array> | null = null;
 
 function getTtsAssetUrl(file: string): string {
-  if (typeof window === 'undefined') return `/tts/${file}`;
-  const base = window.location.origin === 'null' ? './tts/' : `${window.location.origin}/tts/`;
-  return `${base}${file}`;
+  const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+  const rawPath = `${baseUrl}tts/${file}`;
+  if (typeof window === 'undefined' || !window.location?.href) return rawPath;
+  try {
+    return new URL(rawPath, window.location.href).href;
+  } catch {
+    const base = window.location.origin === 'null' ? './tts/' : `${window.location.origin}/tts/`;
+    return `${base}${file}`;
+  }
 }
 
 async function loadOfflineEspeakEngine(): Promise<{

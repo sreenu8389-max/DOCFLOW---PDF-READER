@@ -8,6 +8,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "build:reader": "vite build --config vite.reader.config.ts",
+    "build:chrome-extension": "vite build --config vite.chrome-reader.config.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

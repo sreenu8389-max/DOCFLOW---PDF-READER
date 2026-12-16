@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import type { WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from '../components/LegalPages';
+import { trackAnalyticsPageView } from '../lib/analytics';
+import { recordSiteTrafficHit } from '../lib/siteTraffic';
 
 const CANONICAL_ORIGIN = 'https://123pdfworld.com';
 
@@ -116,5 +118,7 @@ export function usePageSeo(
     upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', meta.title);
     upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', meta.description);
     upsertCanonical(canonicalUrl);
+    trackAnalyticsPageView(meta.path, meta.title);
+    recordSiteTrafficHit(meta.path);
   }, [section, legalPage, readerMode, readerDocTitle]);
 }

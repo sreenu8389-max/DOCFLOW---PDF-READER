@@ -1,4 +1,11 @@
-import { getOcrLanguageOption, type OcrLanguageId } from './ocrLanguages';
+import {
+  buildWorldCssFontStack,
+  classifyPdfFontFamily,
+  getOcrLanguageOption,
+  hasNonLatinScript,
+  type OcrLanguageId,
+} from './ocrLanguages';
+import { normalizeIndicText } from './indicTextNormalize';
 import type { DetectedTextRegion } from '../types/docflow';
 import { makeRegionEditId } from './pdfEngine';
 
@@ -159,6 +166,7 @@ export async function callOnlineGeminiDetectRegions(params: {
         fontFamily?: string;
         bold?: boolean;
         italic?: boolean;
+        underline?: boolean;
       }>;
     };
     if (!Array.isArray(data.regions) || data.regions.length === 0) return null;
@@ -166,17 +174,17 @@ export async function callOnlineGeminiDetectRegions(params: {
     return data.regions
       .filter((r) => typeof r.text === 'string' && r.text.trim().length > 0)
       .map((r, idx) => {
+        const cleanText = normalizeIndicText(r.text!.trim());
         const x = Math.max(0, Math.min(0.95, Number(r.xPct || 5) / 100));
         const y = Math.max(0, Math.min(0.96, Number(r.yPct || 5) / 100));
         const width = Math.max(0.02, Math.min(0.98 - x, Number(r.widthPct || 40) / 100));
         const height = Math.max(0.012, Math.min(0.3, Number(r.heightPct || 3) / 100));
         const baselineY = Math.min(0.99, y + height * 0.8);
-        const fontFamily =
-          r.fontFamily === 'Times' || r.fontFamily === 'Courier' ? r.fontFamily : 'Helvetica';
+        const fontFamily = classifyPdfFontFamily(r.fontFamily || '');
         return {
           id: `${makeRegionEditId(params.pageNumber, x, baselineY)}_ai${idx}`,
           pageNumber: params.pageNumber,
-          text: r.text!.trim(),
+          text: cleanText,
           x,
           y,
           width,
@@ -190,8 +198,12 @@ export async function callOnlineGeminiDetectRegions(params: {
           colorHex: /^#[0-9a-fA-F]{6}$/.test(r.colorHex || '') ? r.colorHex! : '#111827',
           bgHex: /^#[0-9a-fA-F]{6}$/.test(r.bgHex || '') ? r.bgHex! : '#FFFFFF',
           fontFamily,
+          cssFont: hasNonLatinScript(cleanText)
+            ? buildWorldCssFontStack(fontFamily, cleanText)
+            : undefined,
           bold: Boolean(r.bold),
           italic: Boolean(r.italic),
+          underline: Boolean(r.underline),
         };
       });
   } catch {

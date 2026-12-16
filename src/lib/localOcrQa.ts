@@ -1,15 +1,15 @@
 import type { DetectedTextRegion } from '../types/docflow';
 import {
+  buildWorldCssFontStack,
   getOcrLanguageOption,
   getSelectedOcrLang,
-  hasIndicChars,
-  INDIC_FONT_FALLBACK,
+  hasNonLatinScript,
   isOcrLangBundledOffline,
   isWorldOcrLang,
   resolveTesseractLangCode,
   type OcrLanguageId,
 } from './ocrLanguages';
-import { callOnlineGeminiOcr } from './onlineAiClient';
+import { callOnlineGeminiDetectRegions, callOnlineGeminiOcr } from './onlineAiClient';
 import {
   destroyPdfProxy,
   extractPageTextRegions,
@@ -17,8 +17,17 @@ import {
   makeRegionEditId,
   sampleRegionColorsFromCanvas,
 } from './pdfEngine';
-import { normalizeIndicText } from './indicTextNormalize';
+import {
+  analyzeLegacyPrintPressText,
+  hasCorruptedPdfUnicode,
+  normalizeIndicText,
+  stripCorruptPuaChars,
+} from './indicTextNormalize';
 import { regionsToReadingOrderOutput } from './readingOrder';
+import {
+  enrichOcrRegionStylesFromCanvas,
+  extractRasterPrimitivesFromCanvas,
+} from './rasterLayoutDetector';
 
 const STOP_WORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by', 'can', 'could',
@@ -101,9 +110,16 @@ const localModelAvailabilityCache = new Map<string, boolean>();
  */
 async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Promise<boolean> {
   if (typeof window === 'undefined') return true;
-  const nativeBridge = (window as unknown as { docflowNative?: { isNativeDesktop?: boolean } })
-    .docflowNative;
-  if (nativeBridge?.isNativeDesktop || window.location.protocol === 'file:') {
+  const nativeBridge = (window as unknown as {
+    docflowNative?: { isNativeDesktop?: boolean; platform?: string };
+  }).docflowNative;
+  const isChromeExt =
+    window.location.protocol === 'chrome-extension:' ||
+    nativeBridge?.platform === 'chrome-extension';
+  if (
+    !isChromeExt &&
+    (nativeBridge?.isNativeDesktop || window.location.protocol === 'file:')
+  ) {
     return true;
   }
   const codes = tessCode
@@ -138,7 +154,7 @@ async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Prom
 
 /**
  * Loads a fast, offline-capable Google Tesseract LSTM worker backed by bundled SIMD WASM.
- * Uses locally bundled `/ocr/*.traineddata.gz` in the Desktop & Android offline Reader apps,
+ * Uses locally bundled `/ocr/*.traineddata.gz` in the Desktop, Android & Chrome Extension offline Reader apps,
  * and seamlessly loads & caches language packs directly from GitHub `tesseract-ocr/tessdata_fast`
  * on slim web deployments where `.traineddata.gz` files are excluded from the Hosting ZIP.
  */
@@ -147,8 +163,12 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   const effectiveLang: OcrLanguageId = !isBundled && isOffline ? 'eng+hin+tel+tam' : lang;
   const tessCode = resolveTesseractLangCode(effectiveLang);
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const ocrBase = origin && origin !== 'null' ? `${origin}/ocr` : './ocr';
+  const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+  const rawOcrPath = `${baseUrl}ocr`;
+  const ocrBase =
+    typeof window !== 'undefined' && window.location?.href
+      ? new URL(rawOcrPath, window.location.href).href.replace(/\/+$/, '')
+      : './ocr';
   const useLocalLangPath =
     isOcrLangBundledOffline(effectiveLang) && (await areTrainedDataFilesLocal(ocrBase, tessCode));
   const cacheKey = `${useLocalLangPath ? 'local' : 'github'}:${tessCode}`;
@@ -424,7 +444,7 @@ export async function ocrCanvasToRegions(
   pageNumber: number,
   pageHeightPt = 841.89,
   lang: OcrLanguageId = getSelectedOcrLang(),
-  options?: { preferOnlineAi?: boolean; title?: string },
+  options?: { preferOnlineAi?: boolean; title?: string; extraGutters?: number[] },
 ): Promise<{ text: string; regions: DetectedTextRegion[]; usedOnlineAi?: boolean }> {
   const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
   const shouldTryGeminiFirst =
@@ -435,6 +455,27 @@ export async function ocrCanvasToRegions(
     try {
       const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas);
       const imageBase64 = ocrCanvas.toDataURL('image/jpeg', 0.88);
+      // First request structured cell-level bounding boxes so tables, multi-column headers,
+      // and world+auto languages retain exact positions, backgrounds, colors, and styles!
+      const aiDetected = await callOnlineGeminiDetectRegions({
+        pageImageBase64: imageBase64,
+        pageNumber,
+        pageHeightPt,
+        lang,
+      });
+      if (aiDetected && aiDetected.length > 0) {
+        const pixelEnriched = enrichOcrRegionStylesFromCanvas(
+          canvas,
+          sampleRegionColorsFromCanvas(canvas, aiDetected),
+        );
+        const orderedText = regionsToReadingOrderOutput(pixelEnriched).text;
+        return {
+          text: orderedText || pixelEnriched.map((r) => r.text).join('\n'),
+          regions: pixelEnriched,
+          usedOnlineAi: true,
+        };
+      }
+
       const aiRes = await callOnlineGeminiOcr({
         pages: [{ pageNumber, imageBase64 }],
         title: options?.title || `Page ${pageNumber}`,
@@ -448,7 +489,7 @@ export async function ocrCanvasToRegions(
     }
   }
 
-  // If world+auto succeeded with Gemini AI, synthesize clean readable regions immediately
+  // If world+auto only had plain Gemini text fallback, synthesize regions and sample real canvas colors/styles
   if (geminiText && lang === 'world+auto') {
     const lines = geminiText
       .split(/\n+/)
@@ -473,12 +514,17 @@ export async function ocrCanvasToRegions(
         colorHex: '#111827',
         bgHex: '#FFFFFF',
         fontFamily: 'Helvetica',
-        cssFont: hasIndicChars(line) ? `${INDIC_FONT_FALLBACK}, Helvetica, Arial, sans-serif` : undefined,
+        cssFont: hasNonLatinScript(line) ? buildWorldCssFontStack('Helvetica', line) : undefined,
         bold: idx === 0 && line.length < 70,
         italic: false,
+        underline: false,
       };
     });
-    return { text: geminiText, regions, usedOnlineAi: true };
+    const enrichedFallback = enrichOcrRegionStylesFromCanvas(
+      canvas,
+      sampleRegionColorsFromCanvas(canvas, regions),
+    );
+    return { text: geminiText, regions: enrichedFallback, usedOnlineAi: true };
   }
 
   try {
@@ -506,14 +552,24 @@ export async function ocrCanvasToRegions(
 
     const cw = Math.max(1, ocrCanvas.width);
     const ch = Math.max(1, ocrCanvas.height);
-    const detectedGutters = detectPageColumnGutters(collectedLines, cw);
+    const wordGutters = detectPageColumnGutters(collectedLines, cw);
+    // Combine word-projection gutters with scanned vertical table/box border lines so OCR
+    // never merges text from two adjacent cells across a drawn vertical border.
+    const extraGutters =
+      options?.extraGutters ??
+      extractRasterPrimitivesFromCanvas(canvas, 595, pageHeightPt).verticalGutterPcts;
+    const detectedGutters = Array.from(new Set([...wordGutters, ...extraGutters])).sort(
+      (a, b) => a - b,
+    );
     const rawRegions: DetectedTextRegion[] = [];
     let segIdx = 0;
 
     for (const ln of collectedLines) {
       const segs = splitOcrLineIntoCellSegments(ln, cw, detectedGutters);
       for (const seg of segs) {
-        const text = normalizeIndicText(seg.text.replace(/\s+/g, ' ').trim());
+        const text = stripCorruptPuaChars(
+          normalizeIndicText(seg.text.replace(/\s+/g, ' ').trim()),
+        );
         if (!text) continue;
         const x = Math.max(0, Math.min(0.95, seg.bbox.x0 / cw));
         const y = Math.max(0, Math.min(0.96, seg.bbox.y0 / ch));
@@ -536,16 +592,20 @@ export async function ocrCanvasToRegions(
           colorHex: '#111827',
           bgHex: '#FFFFFF',
           fontFamily: 'Helvetica',
-          cssFont: hasIndicChars(text)
-            ? `${INDIC_FONT_FALLBACK}, Helvetica, Arial, sans-serif`
+          cssFont: hasNonLatinScript(text)
+            ? buildWorldCssFontStack('Helvetica', text)
             : undefined,
           bold: estPt >= 14,
           italic: false,
+          underline: false,
         });
       }
     }
 
-    const sampled = rawRegions.length > 0 ? sampleRegionColorsFromCanvas(canvas, rawRegions) : [];
+    const sampled =
+      rawRegions.length > 0
+        ? enrichOcrRegionStylesFromCanvas(canvas, sampleRegionColorsFromCanvas(canvas, rawRegions))
+        : [];
     if (sampled.length > 0) {
       const ordered = regionsToReadingOrderOutput(sampled);
       return {
@@ -767,12 +827,22 @@ export async function runFreeLocalOcr(
       const page = await pdfDoc.getPage(p);
       const { lines } = await extractPageTextRegions(page, p);
       let pageText = lines.join('\n').trim();
+      const legacyCheck = analyzeLegacyPrintPressText(pageText);
+      const needsVisualOcr =
+        pageText.replace(/\s+/g, '').length < 18 ||
+        legacyCheck.isLegacyPrintPress ||
+        hasCorruptedPdfUnicode(pageText);
 
-      // If page appears to be a scanned image (very little native text), run Tesseract OCR
-      if (pageText.replace(/\s+/g, '').length < 18) {
-        onProgress?.(`Running OCR (${langLabel}) on scanned page ${p} of ${count}...`);
+      // If page is a scanned image OR uses legacy print-press PUA fonts (Anu Script / Shree-Lipi / PageMaker),
+      // render at crisp resolution and run OCR so readable Unicode text is extracted instead of PUA boxes.
+      if (needsVisualOcr) {
+        onProgress?.(
+          legacyCheck.isLegacyPrintPress
+            ? `Converting legacy print-press font via OCR (${langLabel}) on page ${p} of ${count}...`
+            : `Running OCR (${langLabel}) on scanned page ${p} of ${count}...`,
+        );
         const vp1 = page.getViewport({ scale: 1.0 });
-        const vp = page.getViewport({ scale: 1.75 });
+        const vp = page.getViewport({ scale: legacyCheck.isLegacyPrintPress ? 2.0 : 1.75 });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
@@ -785,8 +855,10 @@ export async function runFreeLocalOcr(
             preferOnlineAi: false,
           });
           if (ocrRes.text.trim()) {
-            pageText = ocrRes.text.trim();
+            pageText = stripCorruptPuaChars(ocrRes.text.trim());
             scannedPagesOcrd++;
+          } else if (legacyCheck.isLegacyPrintPress) {
+            pageText = stripCorruptPuaChars(pageText);
           }
         }
       }

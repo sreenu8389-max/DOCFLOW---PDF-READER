@@ -430,6 +430,20 @@ const CHANGE_EVENT = 'docflow-ocr-lang-changed';
 export const INDIC_FONT_FALLBACK =
   '"Noto Sans Devanagari", "Noto Sans Telugu", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", "Nirmala UI", "Kohinoor Telugu", "Tamil Sangam MN", "Devanagari Sangam MN", sans-serif';
 
+export const INDIC_SERIF_FONT_FALLBACK =
+  '"Noto Serif Devanagari", "Noto Serif Telugu", "Noto Serif Tamil", "Noto Serif Kannada", "Noto Serif Malayalam", "Noto Serif Bengali", "Noto Serif Gujarati", "Noto Serif Gurmukhi", "Noto Serif Oriya", "Noto Naskh Arabic", "Nirmala UI", serif';
+
+export const WORLD_FONT_FALLBACK_SANS =
+  `${INDIC_FONT_FALLBACK}, "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR", "Noto Sans Thai", "Noto Sans Lao", "Noto Sans Khmer", "Noto Sans Myanmar", "Noto Sans Sinhala", "Noto Sans Ethiopic", "Noto Sans Georgian", "Noto Sans Armenian", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "Leelawadee UI", "Segoe UI", "Noto Sans", system-ui, sans-serif`;
+
+export const WORLD_FONT_FALLBACK_SERIF =
+  `${INDIC_SERIF_FONT_FALLBACK}, "Noto Naskh Arabic", "Amiri", "Noto Serif Hebrew", "Noto Serif SC", "Noto Serif TC", "Noto Serif JP", "Noto Serif KR", "Noto Serif Thai", "Noto Serif Sinhala", "Noto Serif Myanmar", "Noto Serif Ethiopic", "Noto Serif Georgian", "Noto Serif Armenian", "SimSun", "Yu Mincho", "Batang", "Times New Roman", Georgia, serif`;
+
+export const WORLD_FONT_FALLBACK_MONO =
+  `"Courier New", Consolas, Menlo, Monaco, "Noto Sans Mono", ${WORLD_FONT_FALLBACK_SANS}, monospace`;
+
+export type PdfBaseFontFamily = 'Helvetica' | 'Times' | 'Courier';
+
 export function getOcrLanguageOption(lang: string | null | undefined): OcrLanguageOption {
   const found = OCR_LANGUAGE_OPTIONS.find((o) => o.id === lang);
   return found || INDIAN_OCR_LANGUAGE_OPTIONS[0];
@@ -533,9 +547,12 @@ export function detectDocumentLanguages(text: string): DetectedLanguageInfo[] {
     { code: 'ell', label: 'Greek', nativeLabel: 'Ελληνικά', count: (text.match(/[\u0370-\u03FF]/g) || []).length },
     { code: 'heb', label: 'Hebrew', nativeLabel: 'עברית', count: (text.match(/[\u0590-\u05FF]/g) || []).length },
     { code: 'tha', label: 'Thai', nativeLabel: 'ไทย', count: (text.match(/[\u0E00-\u0E7F]/g) || []).length },
+    { code: 'lao', label: 'Lao', nativeLabel: 'ລາວ', count: (text.match(/[\u0E80-\u0EFF]/g) || []).length },
     { code: 'mya', label: 'Burmese', nativeLabel: 'မြန်မာ', count: (text.match(/[\u1000-\u109F]/g) || []).length },
     { code: 'khm', label: 'Khmer', nativeLabel: 'ខ្មែរ', count: (text.match(/[\u1780-\u17FF]/g) || []).length },
     { code: 'amh', label: 'Amharic', nativeLabel: 'አማርኛ', count: (text.match(/[\u1200-\u137F]/g) || []).length },
+    { code: 'geo', label: 'Georgian', nativeLabel: 'ქართული', count: (text.match(/[\u10A0-\u10FF]/g) || []).length },
+    { code: 'arm', label: 'Armenian', nativeLabel: 'Հայերեն', count: (text.match(/[\u0530-\u058F]/g) || []).length },
     { code: 'eng', label: 'Latin / English', nativeLabel: 'English', count: (text.match(/[A-Za-z]/g) || []).length },
   ].filter((e) => e.count > 0);
 
@@ -554,13 +571,270 @@ export function hasIndicChars(text: string): boolean {
   return /[\u0900-\u0D7F\u0600-\u06FF\u0750-\u077F\uABC0-\uABFF\u1C50-\u1C7F]/.test(text);
 }
 
-export function getIndicOfficeFontName(text: string, fallback: string): string {
+/**
+ * Returns true when text contains ANY Indian or World non-Latin script
+ * (Indic, Arabic/Urdu/Persian, Hebrew, CJK, Japanese, Korean, Cyrillic, Greek,
+ * Thai, Lao, Khmer, Burmese, Sinhala, Amharic, Georgian, Armenian, etc.).
+ */
+export function hasNonLatinScript(text: string): boolean {
+  return /[\u0370-\u05FF\u0600-\u08FF\u0900-\u137F\u1780-\u18AF\u1C50-\u1C7F\u3040-\u30FF\u3400-\u9FFF\uA800-\uABFF\uAC00-\uD7AF\uFB50-\uFEFF]/.test(
+    text,
+  );
+}
+
+/**
+ * Returns true when text is predominantly right-to-left (Arabic, Urdu, Persian,
+ * Pashto, Sindhi, Kashmiri, Hebrew, Syriac, Thaana).
+ */
+export function isRtlScriptText(text: string): boolean {
+  if (!text) return false;
+  const rtlMatches = text.match(/[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/g);
+  if (!rtlMatches || rtlMatches.length === 0) return false;
+  const ltrMatches = text.match(/[A-Za-z\u0900-\u0D7F\u0400-\u04FF\u0370-\u03FF\u3040-\u9FFF\uAC00-\uD7AF]/g);
+  return rtlMatches.length >= (ltrMatches?.length || 0);
+}
+
+/**
+ * Classifies any PDF font name (including Indian, CJK, Arabic, Hebrew, Thai, Cyrillic,
+ * Greek, and Latin embedded fonts) into Serif ('Times'), Monospace ('Courier'), or Sans ('Helvetica').
+ */
+export function classifyPdfFontFamily(
+  rawFont: string,
+  styleFamily?: string,
+): PdfBaseFontFamily {
+  const combined = `${rawFont || ''} ${styleFamily || ''}`.toLowerCase();
+
+  // 1. Monospace fonts across Latin, Cyrillic, CJK, and technical PDFs
+  if (
+    /courier|mono|consola|menlo|monaco|typewriter|inconsolata|firacode|jetbrains|sourcecode|robotomono|dejavusansmono|liberationmono|fangsong|ms gothic|gulimche|fixed/.test(
+      combined,
+    )
+  ) {
+    return 'Courier';
+  }
+
+  // 2. Serif fonts across Latin, Indian, CJK, Arabic, Hebrew, Thai, Cyrillic, and Greek PDFs
+  const isExplicitSans =
+    /\bsans\b|sans-serif|helvetica|arial|calibri|verdana|tahoma|roboto|inter|lato|montserrat|gothic|yahei|jhenghei|simhei|heiti|malgun|gulim|dotum|nirmala|mangal|gautami|latha|tunga|kartika|shruti|raavi|kalinga|vrinda|lohit|leelawadee|meiryo/.test(
+      combined,
+    );
+
+  if (
+    !isExplicitSans &&
+    /times|serif|georgia|garamond|cambria|palatino|minion|century|baskerville|bookman|caslon|didot|bodoni|charter|constantia|sylfaen|kokila|aparajita|utsaah|vani|shonar|iskoola|simsun|nsimsun|songti|stsong|mingliu|pmingliu|mincho|batang|gungsuh|amiri|scheherazade|traditional\s*arabic|naskh|nastaliq|nastaleeq|nafees|jameel|alvi|david|frankruehl|angsana|cordia|browallia|nyala|kaiti|stkaiti/.test(
+      combined,
+    )
+  ) {
+    return 'Times';
+  }
+
+  return 'Helvetica';
+}
+
+/**
+ * Builds a script-aware CSS font stack for browser editing, SVG overlays, and high-DPI
+ * canvas PDF flattening across ALL Indian and World languages while preserving Serif/Sans/Mono.
+ */
+export function buildWorldCssFontStack(
+  fontFamily: PdfBaseFontFamily = 'Helvetica',
+  textSample = '',
+  loadedName?: string,
+  fallbackName?: string,
+): string {
+  const parts: string[] = [];
+  if (loadedName && /^[a-zA-Z0-9 _-]+$/.test(loadedName)) {
+    parts.push(`"${loadedName}"`);
+  }
+  if (
+    fallbackName &&
+    fallbackName !== 'sans-serif' &&
+    fallbackName !== 'serif' &&
+    fallbackName !== 'monospace'
+  ) {
+    parts.push(fallbackName);
+  }
+
+  // Prioritize script-specific font faces matching the detected Serif/Sans/Mono family
+  if (textSample) {
+    if (/[\u0900-\u097F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Devanagari", "Kokila", "Nirmala UI"' : '"Noto Sans Devanagari", "Nirmala UI"');
+    } else if (/[\u0C00-\u0C7F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Telugu", "Vani", "Nirmala UI"' : '"Noto Sans Telugu", "Kohinoor Telugu", "Nirmala UI"');
+    } else if (/[\u0B80-\u0BFF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Tamil", "Nirmala UI"' : '"Noto Sans Tamil", "Tamil Sangam MN", "Nirmala UI"');
+    } else if (/[\u0C80-\u0CFF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Kannada", "Nirmala UI"' : '"Noto Sans Kannada", "Nirmala UI"');
+    } else if (/[\u0D00-\u0D7F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Malayalam", "Nirmala UI"' : '"Noto Sans Malayalam", "Nirmala UI"');
+    } else if (/[\u0980-\u09FF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Bengali", "Shonar Bangla", "Nirmala UI"' : '"Noto Sans Bengali", "Nirmala UI"');
+    } else if (/[\u0A80-\u0AFF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Gujarati", "Nirmala UI"' : '"Noto Sans Gujarati", "Nirmala UI"');
+    } else if (/[\u0A00-\u0A7F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Gurmukhi", "Nirmala UI"' : '"Noto Sans Gurmukhi", "Nirmala UI"');
+    } else if (/[\u0B00-\u0B7F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Oriya", "Nirmala UI"' : '"Noto Sans Oriya", "Nirmala UI"');
+    } else if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(textSample)) {
+      parts.push(
+        fontFamily === 'Times'
+          ? '"Noto Naskh Arabic", "Amiri", "Traditional Arabic", "Noto Nastaliq Urdu"'
+          : '"Noto Sans Arabic", "Noto Nastaliq Urdu", "Tahoma", "Segoe UI"',
+      );
+    } else if (/[\u0590-\u05FF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Hebrew", "David", serif' : '"Noto Sans Hebrew", "Arial", sans-serif');
+    } else if (/[\u3040-\u30FF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif JP", "Yu Mincho", "MS Mincho"' : '"Noto Sans JP", "Yu Gothic", "Meiryo"');
+    } else if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif KR", "Batang"' : '"Noto Sans KR", "Malgun Gothic"');
+    } else if (/[\u4E00-\u9FFF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif SC", "SimSun", "Songti SC"' : '"Noto Sans SC", "Microsoft YaHei", "PingFang SC"');
+    } else if (/[\u0E00-\u0E7F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Thai", "Angsana New"' : '"Noto Sans Thai", "Leelawadee UI", "Tahoma"');
+    } else if (/[\u1000-\u109F]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Myanmar", "Myanmar Text"' : '"Noto Sans Myanmar", "Myanmar Text"');
+    } else if (/[\u1780-\u17FF]/.test(textSample)) {
+      parts.push('"Noto Sans Khmer", "Leelawadee UI"');
+    } else if (/[\u0E80-\u0EFF]/.test(textSample)) {
+      parts.push('"Noto Sans Lao", "Leelawadee UI"');
+    } else if (/[\u0D80-\u0DFF]/.test(textSample)) {
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Sinhala", "Iskoola Pota"' : '"Noto Sans Sinhala", "Iskoola Pota"');
+    } else if (/[\u1200-\u137F]/.test(textSample)) {
+      parts.push('"Noto Sans Ethiopic", "Nyala"');
+    }
+  }
+
+  if (fontFamily === 'Times') {
+    parts.push(`"Times New Roman", Georgia, ${WORLD_FONT_FALLBACK_SERIF}`);
+  } else if (fontFamily === 'Courier') {
+    parts.push(WORLD_FONT_FALLBACK_MONO);
+  } else {
+    parts.push(`Helvetica, Arial, ${WORLD_FONT_FALLBACK_SANS}`);
+  }
+
+  return parts.join(', ');
+}
+
+/**
+ * Resolves the best Microsoft Office / LibreOffice / Google Docs font name for ANY Indian or
+ * World script while faithfully preserving the detected Serif ('Times'), Monospace ('Courier'),
+ * or Sans-serif ('Helvetica') font family.
+ */
+export function getWorldOfficeFontName(
+  text: string,
+  familyOrFallback: PdfBaseFontFamily | string = 'Helvetica',
+): string {
+  const family: PdfBaseFontFamily =
+    familyOrFallback === 'Times' || /times|serif|georgia|cambria/i.test(familyOrFallback)
+      ? 'Times'
+      : familyOrFallback === 'Courier' || /courier|mono|consola/i.test(familyOrFallback)
+        ? 'Courier'
+        : 'Helvetica';
+
+  const latinDefault =
+    family === 'Times'
+      ? 'Times New Roman'
+      : family === 'Courier'
+        ? 'Courier New'
+        : 'Arial';
+
+  if (!text) return latinDefault;
+
+  // All major Indian scripts (Devanagari, Bengali/Assamese, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam)
   if (/[\u0900-\u0D7F]/.test(text)) {
-    // Nirmala UI renders all major Indian scripts cleanly in MS Office; falls back to Noto Sans
+    if (family === 'Times') {
+      if (/[\u0900-\u097F]/.test(text)) return 'Kokila';
+      if (/[\u0980-\u09FF]/.test(text)) return 'Shonar Bangla';
+      if (/[\u0C00-\u0C7F]/.test(text)) return 'Vani';
+    }
     return 'Nirmala UI';
   }
-  if (/[\u0600-\u06FF\u0750-\u077F]/.test(text)) {
-    return 'Segoe UI';
+  // Sinhala
+  if (/[\u0D80-\u0DFF]/.test(text)) return 'Iskoola Pota';
+  // Arabic / Urdu / Persian / Pashto / Sindhi / Kashmiri
+  if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFEFF]/.test(text)) {
+    if (family === 'Times') return 'Traditional Arabic';
+    if (family === 'Courier') return 'Courier New';
+    return 'Tahoma';
   }
-  return fallback;
+  // Hebrew
+  if (/[\u0590-\u05FF]/.test(text)) {
+    if (family === 'Times') return 'David';
+    if (family === 'Courier') return 'Courier New';
+    return 'Arial';
+  }
+  // Japanese (Hiragana / Katakana present)
+  if (/[\u3040-\u30FF]/.test(text)) {
+    if (family === 'Times') return 'Yu Mincho';
+    if (family === 'Courier') return 'MS Gothic';
+    return 'Yu Gothic';
+  }
+  // Korean (Hangul)
+  if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) {
+    if (family === 'Times') return 'Batang';
+    if (family === 'Courier') return 'GulimChe';
+    return 'Malgun Gothic';
+  }
+  // Chinese (CJK Unified Ideographs)
+  if (/[\u4E00-\u9FFF]/.test(text)) {
+    if (family === 'Times') return 'SimSun';
+    if (family === 'Courier') return 'FangSong';
+    return 'Microsoft YaHei';
+  }
+  // Thai
+  if (/[\u0E00-\u0E7F]/.test(text)) {
+    if (family === 'Times') return 'Angsana New';
+    if (family === 'Courier') return 'Cordia New';
+    return 'Leelawadee UI';
+  }
+  // Lao & Khmer
+  if (/[\u0E80-\u0EFF\u1780-\u17FF]/.test(text)) return 'Leelawadee UI';
+  // Burmese / Myanmar
+  if (/[\u1000-\u109F]/.test(text)) return 'Myanmar Text';
+  // Amharic / Ethiopic
+  if (/[\u1200-\u137F]/.test(text)) return 'Nyala';
+  // Georgian & Armenian
+  if (/[\u10A0-\u10FF\u0530-\u058F]/.test(text)) return 'Sylfaen';
+
+  // Cyrillic, Greek, Vietnamese, Turkish, Polish, Spanish, French, German, Latin:
+  // Arial, Times New Roman, and Courier New natively contain full Unicode glyph tables!
+  return latinDefault;
+}
+
+/**
+ * Backwards-compatible wrapper that now routes all Indian and World languages through
+ * getWorldOfficeFontName while preserving Serif/Sans/Mono family choice.
+ */
+export function getIndicOfficeFontName(text: string, fallback: string): string {
+  return getWorldOfficeFontName(text, fallback);
+}
+
+/**
+ * Returns an OOXML `w:rFonts` multi-script font specification for Word (.docx) TextRuns
+ * so mixed-language lines (e.g. English + Telugu + Chinese + Arabic in one sentence) render
+ * every script in its exact matched Serif/Sans/Mono font simultaneously in Word & LibreOffice!
+ */
+export function getDocxRunFontSpec(
+  text: string,
+  family: PdfBaseFontFamily = 'Helvetica',
+): {
+  ascii: string;
+  hAnsi: string;
+  cs: string;
+  eastAsia: string;
+} {
+  const latin =
+    family === 'Times' ? 'Times New Roman' : family === 'Courier' ? 'Courier New' : 'Arial';
+  const resolved = getWorldOfficeFontName(text, family);
+
+  const isComplexScript = /[\u0590-\u0DDF\u0E00-\u109F\u1200-\u137F\u1780-\u17FF\uFB50-\uFEFF]/.test(
+    text,
+  );
+  const isEastAsia = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\u1100-\u11FF]/.test(text);
+
+  return {
+    ascii: latin,
+    hAnsi: latin,
+    cs: isComplexScript ? resolved : latin,
+    eastAsia: isEastAsia ? resolved : family === 'Times' ? 'SimSun' : 'Microsoft YaHei',
+  };
 }

@@ -16,8 +16,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'sreenu8389@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() == 10
+        && dateKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
     function incoming() {
@@ -163,6 +173,20 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
     }
 
+    function isValidSiteTrafficDaily(data, dateKey) {
+      return data.keys().hasAll(['date', 'visits', 'home', 'editor', 'scanner', 'organize', 'convert', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'visits', 'home', 'editor', 'scanner', 'organize', 'convert', 'updatedAt'])
+        && isValidDateKey(data.date)
+        && data.date == dateKey
+        && data.visits is int && data.visits >= 0 && data.visits <= 100000000
+        && data.home is int && data.home >= 0 && data.home <= 100000000
+        && data.editor is int && data.editor >= 0 && data.editor <= 100000000
+        && data.scanner is int && data.scanner >= 0 && data.scanner <= 100000000
+        && data.organize is int && data.organize >= 0 && data.organize <= 100000000
+        && data.convert is int && data.convert >= 0 && data.convert <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -306,6 +330,37 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'data', 'updatedAt']);
         allow delete: if isVerified() && isValidId(docId) && isValidId(chunkId) && existing().ownerId == request.auth.uid;
       }
+    }
+
+    match /site_traffic_daily/{dateKey} {
+      allow get: if isAdmin() && isValidDateKey(dateKey);
+      allow list: if isAdmin();
+      allow create: if isValidDateKey(dateKey)
+        && isValidSiteTrafficDaily(incoming(), dateKey)
+        && incoming().visits <= 1
+        && incoming().home <= 1
+        && incoming().editor <= 1
+        && incoming().scanner <= 1
+        && incoming().organize <= 1
+        && incoming().convert <= 1
+        && incoming().updatedAt == request.time;
+      allow update: if isValidDateKey(dateKey)
+        && isValidSiteTrafficDaily(incoming(), dateKey)
+        && incoming().date == existing().date
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['visits', 'home', 'editor', 'scanner', 'organize', 'convert', 'updatedAt'])
+        && (
+          isAdmin()
+          || (
+            incoming().visits >= existing().visits && incoming().visits <= existing().visits + 1
+            && incoming().home >= existing().home && incoming().home <= existing().home + 1
+            && incoming().editor >= existing().editor && incoming().editor <= existing().editor + 1
+            && incoming().scanner >= existing().scanner && incoming().scanner <= existing().scanner + 1
+            && incoming().organize >= existing().organize && incoming().organize <= existing().organize + 1
+            && incoming().convert >= existing().convert && incoming().convert <= existing().convert + 1
+          )
+        );
+      allow delete: if false;
     }
   }
 }

@@ -51,6 +51,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
   const nativeBridge = getDocFlowNative();
   const isNativeDesktop = Boolean(nativeBridge?.isNativeDesktop);
   const isNativeAndroid = nativeBridge?.platform === 'android';
+  const isChromeExtension = nativeBridge?.platform === 'chrome-extension';
 
   const offlineDocs = documents.filter((d) => d.cachedOffline).slice(0, 8);
   const hardwareCerts = usbTokens.certificates.filter((c) => c.isHardwareToken);
@@ -91,10 +92,12 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
             />
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            123PDFWORLD Offline PDF Reader
+            {isChromeExtension
+              ? '123PDFWORLD Chrome Offline PDF Reader'
+              : '123PDFWORLD Offline PDF Reader'}
           </h1>
           <p className="text-sm text-slate-600 max-w-xl mx-auto mt-2">
-            Lightweight standalone reader for local PDFs — crisp HiDPI zoom (up to 500%), offline OCR &amp; Read Aloud across English and all 22 Indian languages, highlights, 128-bit password lock, and eSign / USB DSC token signing 100% offline.
+            Lightweight standalone reader for local PDFs — crisp HiDPI zoom (up to 500%), offline OCR &amp; Read Aloud across English and all 22 Indian languages, highlights, 128-bit password lock, and eSign / certificate signing 100% offline.
           </p>
 
           {(tokenCertCount > 0 || connectedUsbCount > 0) && (
@@ -137,7 +140,9 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
             <span>
               {isNativeAndroid
                 ? 'Open any PDF from Files, WhatsApp, Gmail, or Downloads'
-                : 'Drop any .pdf file here or press Ctrl+O'}
+                : isChromeExtension
+                  ? 'Drop any .pdf file here, press Ctrl+O, or right-click any PDF link in Chrome'
+                  : 'Drop any .pdf file here or press Ctrl+O'}
             </span>
             {!isOnline && (
               <span className="inline-flex items-center gap-1 text-amber-700 font-medium">

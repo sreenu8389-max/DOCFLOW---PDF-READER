@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "123PDFWORLD – PDF Editor, Scanner & Converter",
+  "name": "123PDFWORLD – Standalone Offline PDF Reader",
   "short_name": "123PDFWORLD",
-  "version": "1.0.0",
-  "description": "Open, edit, sign, scan, merge, compress, OCR, and convert PDF files directly in 123PDFWORLD with one click.",
+  "version": "2.0.0",
+  "minimum_chrome_version": "102",
+  "description": "Standalone 100% offline PDF reader with 500% zoom, in-place text edit, eSign, 128-bit password lock, offline OCR & Read Aloud.",
   "homepage_url": "https://123pdfworld.com/",
   "icons": {
     "16": "icons/icon-16.png",
@@ -12,7 +13,7 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "123PDFWORLD PDF Tools",
+    "default_title": "123PDFWORLD Offline PDF Reader",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -23,9 +24,13 @@
   },
   "permissions": [
     "contextMenus",
-    "activeTab"
+    "activeTab",
+    "storage"
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   }
 }

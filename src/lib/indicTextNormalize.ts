@@ -103,12 +103,106 @@ export function hasBrokenIndicCombining(text: string): boolean {
 }
 
 /**
+ * Detects raw PDF text strings whose embedded font /ToUnicode CMap failed to map
+ * shaped glyphs/conjuncts (emitting NULL U+0000, replacement U+FFFD, Private Use Area
+ * U+E000-U+F8FF, or isolated/leading dependent Indic vowel signs that lost their base consonant).
+ */
+export function hasCorruptedPdfUnicode(raw: string): boolean {
+  if (!raw) return false;
+  if (/[\u0000\uFFFD\uE000-\uF8FF]/.test(raw)) return true;
+  // Detect isolated dependent vowel sign standing alone after whitespace (e.g. " ी" or " ే" where base consonant was dropped)
+  if (/(?:^|\s)[\u093E\u0940-\u094C\u09BE\u09C0-\u09CC\u0ABE\u0AC0-\u0ACC\u0BBE\u0BC0-\u0BC2\u0C3E-\u0C4C\u0CBE-\u0CCC\u0D3E-\u0D4C](?=\s|$)/.test(raw)) {
+    return true;
+  }
+  return false;
+}
+
+const RE_LEGACY_PRINT_PRESS_FONT =
+  /\b(?:anu|priyanka|shree[-_\s]?lipi|shree[-_\s]?dev|shree[-_\s]?tel|shree[-_\s]?tam|shree[-_\s]?kan|shree[-_\s]?mal|kruti|chanakya|walkman|aps[-_\s]?c|dvb[-_\s]?tt|ml[-_\s]?tt|bamini|sree|eenadu|vaartha|sakshi|surabhi|hemant|tunga[-_\s]?legacy|sulekha|nandini|vanavil|latha[-_\s]?legacy|karthika[-_\s]?legacy|pagemaker|winsymbol|symbol|wingdings|webdings)\b/i;
+
+/**
+ * Checks whether a PDF font name belongs to a legacy non-Unicode Indian print-press / DTP font
+ * (e.g. Anu Script, Priyanka, Shree-Lipi, Kruti Dev, Chanakya, Bamini, ML-TT, PageMaker PUA).
+ */
+export function isLegacyPrintPressFontName(fontName?: string): boolean {
+  if (!fontName) return false;
+  return RE_LEGACY_PRINT_PRESS_FONT.test(fontName);
+}
+
+/**
+ * Strips Private Use Area (U+E000-U+F8FF), NULL, and Unicode replacement glyphs that
+ * otherwise render as broken tofu boxes ("□□□") in Word, Excel, PowerPoint, and search output.
+ */
+export function stripCorruptPuaChars(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/[\u0000\uFFFD\uE000-\uF8FF]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Analyzes extracted PDF text (and optional font names) to determine whether a page uses
+ * legacy print-press non-Unicode PUA encoding (such as Anu Script / Shree-Lipi / PageMaker).
+ * When true, the embedded PDF text layer is visual symbol garbage and MUST be replaced via OCR.
+ */
+export function analyzeLegacyPrintPressText(
+  rawText: string,
+  fontNames?: string[],
+): {
+  isLegacyPrintPress: boolean;
+  puaRatio: number;
+  corruptChars: number;
+  totalNonWs: number;
+  legacyFontHit: boolean;
+} {
+  const nonWs = rawText.replace(/\s+/g, '');
+  const totalNonWs = nonWs.length;
+  let corruptChars = 0;
+  for (let i = 0; i < nonWs.length; i++) {
+    const cp = nonWs.charCodeAt(i);
+    if (
+      cp === 0x0000 ||
+      cp === 0xfffd ||
+      (cp >= 0xe000 && cp <= 0xf8ff) ||
+      (cp >= 0x0001 && cp <= 0x0008) ||
+      (cp >= 0x000e && cp <= 0x001f)
+    ) {
+      corruptChars++;
+    }
+  }
+  const puaRatio = totalNonWs > 0 ? corruptChars / totalNonWs : 0;
+  const legacyFontHit = Boolean(
+    fontNames && fontNames.some((fn) => isLegacyPrintPressFontName(fn)),
+  );
+  // Treat as legacy print-press page when >= 15% of characters are PUA/corrupt
+  // (typical PageMaker/Anu Script pages are 90-99% PUA), when a known legacy font
+  // is present alongside any PUA corruption, or when a known legacy Indian DTP font
+  // emits non-Indic ASCII-remapped characters.
+  const hasValidIndicUnicode = /[\u0900-\u0D7F]/.test(rawText);
+  const isLegacyPrintPress =
+    (totalNonWs >= 6 && puaRatio >= 0.15) ||
+    (corruptChars >= 12 && puaRatio >= 0.08) ||
+    (legacyFontHit && corruptChars >= 3) ||
+    (legacyFontHit && totalNonWs >= 12 && !hasValidIndicUnicode);
+
+  return {
+    isLegacyPrintPress,
+    puaRatio,
+    corruptChars,
+    totalNonWs,
+    legacyFontHit,
+  };
+}
+
+
+/**
  * Repairs split/misordered Indic vowel signs, anusvara/visarga marks, and conjuncts
  * while preserving legitimate word boundaries and multi-script formatting.
  */
 export function normalizeIndicText(input: string): string {
   if (!input) return input;
-  let out = input.replace(/\uFEFF|\u00AD/g, '');
+  let out = input.replace(/[\u0000\uFEFF\u00AD]/g, '');
 
   // Fast exit if no Indic or combining characters exist
   if (!RE_HAS_INDIC_OR_COMBINING.test(out)) {

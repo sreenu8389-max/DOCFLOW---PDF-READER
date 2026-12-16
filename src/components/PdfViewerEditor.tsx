@@ -5,22 +5,29 @@ import {
   Bold,
   Bookmark,
   BookOpen,
+  BoxSelect,
   Camera,
   Check,
   ChevronLeft,
   ChevronRight,
   CloudUpload,
   Columns2,
+  Copy,
   Download,
   Edit3,
   Eraser,
   ExternalLink,
+  Eye,
   EyeOff,
+  FileSpreadsheet,
+  FileText,
   FolderOpen,
   Highlighter,
   ImagePlus,
   Info,
   Italic,
+  Languages,
+  LayoutGrid,
   Lock,
   Maximize2,
   Menu,
@@ -47,6 +54,7 @@ import {
   Stamp,
   Trash2,
   Type,
+  Underline,
   Undo2,
   Unlock,
   Usb,
@@ -57,6 +65,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type {
+  DetectedImageRegion,
   DetectedTextRegion,
   DocFlowDocument,
   EditorTool,
@@ -70,15 +79,21 @@ import { getDocFlowNative } from '../types/docflowNative';
 import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 import {
   computeDifferentialEdit,
+  cropRegionFromCanvas,
   destroyPdfProxy,
+  extractEmbeddedDocFlowEdits,
+  extractPageImageRegions,
   extractPageSelectableTextAndLinks,
   extractPageTextRegions,
   flattenAnnotationsToPdf,
   loadPdfJsDocument,
   makeRegionEditId,
+  mergeEmbeddedEditsIntoRegions,
   renderPdfPageToDataUrl,
+  sampleImageRegionsBgFromCanvas,
   sampleRegionColorsFromCanvas,
   triggerDownload,
+  type EmbeddedDocFlowEdit,
   type PdfPageLink,
   type SelectableTextSpan,
 } from '../lib/pdfEngine';
@@ -86,11 +101,13 @@ import { MobileReaderAppMenu } from './MobileReaderAppMenu';
 import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
 import { regionsToReadingOrderOutput } from '../lib/readingOrder';
 import {
-  INDIC_FONT_FALLBACK,
+  buildWorldCssFontStack,
   detectDocumentLanguages,
   getOcrLanguageOption,
   getVisibleOcrLanguages,
+  hasNonLatinScript,
   isOcrLangBundledOffline,
+  isRtlScriptText,
   useOcrLanguage,
   type OcrLanguageId,
 } from '../lib/ocrLanguages';
@@ -119,8 +136,47 @@ import {
 import { getDriveAccessToken } from '../lib/firebase';
 import {
   detectEditableRegionsWithGoogleAccount,
+  runGoogleAccountImageOcr,
   useAiScannerEngine,
 } from '../lib/userAiScanner';
+import { enrichOcrRegionStylesFromCanvas } from '../lib/rasterLayoutDetector';
+import {
+  analyzeLegacyPrintPressText,
+  hasCorruptedPdfUnicode,
+  stripCorruptPuaChars,
+} from '../lib/indicTextNormalize';
+import {
+  TRANSLATE_LANGUAGES,
+  buildEvenLineSlots,
+  fitTranslatedToExactLines,
+  getTranslateLanguageOption,
+  getUnifiedTranslatedFontStack,
+  groupRegionsIntoContextBlocks,
+  harmonizePageTypography,
+  resolveBlockOverlaps,
+  sampleRichOverlayBackground,
+  translateAnchoredBlocksWithLensVision,
+  translateCanvasWithLensVision,
+  translateItemsWithContext,
+  translateViaGoogleBatch,
+  type LineSlot,
+  type TranslatedOverlayBlock,
+} from '../lib/liveTranslate';
+import { LiveTranslateOverlay } from './LiveTranslateOverlay';
+import { SectionBoxesOverlay } from './SectionBoxesOverlay';
+import {
+  analyzePageSectionsWithAi,
+  createCustomSectionFromRect,
+  exportAnalyzedSectionsToDocx,
+  exportAnalyzedSectionsToXlsx,
+  extractSelectedWordsIntoNewSection,
+  mergeSectionWithAdjacent,
+  resizeSectionOuterBox,
+  sectionsToEditableRegions,
+  splitSectionManually,
+  translateAnalyzedSectionsInPlace,
+  type SemanticPageSection,
+} from '../lib/semanticSections';
 import { isPdfEncrypted } from '../lib/pdfSecurity';
 import {
   inspectPdfSignatures,
@@ -221,10 +277,11 @@ function measureCssTextWidth(
   return measureCtxCache.measureText(text).width;
 }
 
-function cssFontFamily(fontFamily?: 'Helvetica' | 'Times' | 'Courier'): string {
-  if (fontFamily === 'Times') return `${INDIC_FONT_FALLBACK}, "Times New Roman", Georgia, serif`;
-  if (fontFamily === 'Courier') return `${INDIC_FONT_FALLBACK}, "Courier New", Courier, monospace`;
-  return `${INDIC_FONT_FALLBACK}, Helvetica, Arial, sans-serif`;
+function cssFontFamily(
+  fontFamily?: 'Helvetica' | 'Times' | 'Courier',
+  textSample?: string,
+): string {
+  return buildWorldCssFontStack(fontFamily || 'Helvetica', textSample);
 }
 
 function boxesOverlapStrongly(
@@ -244,6 +301,7 @@ function hydrateEditAnnotation(
   regions: DetectedTextRegion[],
 ): PdfAnnotation {
   if (ann.kind !== 'editText') return ann;
+  if (ann.id.startsWith('ann_tr_')) return ann;
   if (
     ann.origX !== undefined &&
     ann.baselineY !== undefined &&
@@ -274,6 +332,8 @@ function hydrateEditAnnotation(
     origFontSize: ann.origFontSize ?? match.fontSizePt,
     origBold: ann.origBold ?? match.bold,
     origItalic: ann.origItalic ?? match.italic,
+    origUnderline: ann.origUnderline ?? Boolean(match.underline),
+    underline: ann.underline ?? Boolean(match.underline),
     origColor: ann.origColor ?? match.colorHex,
   };
 }
@@ -293,6 +353,7 @@ interface PageCanvasProps {
   activeTool: EditorTool;
   annotations: PdfAnnotation[];
   detectedRegions: DetectedTextRegion[];
+  embeddedEdits: EmbeddedDocFlowEdit[];
   speechHighlightRects: SpeechHighlightRect[];
   speechActiveWordRect: SpeechHighlightRect | null;
   speechHighlightKey: number;
@@ -306,6 +367,7 @@ interface PageCanvasProps {
   activeFontSize: number;
   activeBold: boolean;
   activeItalic: boolean;
+  activeUnderline: boolean;
   pendingImageUrl: string | null;
   pendingImageAspect: number | null;
   pendingIsCertSeal: boolean;
@@ -317,6 +379,45 @@ interface PageCanvasProps {
   onDeleteAnnotation: (id: string) => void;
   onFinishEditAnn: (ann: PdfAnnotation) => void;
   onPageRegionsExtracted: (pageNumber: number, regions: DetectedTextRegion[]) => void;
+  onPageLegacyPrintPressDetected?: (pageNumber: number, nativeHints: DetectedTextRegion[]) => void;
+  onRequestLegacyConvert?: (pageNumber: number, clickedHint?: DetectedTextRegion) => void;
+  legacyHintRegions?: DetectedTextRegion[];
+  translatedOverlays?: TranslatedOverlayBlock[];
+  hideAllTranslations?: boolean;
+  pageSections?: SemanticPageSection[];
+  showSectionBoxes?: boolean;
+  sectionWordSelectMode?: boolean;
+  sectionDrawBoxMode?: boolean;
+  onEditSection?: (section: SemanticPageSection) => void;
+  onTranslateSection?: (section: SemanticPageSection) => void;
+  onSplitSection?: (pageNumber: number, sectionId: string, direction: 'horizontal' | 'vertical') => void;
+  onResizeSection?: (
+    pageNumber: number,
+    sectionId: string,
+    newBox: { x: number; y: number; width: number; height: number },
+  ) => void;
+  onExtractSelectedWords?: (
+    pageNumber: number,
+    selectedWordKeys: Set<string>,
+    action: 'section' | 'translate' | 'edit',
+  ) => void;
+  onDrawCustomSection?: (
+    pageNumber: number,
+    rect: { x: number; y: number; width: number; height: number },
+  ) => void;
+  onMergeSection?: (pageNumber: number, sectionId: string) => void;
+  onRemoveSection?: (pageNumber: number, sectionId: string) => void;
+  isReader?: boolean;
+  onTranslateArea?: (
+    pageNumber: number,
+    box: { x: number; y: number; width: number; height: number },
+    knownText?: string,
+    sourceRegion?: DetectedTextRegion,
+  ) => void;
+  onToggleTranslatedBlockOriginal?: (pageNumber: number, blockId: string) => void;
+  onRemoveTranslatedBlock?: (pageNumber: number, blockId: string) => void;
+  onConvertTranslatedBlockToEdit?: (block: TranslatedOverlayBlock) => void;
+  onQuickTranslateInlineAnn?: (ann: PdfAnnotation) => void;
   onPageColorsSampled: (pageNumber: number, sampled: DetectedTextRegion[]) => void;
   onJumpToPage: (pageNumber: number) => void;
   docId: string;
@@ -334,6 +435,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   activeTool,
   annotations,
   detectedRegions,
+  embeddedEdits,
   speechHighlightRects,
   speechActiveWordRect,
   speechHighlightKey,
@@ -347,6 +449,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   activeFontSize,
   activeBold,
   activeItalic,
+  activeUnderline,
   pendingImageUrl,
   pendingImageAspect,
   pendingIsCertSeal,
@@ -358,6 +461,29 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   onDeleteAnnotation,
   onFinishEditAnn,
   onPageRegionsExtracted,
+  onPageLegacyPrintPressDetected,
+  onRequestLegacyConvert,
+  legacyHintRegions,
+  translatedOverlays,
+  hideAllTranslations,
+  pageSections,
+  showSectionBoxes,
+  sectionWordSelectMode,
+  sectionDrawBoxMode,
+  onEditSection,
+  onTranslateSection,
+  onSplitSection,
+  onResizeSection,
+  onExtractSelectedWords,
+  onDrawCustomSection,
+  onMergeSection,
+  onRemoveSection,
+  isReader,
+  onTranslateArea,
+  onToggleTranslatedBlockOriginal,
+  onRemoveTranslatedBlock,
+  onConvertTranslatedBlockToEdit,
+  onQuickTranslateInlineAnn,
   onPageColorsSampled,
   onJumpToPage,
   docId,
@@ -422,6 +548,10 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   const textLinkCacheKeyRef = useRef<string>('');
   const [selectableSpans, setSelectableSpans] = useState<SelectableTextSpan[]>([]);
   const [pageLinks, setPageLinks] = useState<PdfPageLink[]>([]);
+  const [detectedImages, setDetectedImages] = useState<DetectedImageRegion[]>([]);
+  const [selectedDetectedImgId, setSelectedDetectedImgId] = useState<string | null>(null);
+  const replaceImgInputRef = useRef<HTMLInputElement | null>(null);
+  const replacingImgRef = useRef<DetectedImageRegion | null>(null);
 
   // Lazy-activate pages only when scrolled within 600px of the viewport
   useEffect(() => {
@@ -451,6 +581,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     textLinkCacheKeyRef.current = '';
     setSelectableSpans([]);
     setPageLinks([]);
+    setDetectedImages([]);
+    setSelectedDetectedImgId(null);
     setHasRenderedCanvas(false);
     setIsNearViewport(pageNumber <= 2);
   }, [pdfDoc, pageNumber]);
@@ -458,6 +590,26 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   const pageRegions = detectedRegions;
   const pageRegionsRef = useRef(pageRegions);
   pageRegionsRef.current = pageRegions;
+  const embeddedEditsRef = useRef<EmbeddedDocFlowEdit[]>(embeddedEdits);
+  embeddedEditsRef.current = embeddedEdits;
+  const inlineEditInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+
+  // Focus the direct on-document text input once when entering edit mode for an annotation
+  useEffect(() => {
+    if (!editingAnnId) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = inlineEditInputRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      try {
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      } catch {
+        // ignore selection range errors
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [editingAnnId]);
 
   const pageAnns = useMemo(
     () => annotations.map((a) => hydrateEditAnnotation(a, pageRegions)),
@@ -567,32 +719,79 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         }
         setHasRenderedCanvas(true);
 
-        // Extract selectable text spans & clickable links once per (page, effectiveRotation)
-        // so native text selection and hyperlinks work on every non-OCR PDF across Web, Desktop & Android
+        // Extract selectable text spans, clickable links & embedded PDF images once per (page, effectiveRotation)
+        // so native text selection, hyperlinks, and Adobe/Sejda image editing work across Web, Desktop & Android
         const tlKey = `${pageNumber}_${effectiveRot}`;
         if (textLinkCacheKeyRef.current !== tlKey) {
           textLinkCacheKeyRef.current = tlKey;
-          const { spans, links } = await extractPageSelectableTextAndLinks(
-            pdfDoc,
-            page,
-            effectiveRot,
-          );
+          const [{ spans, links }, rawImages] = await Promise.all([
+            extractPageSelectableTextAndLinks(pdfDoc, page, effectiveRot),
+            extractPageImageRegions(page, pageNumber, effectiveRot),
+          ]);
           if (!cancelled) {
-            setSelectableSpans(spans);
+            const selectableLegacy = analyzeLegacyPrintPressText(
+              spans.map((s) => s.str).join(' '),
+            );
+            setSelectableSpans(selectableLegacy.isLegacyPrintPress ? [] : spans);
             setPageLinks(links);
+            const sampledImgs =
+              rawImages.length > 0
+                ? sampleImageRegionsBgFromCanvas(buffer, rawImages)
+                : rawImages;
+            setDetectedImages(sampledImgs);
           }
         }
 
-        // Extract exact native text regions on-demand once per visible page
+        // Extract exact native text regions on-demand once per visible page,
+        // and merge any previously saved DocFlow edits so edited words stay directly re-editable after saving.
+        // CRITICAL: If the page uses a legacy non-Unicode print-press font (Anu Script / PageMaker PUA
+        // U+F020-U+F0FF, Shree-Lipi, Kruti Dev), NEVER expose raw PUA tofu ("...") in Edit Text!
+        // Instead store the exact native PDF line bounding boxes as geometry hints for AI Unicode conversion.
         const currentRegions = pageRegionsRef.current;
         if (extractedDocRef.current !== pdfDoc && currentRegions.length === 0) {
           extractedDocRef.current = pdfDoc;
           const { regions: extracted } = await extractPageTextRegions(page, pageNumber);
           if (cancelled) return;
-          if (extracted.length > 0) {
-            const sampled = sampleRegionColorsFromCanvas(buffer, extracted);
-            sampledOnceRef.current = `${pageNumber}_${sampled.length}_${sampled[0]?.id || ''}`;
-            onPageRegionsExtracted(pageNumber, sampled);
+
+          const legacyCheck = analyzeLegacyPrintPressText(
+            extracted.map((r) => r.text).join('\n'),
+            extracted.map((r) => r.cssFont || ''),
+          );
+
+          if (legacyCheck.isLegacyPrintPress && extracted.length > 0) {
+            const sampledHints = sampleRegionColorsFromCanvas(buffer, extracted);
+            onPageLegacyPrintPressDetected?.(pageNumber, sampledHints);
+            // Still preserve any previously saved DocFlow edits on this page
+            const savedOnly = mergeEmbeddedEditsIntoRegions(
+              pageNumber,
+              [],
+              embeddedEditsRef.current,
+            );
+            if (savedOnly.length > 0) {
+              sampledOnceRef.current = `${pageNumber}_${savedOnly.length}_${savedOnly[0]?.id || ''}`;
+              onPageRegionsExtracted(pageNumber, savedOnly);
+            }
+            return;
+          }
+
+          const cleanExtracted = extracted
+            .map((r) => {
+              if (!hasCorruptedPdfUnicode(r.text)) return r;
+              const cleaned = stripCorruptPuaChars(r.text);
+              return cleaned ? { ...r, text: cleaned } : null;
+            })
+            .filter((r): r is DetectedTextRegion => r !== null);
+
+          const sampledNative =
+            cleanExtracted.length > 0 ? sampleRegionColorsFromCanvas(buffer, cleanExtracted) : [];
+          const merged = mergeEmbeddedEditsIntoRegions(
+            pageNumber,
+            sampledNative,
+            embeddedEditsRef.current,
+          );
+          if (merged.length > 0) {
+            sampledOnceRef.current = `${pageNumber}_${merged.length}_${merged[0]?.id || ''}`;
+            onPageRegionsExtracted(pageNumber, merged);
             return;
           }
         }
@@ -635,6 +834,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     containerWidth,
     twoPageSpread,
     onPageRegionsExtracted,
+    onPageLegacyPrintPressDetected,
     onPageColorsSampled,
   ]);
 
@@ -645,7 +845,9 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     const sig = `${pageNumber}_${pageRegions.length}_${pageRegions[0]?.id || ''}`;
     if (sampledOnceRef.current === sig) return;
     sampledOnceRef.current = sig;
-    const sampled = sampleRegionColorsFromCanvas(canvas, pageRegions);
+    const sampled = pageRegions.map((reg) =>
+      reg.id.startsWith('saved_edit_') ? reg : sampleRegionColorsFromCanvas(canvas, [reg])[0],
+    );
     onPageColorsSampled(pageNumber, sampled);
   }, [hasRenderedCanvas, pageNumber, pageRegions, onPageColorsSampled]);
 
@@ -662,6 +864,12 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   const makeId = () => `ann_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const handleClickExistingRegion = (reg: DetectedTextRegion) => {
+    // Hard safeguard: never open raw PUA legacy print-press glyphs inside inline editor
+    if (hasCorruptedPdfUnicode(reg.text) && analyzeLegacyPrintPressText(reg.text).isLegacyPrintPress) {
+      onRequestLegacyConvert?.(pageNumber, reg);
+      return;
+    }
+
     // Commit/cleanup any previously active edit before switching to this text line
     if (editingAnnId && editingAnnId !== reg.id) {
       const prevEdit = pageAnns.find((a) => a.id === editingAnnId);
@@ -704,12 +912,14 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       origFontSize: reg.fontSizePt,
       origBold: reg.bold,
       origItalic: reg.italic,
+      origUnderline: Boolean(reg.underline),
       origColor: reg.colorHex,
       text: reg.text,
       fontFamily: reg.fontFamily,
       fontSize: reg.fontSizePt,
       bold: reg.bold,
       italic: reg.italic,
+      underline: Boolean(reg.underline),
       color: reg.colorHex,
       bgColor: reg.bgHex,
       updatedAtMs: Date.now(),
@@ -753,6 +963,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         fontSize: activeFontSize,
         bold: activeBold,
         italic: activeItalic,
+        underline: activeUnderline,
         color: activeColor,
         updatedAtMs: Date.now(),
       });
@@ -850,7 +1061,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       activeTool === 'whiteout' ||
       activeTool === 'redact' ||
       activeTool === 'highlight' ||
-      activeTool === 'shape'
+      activeTool === 'shape' ||
+      activeTool === 'translate'
     ) {
       overlayRef.current?.setPointerCapture(e.pointerId);
       dragStartRef.current = pt;
@@ -1073,6 +1285,13 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             updatedAtMs: Date.now(),
           });
           onSelectAnn(id);
+        } else if (activeTool === 'translate') {
+          onTranslateArea?.(pageNumber, {
+            x: dragBox.x,
+            y: dragBox.y,
+            width: w,
+            height: h,
+          });
         }
       }
       dragStartRef.current = null;
@@ -1101,12 +1320,123 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     [pageRegions, pageAnns],
   );
 
+  // Embedded PDF images not yet replaced, moved, or deleted by a user annotation
+  const uneditedImages = useMemo(
+    () =>
+      detectedImages.filter(
+        (img) =>
+          !pageAnns.some(
+            (a) =>
+              (a.kind === 'whiteout' || a.kind === 'image') &&
+              (a.sourceRegionId === img.id || boxesOverlapStrongly(a, img)),
+          ),
+      ),
+    [detectedImages, pageAnns],
+  );
+
+  const handleDeleteDetectedImage = (img: DetectedImageRegion) => {
+    const maskId = makeId();
+    onCreateAnnotation({
+      id: maskId,
+      docId,
+      pageNumber,
+      kind: 'whiteout',
+      sourceRegionId: img.id,
+      x: img.x,
+      y: img.y,
+      width: img.width,
+      height: img.height,
+      bgColor: img.bgHex || '#FFFFFF',
+      updatedAtMs: Date.now(),
+    });
+    setSelectedDetectedImgId(null);
+  };
+
+  const handleDetachDetectedImage = (img: DetectedImageRegion) => {
+    const canvas = canvasRef.current;
+    const cropped = canvas ? cropRegionFromCanvas(canvas, img) : null;
+    if (!cropped) return;
+    const now = Date.now();
+    onCreateAnnotation({
+      id: makeId(),
+      docId,
+      pageNumber,
+      kind: 'whiteout',
+      sourceRegionId: img.id,
+      x: img.x,
+      y: img.y,
+      width: img.width,
+      height: img.height,
+      bgColor: img.bgHex || '#FFFFFF',
+      updatedAtMs: now,
+    });
+    const newImgId = makeId();
+    onCreateAnnotation({
+      id: newImgId,
+      docId,
+      pageNumber,
+      kind: 'image',
+      sourceRegionId: img.id,
+      x: img.x,
+      y: img.y,
+      width: img.width,
+      height: img.height,
+      imageDataUrl: cropped,
+      updatedAtMs: now + 1,
+    });
+    setSelectedDetectedImgId(null);
+    onSelectAnn(newImgId);
+  };
+
+  const handleReplaceDetectedImageFile = (file: File) => {
+    const img = replacingImgRef.current;
+    replacingImgRef.current = null;
+    if (!img) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      const now = Date.now();
+      onCreateAnnotation({
+        id: makeId(),
+        docId,
+        pageNumber,
+        kind: 'whiteout',
+        sourceRegionId: img.id,
+        x: img.x,
+        y: img.y,
+        width: img.width,
+        height: img.height,
+        bgColor: img.bgHex || '#FFFFFF',
+        updatedAtMs: now,
+      });
+      const newImgId = makeId();
+      onCreateAnnotation({
+        id: newImgId,
+        docId,
+        pageNumber,
+        kind: 'image',
+        sourceRegionId: img.id,
+        x: img.x,
+        y: img.y,
+        width: img.width,
+        height: img.height,
+        imageDataUrl: dataUrl,
+        updatedAtMs: now + 1,
+      });
+      setSelectedDetectedImgId(null);
+      onSelectAnn(newImgId);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const touchActionClass =
     activeTool === 'draw' ||
     activeTool === 'whiteout' ||
     activeTool === 'redact' ||
     activeTool === 'highlight' ||
-    activeTool === 'shape'
+    activeTool === 'shape' ||
+    activeTool === 'translate'
       ? 'touch-none'
       : 'touch-auto';
 
@@ -1254,18 +1584,165 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               : 'cursor-crosshair'
         }`}
       >
+        {/* Hidden image picker for replacing an embedded PDF image in place */}
+        <input
+          ref={replaceImgInputRef}
+          type="file"
+          accept="image/*"
+          aria-label="Replace PDF image"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleReplaceDetectedImageFile(f);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
+
+        {/* Adobe / Sejda-Style Embedded PDF Image Recognition (Replace, Move/Resize, Delete) */}
+        {activeTool === 'editText' &&
+          uneditedImages.map((img) => {
+            const isImgSelected = selectedDetectedImgId === img.id;
+            const showBarInside = img.y < 0.08;
+            return (
+              <div
+                key={img.id}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectAnn(null);
+                  onStartEditAnn(null);
+                  setSelectedDetectedImgId((curr) => (curr === img.id ? null : img.id));
+                }}
+                title="Detected PDF image — click to Replace, Move/Resize, or Delete"
+                className={`absolute pointer-events-auto rounded-[3px] transition-colors cursor-pointer ${
+                  isImgSelected
+                    ? 'z-30 border-2 border-indigo-600 bg-indigo-500/10 ring-2 ring-indigo-500/30'
+                    : 'z-14 border border-dashed border-indigo-400/50 hover:border-indigo-600 hover:bg-indigo-500/10'
+                }`}
+                style={{
+                  left: `${img.x * 100}%`,
+                  top: `${img.y * 100}%`,
+                  width: `${img.width * 100}%`,
+                  height: `${img.height * 100}%`,
+                }}
+              >
+                {isImgSelected && (
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`absolute left-0 ${
+                      showBarInside ? 'top-1.5' : '-top-9'
+                    } z-40 inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium shadow-xl border border-slate-700 whitespace-nowrap`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        replacingImgRef.current = img;
+                        replaceImgInputRef.current?.click();
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white"
+                      title="Replace with a new image from your device"
+                    >
+                      <ImagePlus className="w-3 h-3" />
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDetachDetectedImage(img)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100"
+                      title="Detach to move or resize this image freely"
+                    >
+                      <Move className="w-3 h-3" />
+                      Move
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteDetectedImage(img)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white"
+                      title="Remove this image cleanly"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDetectedImgId(null)}
+                      className="p-0.5 rounded hover:bg-slate-700 text-slate-300"
+                      title="Close image menu"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
         {/* Sejda-Style Clickable Existing Text Lines (only shown for unedited regions when Edit Text is active) */}
         {activeTool === 'editText' &&
-          uneditedRegions.map((reg) => (
+          uneditedRegions.map((reg, regIdx) => (
             <button
-              key={reg.id}
+              key={`${reg.id}_${regIdx}`}
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                setSelectedDetectedImgId(null);
                 handleClickExistingRegion(reg);
               }}
-              title="Click or tap to edit this text in place"
-              className="absolute border border-blue-400/30 hover:border-blue-600 hover:bg-blue-500/12 active:bg-blue-500/20 transition-colors rounded-[2px] text-left cursor-text"
+              title="Click or tap to edit this text in place (preserves font, color & table lines)"
+              className="absolute z-16 border border-blue-400/30 hover:border-blue-600 hover:bg-blue-500/12 active:bg-blue-500/20 transition-colors rounded-[2px] text-left cursor-text"
+              style={{
+                left: `${reg.x * 100}%`,
+                top: `${reg.y * 100}%`,
+                width: `${reg.width * 100}%`,
+                height: `${reg.height * 100}%`,
+              }}
+            />
+          ))}
+
+        {/* Legacy Print-Press Click-to-Convert Outlines (triggers instant AI Unicode conversion on click instead of showing raw PUA tofu!) */}
+        {activeTool === 'editText' &&
+          uneditedRegions.length === 0 &&
+          legacyHintRegions &&
+          legacyHintRegions.length > 0 &&
+          legacyHintRegions.map((hint, hIdx) => (
+            <button
+              key={`legacy_hint_${hint.id}_${hIdx}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedDetectedImgId(null);
+                onRequestLegacyConvert?.(pageNumber, hint);
+              }}
+              title="Legacy print-press font detected — click to convert this page to clean editable Unicode text with AI"
+              className="absolute z-16 border border-dashed border-amber-500/40 hover:border-amber-600 hover:bg-amber-400/15 active:bg-amber-400/25 transition-colors rounded-[2px] text-left cursor-pointer"
+              style={{
+                left: `${hint.x * 100}%`,
+                top: `${hint.y * 100}%`,
+                width: `${hint.width * 100}%`,
+                height: `${hint.height * 100}%`,
+              }}
+            />
+          ))}
+
+        {/* Live Translate Click-to-Translate Line Outlines (click any sentence OR drag anywhere to translate any word/area!) */}
+        {activeTool === 'translate' &&
+          (pageRegions.length > 0 ? pageRegions : legacyHintRegions || []).map((reg, tIdx) => (
+            <button
+              key={`tr_hint_${reg.id}_${tIdx}`}
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTranslateArea?.(
+                  pageNumber,
+                  { x: reg.x, y: reg.y, width: reg.width, height: reg.height },
+                  pageRegions.length > 0 ? reg.text : undefined,
+                  reg,
+                );
+              }}
+              title="Click to translate this line in place, or drag a box around any word/phrase"
+              className="absolute z-16 border border-emerald-500/35 hover:border-emerald-600 hover:bg-emerald-400/18 active:bg-emerald-500/25 transition-colors rounded-[2px] text-left cursor-pointer"
               style={{
                 left: `${reg.x * 100}%`,
                 top: `${reg.y * 100}%`,
@@ -1276,7 +1753,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
           ))}
 
         {/* Existing Annotations & Sejda In-Place Text Replacements */}
-        {pageAnns.map((ann) => {
+        {pageAnns.map((ann, annIdx) => {
           const isSelected = selectedAnnId === ann.id;
           const isEditing = editingAnnId === ann.id;
 
@@ -1285,7 +1762,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 100} ${p.y * 100}`)
               .join(' ');
             return (
-              <React.Fragment key={ann.id}>
+              <React.Fragment key={`${ann.id}_${annIdx}`}>
                 <svg
                   viewBox="0 0 100 100"
                   preserveAspectRatio="none"
@@ -1353,10 +1830,29 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             const deltaYPx =
               ann.origY !== undefined ? (ann.y - ann.origY) * pageSize.h : 0;
 
+            const annTextStr = ann.text || '';
+            const hasNonLatinText = hasNonLatinScript(annTextStr);
+            const hasWorldWebFont = Boolean(ann.cssFont && /Noto\s+(?:Sans|Serif)/i.test(ann.cssFont));
             const resolvedFontStack =
-              ann.origFontFamily && ann.fontFamily !== ann.origFontFamily
-                ? cssFontFamily(ann.fontFamily)
-                : ann.cssFont || cssFontFamily(ann.fontFamily);
+              (ann.origFontFamily && ann.fontFamily !== ann.origFontFamily) ||
+              (hasNonLatinText && !hasWorldWebFont)
+                ? cssFontFamily(ann.fontFamily, annTextStr)
+                : ann.cssFont || cssFontFamily(ann.fontFamily, annTextStr);
+
+            // Guarantee readable foreground/background contrast during inline editing
+            const rawEditBg = ann.bgColor || '#FFFFFF';
+            let safeEditFg = ann.color || '#111827';
+            const hexLum = (hex: string): number | null => {
+              const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+              if (!m) return null;
+              const n = parseInt(m[1], 16);
+              return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+            };
+            const bgLumVal = hexLum(rawEditBg);
+            const fgLumVal = hexLum(safeEditFg);
+            if (bgLumVal !== null && fgLumVal !== null && Math.abs(bgLumVal - fgLumVal) < 65) {
+              safeEditFg = bgLumVal < 128 ? '#FFFFFF' : '#111827';
+            }
 
             const baseFontPx = Math.max(5, (ann.fontSize || 12) * liveScale);
             const drawTextLines = diff.drawText.split('\n');
@@ -1384,14 +1880,15 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 : origTopPx + baseFontPx * 0.85) + deltaYPx;
 
             const drawXPx = diff.drawX * pageSize.w;
-            const maskPadLeftPx = diff.preservePrefixLen > 0 ? 0.5 : 1.5;
+            const maskPadLeftPx = diff.preservePrefixLen > 0 ? 0.35 : 0.9;
             const maskLeftPx = Math.max(0, diff.maskX * pageSize.w - maskPadLeftPx);
-            const maskTopPx = Math.max(0, diff.maskY * pageSize.h - 1);
+            const maskTopPx = Math.max(0, diff.maskY * pageSize.h - 0.35);
             const maskWidthPx = Math.min(
               pageSize.w - maskLeftPx,
-              diff.maskW * pageSize.w + maskPadLeftPx + 2,
+              diff.maskW * pageSize.w + maskPadLeftPx + 1.2,
             );
-            const maskHeightPx = Math.min(pageSize.h - maskTopPx, diff.maskH * pageSize.h + 2);
+            const maskBottomExtraPx = ann.origUnderline ? Math.max(2.5, displayFontPx * 0.22) : 0.7;
+            const maskHeightPx = Math.min(pageSize.h - maskTopPx, diff.maskH * pageSize.h + maskBottomExtraPx);
 
             // Hitbox tracks moved position when dragged, or spans full differential text in place
             const hitLeftPx = hasMoved ? ann.x * pageSize.w : Math.min(origLeftPx, drawXPx);
@@ -1402,12 +1899,42 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             const hitWidthPx = Math.max(20, hitRightPx - hitLeftPx);
             const hitHeightPx = Math.max(origHeightPx, displayFontPx * 1.15);
 
-            // Keep floating Sejda popover cleanly inside page bounds
-            const showAbove = hitTopPx > 106;
-            const popoverWidthPx = Math.min(Math.max(300, pageSize.w - 16), 410);
-            const popoverLeftPx = Math.max(
-              8,
-              Math.min(pageSize.w - popoverWidthPx - 8, hitLeftPx),
+            // Direct on-document inline input geometry (sits directly on top of the PDF text with exact font/style/background)
+            const fullText = annTextStr;
+            const isTallIndicScript = /[\u0900-\u0D7F\u0E00-\u0E7F\u0600-\u06FF]/.test(fullText);
+            const fullTextIsMultiLine = fullText.includes('\n');
+            const fullTextLines = fullText.split('\n');
+            const measuredFullPx = Math.max(
+              ...fullTextLines.map((ln) =>
+                measureCssTextWidth(ln || ' ', displayFontPx, resolvedFontStack, ann.bold, ann.italic),
+              ),
+              0,
+            );
+            const inlineLeftPx = hasMoved ? ann.x * pageSize.w : origLeftPx;
+            const lineHeightMult = isTallIndicScript ? 1.46 : 1.2;
+            const inlineLineHeightPx = Math.max(origHeightPx, displayFontPx * lineHeightMult);
+            const inlineHeightPx = fullTextIsMultiLine
+              ? Math.max(inlineLineHeightPx, fullTextLines.length * displayFontPx * lineHeightMult + 4)
+              : inlineLineHeightPx;
+            const alignedTopPx = Math.max(
+              0,
+              baselinePx - inlineLineHeightPx * (isTallIndicScript ? 0.72 : 0.82),
+            );
+            const inlineTopPx =
+              Math.abs(alignedTopPx - hitTopPx) <= (isTallIndicScript ? 6 : 4)
+                ? alignedTopPx
+                : hitTopPx;
+            const maxInlineWidthPx = Math.max(28, pageSize.w - inlineLeftPx - 4);
+            const inlineWidthPx = Math.min(
+              maxInlineWidthPx,
+              Math.max(origWidthPx + 8, measuredFullPx + 16, 34),
+            );
+
+            // Compact formatting-only toolbar positioned cleanly above/below the directly edited text (no separate text input!)
+            const showAbove = inlineTopPx > 46;
+            const toolbarLeftPx = Math.max(
+              6,
+              Math.min(pageSize.w - 340, inlineLeftPx),
             );
 
             const startDragEditText = (e: React.PointerEvent) => {
@@ -1427,24 +1954,45 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             };
 
             return (
-              <React.Fragment key={ann.id}>
-                {/* 1. Tight Differential Mask — covers removed/moved original text cleanly */}
-                {diff.needsMask && diff.maskW > 0 && (
+              <React.Fragment key={`${ann.id}_${annIdx}`}>
+                {/* 1. Background Mask — covers original text cleanly (full span while editing directly, tight diff after Done) */}
+                {isEditing ? (
                   <div
                     className="absolute pointer-events-none"
                     style={{
-                      left: maskLeftPx,
-                      top: maskTopPx,
-                      width: maskWidthPx,
-                      height: maskHeightPx,
-                      backgroundColor: ann.bgColor || '#FFFFFF',
+                      left: Math.max(0, origLeftPx - 1),
+                      top: Math.max(0, origTopPx - (isTallIndicScript ? 2 : 0.5)),
+                      width: Math.min(pageSize.w - Math.max(0, origLeftPx - 1), origWidthPx + 2),
+                      height: Math.min(
+                        pageSize.h - Math.max(0, origTopPx - (isTallIndicScript ? 2 : 0.5)),
+                        origHeightPx + maskBottomExtraPx + (isTallIndicScript ? 3.5 : 0),
+                      ),
+                      backgroundColor: rawEditBg,
                       zIndex: 12,
                     }}
                   />
+                ) : (
+                  diff.needsMask &&
+                  diff.maskW > 0 && (
+                    <div
+                      className="absolute pointer-events-none"
+                      style={{
+                        left: maskLeftPx,
+                        top: Math.max(0, maskTopPx - (isTallIndicScript ? 1.5 : 0)),
+                        width: maskWidthPx,
+                        height: Math.min(
+                          pageSize.h - Math.max(0, maskTopPx - (isTallIndicScript ? 1.5 : 0)),
+                          maskHeightPx + (isTallIndicScript ? 3 : 0),
+                        ),
+                        backgroundColor: rawEditBg,
+                        zIndex: 12,
+                      }}
+                    />
+                  )
                 )}
 
-                {/* 2. Pixel-Exact SVG Alphabetic-Baseline Differential / Moved Text */}
-                {diff.drawText.length > 0 && (
+                {/* 2. Pixel-Exact SVG Alphabetic-Baseline Differential / Moved Text (hidden while editing directly on document) */}
+                {!isEditing && diff.drawText.length > 0 && (
                   <svg
                     width={pageSize.w}
                     height={pageSize.h}
@@ -1452,108 +2000,100 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     className="absolute inset-0 pointer-events-none overflow-visible"
                     style={{ zIndex: 15 }}
                   >
-                    {drawTextLines.map((line, idx) => (
-                      <text
-                        key={idx}
-                        x={drawXPx}
-                        y={baselinePx + idx * displayFontPx * 1.18}
-                        dominantBaseline="alphabetic"
-                        fill={ann.color || '#111827'}
-                        fontFamily={resolvedFontStack}
-                        fontSize={displayFontPx}
-                        fontWeight={ann.bold ? 700 : 400}
-                        fontStyle={ann.italic ? 'italic' : 'normal'}
-                        style={{ whiteSpace: 'pre' }}
-                      >
-                        {line}
-                      </text>
-                    ))}
+                    {drawTextLines.map((line, idx) => {
+                      const lineY = baselinePx + idx * displayFontPx * lineHeightMult;
+                      const lineW = ann.underline
+                        ? measureCssTextWidth(line, displayFontPx, resolvedFontStack, ann.bold, ann.italic)
+                        : 0;
+                      return (
+                        <React.Fragment key={idx}>
+                          <text
+                            x={drawXPx}
+                            y={lineY}
+                            dominantBaseline="alphabetic"
+                            direction={isRtlScriptText(line) ? 'rtl' : 'ltr'}
+                            unicodeBidi="plaintext"
+                            fill={safeEditFg}
+                            fontFamily={resolvedFontStack}
+                            fontSize={displayFontPx}
+                            fontWeight={ann.bold ? 700 : 400}
+                            fontStyle={ann.italic ? 'italic' : 'normal'}
+                            style={{ whiteSpace: 'pre' }}
+                          >
+                            {line}
+                          </text>
+                          {ann.underline && lineW > 1 && (
+                            <line
+                              x1={drawXPx}
+                              y1={lineY + Math.max(1.2, displayFontPx * 0.14)}
+                              x2={drawXPx + Math.min(maxAvailDrawPx, lineW)}
+                              y2={lineY + Math.max(1.2, displayFontPx * 0.14)}
+                              stroke={safeEditFg}
+                              strokeWidth={Math.max(0.8, displayFontPx * 0.068)}
+                            />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </svg>
                 )}
 
-                {/* 3. Interactive Drag & Click Hitbox */}
-                <div
-                  onPointerDown={startDragEditText}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (justMovedRef.current) return;
-                    onSelectAnn(ann.id);
-                    onStartEditAnn(ann.id);
-                  }}
-                  title="Click to edit text or drag to move"
-                  className={`absolute pointer-events-auto touch-none rounded-[2px] transition-colors ${
-                    isEditing
-                      ? 'z-25 border-b-2 border-blue-600 bg-blue-500/8 cursor-move'
-                      : isSelected
-                        ? 'z-20 ring-1 ring-blue-600 cursor-move'
-                        : activeTool === 'editText'
-                          ? 'z-18 hover:ring-1 hover:ring-blue-500/80 hover:bg-blue-500/8 cursor-move'
-                          : 'z-18 cursor-move'
-                  }`}
-                  style={{
-                    left: hitLeftPx,
-                    top: hitTopPx,
-                    width: hitWidthPx,
-                    height: hitHeightPx,
-                  }}
-                >
-                  {(isSelected || isEditing) && (
-                    <>
-                      <button
-                        type="button"
-                        onPointerDown={startDragEditText}
+                {/* 3. Direct On-Document Inline Text Editor OR Click-to-Re-Edit Hitbox */}
+                {isEditing ? (
+                  <>
+                    {fullTextIsMultiLine ? (
+                      <textarea
+                        ref={(el) => {
+                          inlineEditInputRef.current = el;
+                        }}
+                        dir={isRtlScriptText(fullText) ? 'rtl' : 'ltr'}
+                        value={fullText}
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
-                        title="Drag to move this text block"
-                        aria-label="Move text block"
-                        className="absolute -top-6 left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
-                      >
-                        <Move className="w-3 h-3" />
-                        Move
-                      </button>
-                      <button
-                        type="button"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
+                        onChange={(e) =>
+                          onUpdateAnnotation(ann.id, { text: e.target.value }, false)
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                            e.preventDefault();
+                            onFinishEditAnn(ann);
+                          }
                         }}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteAnnotation(ann.id);
+                        spellCheck={false}
+                        aria-label="Edit text directly on document"
+                        className="absolute pointer-events-auto resize-none overflow-hidden rounded-[2px] outline-none"
+                        style={{
+                          left: inlineLeftPx,
+                          top: inlineTopPx,
+                          width: inlineWidthPx,
+                          height: inlineHeightPx,
+                          zIndex: 35,
+                          padding: isTallIndicScript ? '1px 3px' : 0,
+                          margin: 0,
+                          border: 'none',
+                          outline: '1.5px solid #2563EB',
+                          boxShadow: '0 0 0 2px rgba(37, 99, 235, 0.18)',
+                          backgroundColor: rawEditBg,
+                          color: safeEditFg,
+                          caretColor: '#2563EB',
+                          fontFamily: resolvedFontStack,
+                          fontSize: `${displayFontPx}px`,
+                          lineHeight: lineHeightMult,
+                          fontWeight: ann.bold ? 700 : 400,
+                          fontStyle: ann.italic ? 'italic' : 'normal',
+                          textDecoration: ann.underline ? 'underline' : 'none',
                         }}
-                        title="Delete / revert this text edit"
-                        aria-label="Delete text edit"
-                        className="absolute -top-3 -right-3 z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {/* 4. Desktop Sejda Floating Inline Editor Popover */}
-                {isEditing && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="hidden sm:flex pointer-events-auto flex-col gap-1.5 p-2 bg-slate-900 text-white rounded-xl shadow-xl border border-slate-700 absolute z-40"
-                    style={{
-                      left: popoverLeftPx,
-                      width: popoverWidthPx,
-                      ...(showAbove
-                        ? { top: Math.max(4, hitTopPx - 104) }
-                        : { top: hitTopPx + hitHeightPx + 8 }),
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5">
+                      />
+                    ) : (
                       <input
-                        type="text"
-                        autoFocus={typeof window === 'undefined' || window.innerWidth >= 640}
-                        onFocus={(e) => {
-                          const len = e.currentTarget.value.length;
-                          e.currentTarget.setSelectionRange(len, len);
+                        ref={(el) => {
+                          inlineEditInputRef.current = el;
                         }}
-                        value={ann.text || ''}
+                        type="text"
+                        dir={isRtlScriptText(fullText) ? 'rtl' : 'ltr'}
+                        value={fullText}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
                         onChange={(e) =>
                           onUpdateAnnotation(ann.id, { text: e.target.value }, false)
                         }
@@ -1563,24 +2103,55 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                             onFinishEditAnn(ann);
                           }
                         }}
-                        placeholder="Edit existing text..."
-                        className="flex-1 min-w-0 px-2.5 py-1 text-xs bg-slate-800 text-white border border-slate-600 focus:border-blue-500 rounded-md outline-none"
+                        spellCheck={false}
+                        aria-label="Edit text directly on document"
+                        className="absolute pointer-events-auto rounded-[2px] outline-none"
+                        style={{
+                          left: inlineLeftPx,
+                          top: inlineTopPx,
+                          width: inlineWidthPx,
+                          height: inlineHeightPx,
+                          zIndex: 35,
+                          padding: isTallIndicScript ? '1px 3px' : '0 2px 0 0',
+                          margin: 0,
+                          border: 'none',
+                          outline: '1.5px solid #2563EB',
+                          boxShadow: '0 0 0 2px rgba(37, 99, 235, 0.18)',
+                          backgroundColor: rawEditBg,
+                          color: safeEditFg,
+                          caretColor: '#2563EB',
+                          fontFamily: resolvedFontStack,
+                          fontSize: `${displayFontPx}px`,
+                          lineHeight: `${inlineHeightPx}px`,
+                          fontWeight: ann.bold ? 700 : 400,
+                          fontStyle: ann.italic ? 'italic' : 'normal',
+                          textDecoration: ann.underline ? 'underline' : 'none',
+                        }}
                       />
+                    )}
+
+                    {/* Compact Desktop Formatting-Only Toolbar (no separate text input box!) */}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="hidden sm:inline-flex pointer-events-auto items-center gap-1 px-2 py-1 bg-slate-900/95 text-white rounded-lg shadow-xl border border-slate-700 absolute z-40 whitespace-nowrap"
+                      style={{
+                        left: toolbarLeftPx,
+                        ...(showAbove
+                          ? { top: Math.max(4, inlineTopPx - 40) }
+                          : { top: inlineTopPx + inlineHeightPx + 8 }),
+                      }}
+                    >
                       <button
                         type="button"
-                        onClick={() => onFinishEditAnn(ann)}
-                        title="Apply edit (Enter)"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-blue-600 hover:bg-blue-500 rounded-md text-white shrink-0"
+                        onPointerDown={startDragEditText}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Drag to move this text block"
+                        aria-label="Move text block"
+                        className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-move touch-none"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        Done
+                        <Move className="w-3 h-3" />
                       </button>
-                    </div>
-
-                    <div
-                      onMouseDown={(e) => e.preventDefault()}
-                      className="flex items-center gap-1 flex-wrap"
-                    >
                       <select
                         value={ann.fontFamily || 'Helvetica'}
                         onChange={(e) =>
@@ -1596,6 +2167,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       </select>
                       <button
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() =>
                           onUpdateAnnotation(ann.id, {
                             fontSize: Math.max(6, Math.round(((ann.fontSize || 12) - 0.5) * 2) / 2),
@@ -1611,6 +2183,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       </span>
                       <button
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() =>
                           onUpdateAnnotation(ann.id, {
                             fontSize: Math.min(72, Math.round(((ann.fontSize || 12) + 0.5) * 2) / 2),
@@ -1623,6 +2196,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       </button>
                       <button
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onUpdateAnnotation(ann.id, { bold: !ann.bold })}
                         title="Bold"
                         className={`p-1 rounded ${ann.bold ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'}`}
@@ -1631,15 +2205,25 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       </button>
                       <button
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onUpdateAnnotation(ann.id, { italic: !ann.italic })}
                         title="Italic"
                         className={`p-1 rounded ${ann.italic ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'}`}
                       >
                         <Italic className="w-3 h-3" />
                       </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onUpdateAnnotation(ann.id, { underline: !ann.underline })}
+                        title="Underline"
+                        className={`p-1 rounded ${ann.underline ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'}`}
+                      >
+                        <Underline className="w-3 h-3" />
+                      </button>
                       <label
                         title="Text color"
-                        className="inline-flex items-center px-1 cursor-pointer"
+                        className="inline-flex items-center px-0.5 cursor-pointer"
                       >
                         <input
                           type="color"
@@ -1650,7 +2234,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       </label>
                       <label
                         title="Background cover color"
-                        className="inline-flex items-center px-1 cursor-pointer"
+                        className="inline-flex items-center px-0.5 cursor-pointer"
                       >
                         <input
                           type="color"
@@ -1659,40 +2243,119 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                           className="w-4 h-4 rounded border border-slate-600 bg-transparent cursor-pointer"
                         />
                       </label>
-                      <div className="ml-auto flex items-center gap-1">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onQuickTranslateInlineAnn?.(ann);
+                        }}
+                        title="Translate this line on the spot"
+                        className="p-1 hover:bg-emerald-600 rounded text-emerald-300 hover:text-white"
+                      >
+                        <Languages className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteAnnotation(ann.id);
+                        }}
+                        title="Revert to original PDF text"
+                        className="p-1 hover:bg-slate-700 rounded text-slate-300 hover:text-white"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdateAnnotation(ann.id, { text: '' });
+                          onStartEditAnn(null);
+                        }}
+                        title="Erase this text"
+                        className="p-1 hover:bg-red-600 rounded text-red-300 hover:text-white"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onFinishEditAnn(ann)}
+                        title="Done editing (Enter)"
+                        className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-medium bg-blue-600 hover:bg-blue-500 rounded text-white"
+                      >
+                        <Check className="w-3 h-3" />
+                        Done
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (justMovedRef.current) return;
+                      if (editingAnnId && editingAnnId !== ann.id) {
+                        const prevEdit = pageAnns.find((a) => a.id === editingAnnId);
+                        if (prevEdit && prevEdit.kind === 'editText') {
+                          onFinishEditAnn(prevEdit);
+                        }
+                      }
+                      onSelectAnn(ann.id);
+                      onStartEditAnn(ann.id);
+                    }}
+                    title="Click to edit text directly on document"
+                    className={`absolute pointer-events-auto rounded-[2px] transition-colors cursor-text ${
+                      isSelected
+                        ? 'z-20 ring-1 ring-blue-600 bg-blue-500/5'
+                        : activeTool === 'editText'
+                          ? 'z-18 hover:ring-1 hover:ring-blue-500/80 hover:bg-blue-500/8'
+                          : 'z-18 hover:ring-1 hover:ring-blue-400/60'
+                    }`}
+                    style={{
+                      left: hitLeftPx,
+                      top: hitTopPx,
+                      width: hitWidthPx,
+                      height: hitHeightPx,
+                    }}
+                  >
+                    {isSelected && (
+                      <>
+                        <button
+                          type="button"
+                          onPointerDown={startDragEditText}
+                          onClick={(e) => e.stopPropagation()}
+                          title="Drag to move this text block"
+                          aria-label="Move text block"
+                          className="absolute -top-6 left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
+                        >
+                          <Move className="w-3 h-3" />
+                          Move
+                        </button>
                         <button
                           type="button"
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
                           }}
+                          onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteAnnotation(ann.id);
                           }}
-                          title="Revert to original PDF text"
-                          className="p-1 hover:bg-slate-700 rounded text-slate-300 hover:text-white"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onPointerDown={(e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateAnnotation(ann.id, { text: '' });
-                            onStartEditAnn(null);
-                          }}
-                          title="Erase this text"
-                          className="p-1 hover:bg-red-600 rounded text-red-300 hover:text-white"
+                          title="Delete / revert this text edit"
+                          aria-label="Delete text edit"
+                          className="absolute -top-3 -right-3 z-40 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
-                      </div>
-                    </div>
+                      </>
+                    )}
                   </div>
                 )}
               </React.Fragment>
@@ -1747,7 +2410,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
 
           return (
             <div
-              key={ann.id}
+              key={`${ann.id}_${annIdx}`}
               onPointerDown={(e) => {
                 if (isTextOrNote) {
                   e.stopPropagation();
@@ -1909,6 +2572,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       fontFamily: cssFontFamily(ann.fontFamily),
                       fontWeight: ann.bold ? 700 : 400,
                       fontStyle: ann.italic ? 'italic' : 'normal',
+                      textDecoration: ann.underline ? 'underline' : 'none',
                     }}
                   />
                 ) : (
@@ -1922,6 +2586,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       fontFamily: cssFontFamily(ann.fontFamily),
                       fontWeight: ann.bold ? 700 : 400,
                       fontStyle: ann.italic ? 'italic' : 'normal',
+                      textDecoration: ann.underline ? 'underline' : 'none',
                     }}
                   >
                     {ann.text || 'Click to type text...'}
@@ -2059,13 +2724,52 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         {/* Active Drag Preview */}
         {dragBox && (
           <div
-            className="absolute border-2 border-dashed border-blue-600 bg-blue-500/10 pointer-events-none"
+            className={`absolute border-2 border-dashed pointer-events-none ${
+              activeTool === 'translate'
+                ? 'border-emerald-600 bg-emerald-500/15'
+                : 'border-blue-600 bg-blue-500/10'
+            }`}
             style={{
               left: `${dragBox.x * 100}%`,
               top: `${dragBox.y * 100}%`,
               width: `${dragBox.w * 100}%`,
               height: `${dragBox.h * 100}%`,
             }}
+          />
+        )}
+
+        {/* AI Semantic Section Outer Boxes (Exact PDF Line Boxes, 8-Handle Drag Resize, Word-by-Word 1/2-Line Selection) */}
+        {showSectionBoxes && ((pageSections && pageSections.length > 0) || sectionDrawBoxMode) && (
+          <SectionBoxesOverlay
+            pageNumber={pageNumber}
+            sections={pageSections || []}
+            pageSize={pageSize}
+            visible={Boolean(showSectionBoxes)}
+            isReader={Boolean(isReader)}
+            wordSelectMode={Boolean(sectionWordSelectMode)}
+            drawBoxMode={Boolean(sectionDrawBoxMode)}
+            onEditSection={(sec) => onEditSection?.(sec)}
+            onTranslateSection={(sec) => onTranslateSection?.(sec)}
+            onSplitSection={(pg, sid, dir) => onSplitSection?.(pg, sid, dir)}
+            onResizeSection={(pg, sid, box) => onResizeSection?.(pg, sid, box)}
+            onExtractSelectedWords={(pg, keys, act) => onExtractSelectedWords?.(pg, keys, act)}
+            onDrawCustomSection={(pg, rect) => onDrawCustomSection?.(pg, rect)}
+            onMergeSection={(pg, sid) => onMergeSection?.(pg, sid)}
+            onRemoveSection={(pg, sid) => onRemoveSection?.(pg, sid)}
+          />
+        )}
+
+        {/* Google-Lens-Style Live Translated Overlays (Exact Position + Background Preservation) */}
+        {translatedOverlays && translatedOverlays.length > 0 && (
+          <LiveTranslateOverlay
+            blocks={translatedOverlays}
+            pageSize={pageSize}
+            liveScale={liveScale}
+            hideAll={Boolean(hideAllTranslations)}
+            isReader={Boolean(isReader)}
+            onToggleBlockOriginal={(pg, bid) => onToggleTranslatedBlockOriginal?.(pg, bid)}
+            onRemoveBlock={(pg, bid) => onRemoveTranslatedBlock?.(pg, bid)}
+            onConvertBlockToEdit={onConvertTranslatedBlockToEdit}
           />
         )}
 
@@ -2287,6 +2991,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [activeFontSize, setActiveFontSize] = useState(12);
   const [activeBold, setActiveBold] = useState(false);
   const [activeItalic, setActiveItalic] = useState(false);
+  const [activeUnderline, setActiveUnderline] = useState(false);
   const [activeColor, setActiveColor] = useState('#111827');
   const [highlightColor, setHighlightColor] = useState('#FACC15');
   const [activeShape, setActiveShape] = useState<ShapeType>('box');
@@ -2303,7 +3008,46 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [ocrLang, setOcrLang] = useOcrLanguage();
   const [aiEngine, setAiEngine] = useAiScannerEngine();
   const [detectedRegions, setDetectedRegions] = useState<DetectedTextRegion[]>([]);
+  const [legacyHintsByPage, setLegacyHintsByPage] = useState<Record<number, DetectedTextRegion[]>>({});
+  const [embeddedEdits, setEmbeddedEdits] = useState<EmbeddedDocFlowEdit[]>([]);
   const [detectingAiText, setDetectingAiText] = useState(false);
+
+  // Live Google-Lens-Style On-The-Spot Translation State (Word, Sentence, Page, Entire Document)
+  const [showTranslateBar, setShowTranslateBar] = useState(false);
+  const [translateTargetLang, setTranslateTargetLang] = useState<string>(() => {
+    try {
+      return localStorage.getItem('docflow_translate_lang_v1') || 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [translateEngine, setTranslateEngine] = useState<'ai-lens' | 'google'>('ai-lens');
+  const [translatedOverlaysByPage, setTranslatedOverlaysByPage] = useState<
+    Record<number, TranslatedOverlayBlock[]>
+  >({});
+  const [hideAllTranslations, setHideAllTranslations] = useState(false);
+  const [translatingActive, setTranslatingActive] = useState(false);
+  const [translatingProgress, setTranslatingProgress] = useState('');
+  const translateAbortRef = useRef(false);
+
+  // AI Semantic Section Understanding & Outer-Box Break State (Ready for Edit, Translate & Convert)
+  const [sectionsByPage, setSectionsByPage] = useState<Record<number, SemanticPageSection[]>>({});
+  const [showSectionsBar, setShowSectionsBar] = useState(false);
+  const [showSectionBoxes, setShowSectionBoxes] = useState(true);
+  const [sectionWordSelectMode, setSectionWordSelectMode] = useState(false);
+  const [sectionDrawBoxMode, setSectionDrawBoxMode] = useState(false);
+  const [analyzingSectionsActive, setAnalyzingSectionsActive] = useState(false);
+  const [sectionsStatusText, setSectionsStatusText] = useState('');
+  const sectionsByPageRef = useRef<Record<number, SemanticPageSection[]>>(sectionsByPage);
+  sectionsByPageRef.current = sectionsByPage;
+  const [selectionTranslatePopup, setSelectionTranslatePopup] = useState<{
+    text: string;
+    translated: string;
+    loading: boolean;
+    pageNumber: number;
+    box?: { x: number; y: number; width: number; height: number };
+  } | null>(null);
+  const [copiedSelectionTr, setCopiedSelectionTr] = useState(false);
   const [savingStatus, setSavingStatus] = useState<string>('');
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfLoadError, setPdfLoadError] = useState<string>('');
@@ -2441,10 +3185,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   }, [pdfDoc]);
 
   useEffect(() => {
+    setActiveTool(isReader ? 'select' : 'editText');
     setUndoStack([]);
     setRedoStack([]);
     setSelectedAnnId(null);
     setEditingAnnId(null);
+    setEmbeddedEdits([]);
     setPdfPassword('');
     setNeedsPassword(false);
     setPasswordInput('');
@@ -2461,9 +3207,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     setSearchQuery('');
     setSearchMatches([]);
     setActiveMatchIdx(0);
+    setSectionsByPage({});
+    setSectionsStatusText('');
+    setTranslatedOverlaysByPage({});
     pageTextCacheRef.current = {};
     speechControllerRef.current?.stop();
-  }, [docItem?.id]);
+  }, [docItem?.id, isReader]);
 
   useEffect(() => {
     setAnnotations(initialAnnotations);
@@ -2473,6 +3222,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   useEffect(() => {
     if (!pdfBytes) {
       setPdfDoc(null);
+      setEmbeddedEdits([]);
       setPdfLoading(false);
       setPdfLoadError('');
       return;
@@ -2489,11 +3239,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           await destroyPdfProxy(proxy);
           return;
         }
+        const savedEdits = await extractEmbeddedDocFlowEdits(proxy);
+        if (!active) {
+          await destroyPdfProxy(proxy);
+          return;
+        }
         loadedProxy = proxy;
+        setEmbeddedEdits(savedEdits);
         setPdfDoc(proxy);
         setNumPages(proxy.numPages);
         setCurrentPage(1);
         setDetectedRegions([]);
+        setLegacyHintsByPage({});
+        setTranslatedOverlaysByPage({});
+        setSelectionTranslatePopup(null);
         setThumbs({});
         setNeedsPassword(false);
         setPasswordError('');
@@ -2647,8 +3406,31 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       if (regions.length === 0) return;
       setDetectedRegions((prev) => {
         if (prev.some((r) => r.pageNumber === pageNumber)) return prev;
-        return [...prev, ...regions];
+        const seen = new Set(prev.map((r) => r.id));
+        const deduped = regions.map((r, idx) => {
+          let uid = r.id || `sejda_p${pageNumber}_${idx}`;
+          if (seen.has(uid)) {
+            let s = 1;
+            while (seen.has(`${uid}_${s}`)) s++;
+            uid = `${uid}_${s}`;
+          }
+          seen.add(uid);
+          return uid === r.id ? r : { ...r, id: uid };
+        });
+        return [...prev, ...deduped];
       });
+    },
+    [],
+  );
+
+  const handlePageLegacyPrintPressDetected = useCallback(
+    (pageNumber: number, nativeHints: DetectedTextRegion[]) => {
+      if (nativeHints.length === 0) return;
+      setLegacyHintsByPage((prev) =>
+        prev[pageNumber] && prev[pageNumber].length > 0
+          ? prev
+          : { ...prev, [pageNumber]: nativeHints },
+      );
     },
     [],
   );
@@ -2796,7 +3578,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       Math.abs((ann.fontSize ?? origRegion.fontSizePt) - origRegion.fontSizePt) < 0.1 &&
       Boolean(ann.bold) === Boolean(origRegion.bold) &&
       Boolean(ann.italic) === Boolean(origRegion.italic) &&
-      (ann.color || origRegion.colorHex).toUpperCase() === origRegion.colorHex.toUpperCase()
+      Boolean(ann.underline) === Boolean(origRegion.underline) &&
+      (ann.color || origRegion.colorHex).toUpperCase() === origRegion.colorHex.toUpperCase() &&
+      (ann.bgColor || origRegion.bgHex).toUpperCase() === origRegion.bgHex.toUpperCase()
     ) {
       setAnnotations((prev) => prev.filter((a) => a.id !== ann.id));
       setSelectedAnnId(null);
@@ -3307,10 +4091,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     showDocInfo,
   ]);
 
-  const handleDetectTextWithAi = async () => {
-    if (!pdfDoc) return;
+  const runDetectTextForPage = async (
+    targetPage: number,
+    focusAfterHint?: DetectedTextRegion,
+  ) => {
+    if (!pdfDoc || detectingAiText) return;
     const token = getDriveAccessToken();
     const useGoogleAi = aiEngine === 'google-account' && isOnline;
+    const pageNativeHints = legacyHintsByPage[targetPage] || [];
 
     if (useGoogleAi && !token) {
       setSavingStatus('Connect your Google account in the toolbar to use My Google AI, or switch to Offline.');
@@ -3320,16 +4108,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     setDetectingAiText(true);
     const selectedLangOpt = getOcrLanguageOption(ocrLang);
     setSavingStatus(
-      useGoogleAi
-        ? `Scanning page with your Google Account AI (${selectedLangOpt.shortLabel})...`
-        : isOnline && !isReader
-          ? `Running online AI OCR (${selectedLangOpt.shortLabel}) on this page...`
-          : `Running offline OCR (${selectedLangOpt.shortLabel}) on this page...`,
+      pageNativeHints.length > 0
+        ? useGoogleAi
+          ? `Converting legacy print-press Page ${targetPage} to Unicode with My Google AI...`
+          : `Converting legacy print-press Page ${targetPage} to Unicode (${selectedLangOpt.shortLabel})...`
+        : useGoogleAi
+          ? `Scanning Page ${targetPage} with your Google Account AI (${selectedLangOpt.shortLabel})...`
+          : isOnline && !isReader
+            ? `Running online AI OCR (${selectedLangOpt.shortLabel}) on Page ${targetPage}...`
+            : `Running offline OCR (${selectedLangOpt.shortLabel}) on Page ${targetPage}...`,
     );
     try {
-      const page = await pdfDoc.getPage(currentPage);
+      const page = await pdfDoc.getPage(targetPage);
       const vp1 = page.getViewport({ scale: 1.0 });
-      const vp = page.getViewport({ scale: 1.75 });
+      const vp = page.getViewport({ scale: 2.0 });
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.floor(vp.width));
       canvas.height = Math.max(1, Math.floor(vp.height));
@@ -3343,32 +4135,75 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       let usedGeminiVision = false;
 
       if (useGoogleAi && token) {
-        regions = (
-          await detectEditableRegionsWithGoogleAccount(
-            token,
-            canvas,
-            currentPage,
-            vp1.height,
-            ocrLang,
-            docItem?.title || 'Document',
-          )
-        ).regions;
-      } else {
+        if (pageNativeHints.length > 0) {
+          // Legacy print-press page with exact native PDF line geometry:
+          // Fuse Google Account AI's clean Unicode text directly onto EVERY exact native PDF line box!
+          regions = (
+            await detectEditableRegionsWithGoogleAccount(
+              token,
+              canvas,
+              targetPage,
+              vp1.height,
+              ocrLang,
+              docItem?.title || 'Document',
+              undefined,
+              pageNativeHints,
+            )
+          ).regions;
+        } else {
+          // Stylized cover / poster / pure scanned page with no native text geometry:
+          // Try Online Gemini Vision first (returns pixel-exact bounding boxes even over colorful cover art),
+          // and seamlessly fall back to Google Account AI + visual ink-band box detection!
+          if (isOnline && !isReader) {
+            const aiRegions = await callOnlineGeminiDetectRegions({
+              pageImageBase64: canvas.toDataURL('image/jpeg', 0.9),
+              pageNumber: targetPage,
+              pageHeightPt: vp1.height,
+              lang: ocrLang,
+            });
+            if (aiRegions && aiRegions.length > 0) {
+              regions = enrichOcrRegionStylesFromCanvas(
+                canvas,
+                sampleRegionColorsFromCanvas(canvas, aiRegions),
+              );
+              usedGeminiVision = true;
+            }
+          }
+          if (regions.length === 0) {
+            regions = (
+              await detectEditableRegionsWithGoogleAccount(
+                token,
+                canvas,
+                targetPage,
+                vp1.height,
+                ocrLang,
+                docItem?.title || 'Document',
+              )
+            ).regions;
+          }
+        }
+      }
+
+      // Automatic fallback when My Google AI isn't selected OR if Drive returned 0 lines on a complex artwork page
+      if (regions.length === 0) {
         if (isOnline && !isReader) {
           const aiRegions = await callOnlineGeminiDetectRegions({
-            pageImageBase64: canvas.toDataURL('image/jpeg', 0.88),
-            pageNumber: currentPage,
+            pageImageBase64: canvas.toDataURL('image/jpeg', 0.9),
+            pageNumber: targetPage,
             pageHeightPt: vp1.height,
             lang: ocrLang,
           });
           if (aiRegions && aiRegions.length > 0) {
-            regions = sampleRegionColorsFromCanvas(canvas, aiRegions);
+            regions = enrichOcrRegionStylesFromCanvas(
+              canvas,
+              sampleRegionColorsFromCanvas(canvas, aiRegions),
+            );
             usedGeminiVision = true;
           }
         }
         if (regions.length === 0) {
           regions = (
-            await ocrCanvasToRegions(canvas, currentPage, vp1.height, ocrLang, {
+            await ocrCanvasToRegions(canvas, targetPage, vp1.height, ocrLang, {
               preferOnlineAi: isOnline && !isReader,
               title: docItem?.title,
             })
@@ -3376,22 +4211,128 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         }
       }
 
-      if (regions.length === 0) {
+      // Final sanitation: strip any stray PUA chars and drop empty regions
+      const cleanRegions = regions
+        .map((r) => {
+          const cleaned = stripCorruptPuaChars(r.text);
+          return cleaned ? { ...r, text: cleaned } : null;
+        })
+        .filter((r): r is DetectedTextRegion => r !== null);
+
+      if (cleanRegions.length === 0) {
         setSavingStatus('No additional text blocks detected on this page.');
         setTimeout(() => setSavingStatus(''), 2500);
         return;
       }
-      setDetectedRegions((prev) => [
-        ...prev.filter((p) => p.pageNumber !== currentPage),
-        ...regions,
-      ]);
+
+      const seenLocal = new Set<string>();
+      const finalDeduped: DetectedTextRegion[] = cleanRegions.map((r, idx) => {
+        let uid = r.id || `sejda_p${targetPage}_ai_${idx}`;
+        if (!uid.includes(`_p${targetPage}_`)) {
+          uid = `sejda_p${targetPage}_${uid}`;
+        }
+        if (seenLocal.has(uid)) {
+          let s = 1;
+          while (seenLocal.has(`${uid}_${s}`)) s++;
+          uid = `${uid}_${s}`;
+        }
+        seenLocal.add(uid);
+        return uid === r.id ? r : { ...r, id: uid };
+      });
+
+      setDetectedRegions((prev) => {
+        const kept = prev.filter((p) => p.pageNumber !== targetPage);
+        const seen = new Set(kept.map((r) => r.id));
+        const safeAdded = finalDeduped.map((r) => {
+          if (!seen.has(r.id)) {
+            seen.add(r.id);
+            return r;
+          }
+          let s = 1;
+          while (seen.has(`${r.id}_${s}`)) s++;
+          const uid = `${r.id}_${s}`;
+          seen.add(uid);
+          return { ...r, id: uid };
+        });
+        return [...kept, ...safeAdded];
+      });
       setActiveTool('editText');
+
+      // If the user clicked a specific legacy print-press line to trigger conversion,
+      // automatically open the matching converted Unicode line right under their click!
+      if (focusAfterHint && finalDeduped.length > 0) {
+        const targetCx = focusAfterHint.x + focusAfterHint.width * 0.5;
+        const targetCy = focusAfterHint.y + focusAfterHint.height * 0.5;
+        let bestMatch = finalDeduped[0];
+        let bestDist = Infinity;
+        for (const cand of finalDeduped) {
+          const cx = cand.x + cand.width * 0.5;
+          const cy = cand.y + cand.height * 0.5;
+          const d = Math.hypot(cx - targetCx, (cy - targetCy) * 2.2);
+          if (d < bestDist) {
+            bestDist = d;
+            bestMatch = cand;
+          }
+        }
+        if (bestMatch && bestDist < 0.25 && docItem) {
+          const existing = annotationsRef.current.find(
+            (a) =>
+              a.pageNumber === targetPage &&
+              a.kind === 'editText' &&
+              (a.id === bestMatch.id || a.sourceRegionId === bestMatch.id),
+          );
+          if (existing) {
+            setSelectedAnnId(existing.id);
+            setEditingAnnId(existing.id);
+          } else {
+            const newAnn: PdfAnnotation = {
+              id: bestMatch.id,
+              docId: docItem.id,
+              pageNumber: targetPage,
+              kind: 'editText',
+              x: bestMatch.x,
+              y: bestMatch.y,
+              width: bestMatch.width,
+              height: bestMatch.height,
+              origX: bestMatch.x,
+              origY: bestMatch.y,
+              origWidth: bestMatch.width,
+              origHeight: bestMatch.height,
+              baselineY: bestMatch.baselineY,
+              maxWidth: bestMatch.maxWidth,
+              charEnds: bestMatch.charEnds,
+              cssFont: bestMatch.cssFont,
+              sourceRegionId: bestMatch.id,
+              origText: bestMatch.text,
+              origFontFamily: bestMatch.fontFamily,
+              origFontSize: bestMatch.fontSizePt,
+              origBold: bestMatch.bold,
+              origItalic: bestMatch.italic,
+              origUnderline: Boolean(bestMatch.underline),
+              origColor: bestMatch.colorHex,
+              text: bestMatch.text,
+              fontFamily: bestMatch.fontFamily,
+              fontSize: bestMatch.fontSizePt,
+              bold: bestMatch.bold,
+              italic: bestMatch.italic,
+              underline: Boolean(bestMatch.underline),
+              color: bestMatch.colorHex,
+              bgColor: bestMatch.bgHex,
+              updatedAtMs: Date.now(),
+            };
+            handleCreateAnnotation(newAnn);
+            setSelectedAnnId(newAnn.id);
+            setEditingAnnId(newAnn.id);
+          }
+        }
+      }
+
       setSavingStatus(
-        useGoogleAi
-          ? `Detected ${regions.length} editable blocks via your Google Account AI`
-          : usedGeminiVision
-            ? `Detected ${regions.length} editable blocks via Online Gemini AI (${selectedLangOpt.shortLabel})`
-            : `Detected ${regions.length} editable text regions (${selectedLangOpt.shortLabel})`,
+        usedGeminiVision
+          ? `Detected ${cleanRegions.length} editable blocks via Online Gemini AI (${selectedLangOpt.shortLabel})`
+          : useGoogleAi
+            ? `Converted ${cleanRegions.length} editable Unicode blocks via your Google Account AI`
+            : `Detected ${cleanRegions.length} editable text regions (${selectedLangOpt.shortLabel})`,
       );
       setTimeout(() => setSavingStatus(''), 3000);
     } catch (err) {
@@ -3400,6 +4341,1237 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setDetectingAiText(false);
     }
   };
+
+  const handleDetectTextWithAi = () => {
+    void runDetectTextForPage(currentPage);
+  };
+
+  const handleRequestLegacyConvert = (pageNum: number, clickedHint?: DetectedTextRegion) => {
+    void runDetectTextForPage(pageNum, clickedHint);
+  };
+
+  // Persist user's chosen translation language
+  useEffect(() => {
+    try {
+      localStorage.setItem('docflow_translate_lang_v1', translateTargetLang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [translateTargetLang]);
+
+  // Capture native text selections in View/Select mode for 1-click word/sentence translation
+  useEffect(() => {
+    const onMouseUp = () => {
+      if (activeTool !== 'select') return;
+      const sel = window.getSelection?.();
+      const raw = sel ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+      if (!raw || raw.length < 1 || raw.length > 1500) {
+        return;
+      }
+      if (analyzeLegacyPrintPressText(raw).isLegacyPrintPress) return;
+
+      const container = scrollContainerRef.current;
+      if (!container || !sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      const anchorNode = range.commonAncestorContainer;
+      const anchorEl =
+        anchorNode.nodeType === Node.ELEMENT_NODE
+          ? (anchorNode as HTMLElement)
+          : anchorNode.parentElement;
+      if (!anchorEl || !container.contains(anchorEl)) return;
+
+      const pageEl = anchorEl.closest('[data-page-number]') as HTMLElement | null;
+      const pageNum = pageEl ? Number(pageEl.getAttribute('data-page-number')) || currentPage : currentPage;
+      let box: { x: number; y: number; width: number; height: number } | undefined;
+      if (pageEl) {
+        const pRect = pageEl.getBoundingClientRect();
+        const rRect = range.getBoundingClientRect();
+        if (pRect.width > 20 && pRect.height > 20 && rRect.width > 2 && rRect.height > 2) {
+          const x = Math.max(0, Math.min(0.96, (rRect.left - pRect.left) / pRect.width));
+          const y = Math.max(0, Math.min(0.96, (rRect.top - pRect.top) / pRect.height));
+          const width = Math.max(0.02, Math.min(1 - x, rRect.width / pRect.width));
+          const height = Math.max(0.012, Math.min(1 - y, rRect.height / pRect.height));
+          box = { x, y, width, height };
+        }
+      }
+      setSelectionTranslatePopup({
+        text: raw,
+        translated: '',
+        loading: false,
+        pageNumber: pageNum,
+        box,
+      });
+    };
+    window.addEventListener('mouseup', onMouseUp);
+    return () => window.removeEventListener('mouseup', onMouseUp);
+  }, [activeTool, currentPage]);
+
+  const renderPageCanvasForTranslate = async (
+    targetPage: number,
+    scale = 2.0,
+  ): Promise<{ canvas: HTMLCanvasElement; pageHeightPt: number; page: Awaited<ReturnType<PDFDocumentProxy['getPage']>> }> => {
+    if (!pdfDoc) throw new Error('PDF not loaded.');
+    const page = await pdfDoc.getPage(targetPage);
+    const rot = (((page.rotate || 0) + (pageRotations[targetPage] || 0)) % 360 + 360) % 360;
+    const vp1 = page.getViewport({ scale: 1.0, rotation: rot });
+    const vp = page.getViewport({ scale, rotation: rot });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(vp.width));
+    canvas.height = Math.max(1, Math.floor(vp.height));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('Unable to initialize canvas for translation.');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+    return { canvas, pageHeightPt: vp1.height, page };
+  };
+
+  /**
+   * Stage 1–3: AI Semantic Reading -> Line vs Two-Section Half-Line Decision -> Outer-Box Breaks.
+   * Produces clean, non-overlapping section outer boxes on any page so it is immediately ready
+   * for Edit Text, Live Translate, and Word/Excel Conversion.
+   */
+  const analyzeSinglePageSections = async (
+    targetPage: number,
+  ): Promise<SemanticPageSection[]> => {
+    const { canvas, pageHeightPt, page } = await renderPageCanvasForTranslate(targetPage, 2.4);
+    const { regions: nativeRaw } = await extractPageTextRegions(page, targetPage);
+    const legacyCheck = analyzeLegacyPrintPressText(
+      nativeRaw.map((r) => r.text).join('\n'),
+      nativeRaw.map((r) => r.cssFont || ''),
+    );
+    const sampledNative = nativeRaw.length > 0 ? sampleRegionColorsFromCanvas(canvas, nativeRaw) : [];
+
+    const result = await analyzePageSectionsWithAi({
+      pageCanvas: canvas,
+      pageNumber: targetPage,
+      pageHeightPt,
+      nativeRegions: sampledNative,
+      isLegacyPrintPress: legacyCheck.isLegacyPrintPress,
+      languageHint: ocrLang || undefined,
+    });
+
+    if (result && result.sections.length > 0) {
+      setSectionsByPage((prev) => ({ ...prev, [targetPage]: result.sections }));
+      return result.sections;
+    }
+    return [];
+  };
+
+  const handleAnalyzeCurrentPageSections = async () => {
+    if (!pdfDoc || analyzingSectionsActive) return;
+    setAnalyzingSectionsActive(true);
+    setShowSectionsBar(true);
+    setSectionsStatusText(`AI reading Page ${currentPage} lines & applying section outer boxes...`);
+    try {
+      const found = await analyzeSinglePageSections(currentPage);
+      if (found.length === 0) {
+        setSectionsStatusText('Could not detect text sections on this page. Ensure internet access is active.');
+        setSavingStatus('No sections detected on this page.');
+      } else {
+        setShowSectionBoxes(true);
+        const totalLines = found.reduce((sum, s) => sum + s.lines.length, 0);
+        const msg = `Identified ${found.length} sections (${totalLines} lines) on Page ${currentPage} — ready for Edit, Translate, or Convert.`;
+        setSectionsStatusText(msg);
+        setSavingStatus(msg);
+      }
+      setTimeout(() => setSavingStatus(''), 3800);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Section analysis failed.';
+      setSectionsStatusText(msg);
+      setSavingStatus(msg);
+    } finally {
+      setAnalyzingSectionsActive(false);
+    }
+  };
+
+  const handleLoadSectionsIntoEdit = (
+    targetSections: SemanticPageSection[],
+    pageNum: number,
+    replaceWholePage = true,
+  ) => {
+    if (isReader || targetSections.length === 0) return;
+    const newRegions = sectionsToEditableRegions(targetSections);
+    if (newRegions.length === 0) return;
+
+    setDetectedRegions((prev) => {
+      if (replaceWholePage) {
+        return [...prev.filter((r) => r.pageNumber !== pageNum), ...newRegions];
+      }
+      // Single-section load: replace any existing regions inside that section's outer box
+      const sec = targetSections[0];
+      const filtered = prev.filter((r) => {
+        if (r.pageNumber !== pageNum) return true;
+        const cx = r.x + r.width * 0.5;
+        const cy = r.y + r.height * 0.5;
+        const inside =
+          cx >= sec.x - 0.005 &&
+          cx <= sec.x + sec.width + 0.005 &&
+          cy >= sec.y - 0.005 &&
+          cy <= sec.y + sec.height + 0.005;
+        return !inside;
+      });
+      return [...filtered, ...newRegions];
+    });
+
+    setActiveTool('editText');
+    setShowSectionBoxes(false);
+    setSavingStatus(
+      replaceWholePage
+        ? `Loaded ${newRegions.length} section-bounded Unicode lines on Page ${pageNum} into Edit Text.`
+        : `Loaded "${targetSections[0].title}" (${newRegions.length} lines) into Edit Text.`,
+    );
+    setTimeout(() => setSavingStatus(''), 3500);
+  };
+
+  const handleTranslateSingleSection = async (section: SemanticPageSection) => {
+    if (!pdfDoc || translatingActive) return;
+    const langOpt = getTranslateLanguageOption(translateTargetLang);
+    setTranslatingActive(true);
+    setShowTranslateBar(true);
+    setHideAllTranslations(false);
+    setTranslatingProgress(`Translating "${section.title}" to ${langOpt.label}...`);
+    try {
+      const { canvas } = await renderPageCanvasForTranslate(section.pageNumber, 2.4);
+      const secBlocks = await translateAnalyzedSectionsInPlace({
+        sections: [section],
+        pageCanvas: canvas,
+        targetLangCode: translateTargetLang,
+        preferContextAi: translateEngine === 'ai-lens' && isOnline,
+        scope: 'sentence',
+      });
+      if (secBlocks.length > 0) {
+        const prefix = `${section.id}_`;
+        setTranslatedOverlaysByPage((prev) => {
+          const existing = (prev[section.pageNumber] || []).filter(
+            (b) => !b.id.startsWith(prefix),
+          );
+          const merged = harmonizePageTypography(
+            resolveBlockOverlaps([...existing, ...secBlocks]),
+            translateTargetLang,
+          );
+          return { ...prev, [section.pageNumber]: merged };
+        });
+        setSavingStatus(`Translated section "${section.title}" (${langOpt.label})`);
+        setTimeout(() => setSavingStatus(''), 3000);
+      }
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Section translation failed.');
+    } finally {
+      setTranslatingActive(false);
+      setTranslatingProgress('');
+    }
+  };
+
+  const handleTranslatePageFromSections = async (pageNum: number) => {
+    if (!pdfDoc || translatingActive) return;
+    let secs = sectionsByPageRef.current[pageNum] || [];
+    const langOpt = getTranslateLanguageOption(translateTargetLang);
+    setTranslatingActive(true);
+    setShowTranslateBar(true);
+    setHideAllTranslations(false);
+    try {
+      if (secs.length === 0) {
+        setTranslatingProgress(`AI analyzing Page ${pageNum} sections first...`);
+        secs = await analyzeSinglePageSections(pageNum);
+      }
+      if (secs.length === 0) {
+        setSavingStatus('No sections found to translate on this page.');
+        return;
+      }
+      setTranslatingProgress(`Translating ${secs.length} sections on Page ${pageNum} to ${langOpt.label}...`);
+      const { canvas } = await renderPageCanvasForTranslate(pageNum, 2.4);
+      const blocks = await translateAnalyzedSectionsInPlace({
+        sections: secs,
+        pageCanvas: canvas,
+        targetLangCode: translateTargetLang,
+        preferContextAi: translateEngine === 'ai-lens' && isOnline,
+        scope: 'page',
+      });
+      if (blocks.length > 0) {
+        setTranslatedOverlaysByPage((prev) => ({ ...prev, [pageNum]: blocks }));
+        setShowSectionBoxes(false);
+        setSavingStatus(`Translated ${secs.length} sections (${blocks.length} blocks) on Page ${pageNum} (${langOpt.label})`);
+        setTimeout(() => setSavingStatus(''), 3500);
+      }
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Section translation failed.');
+    } finally {
+      setTranslatingActive(false);
+      setTranslatingProgress('');
+    }
+  };
+
+  const handleSplitSectionBox = (
+    pageNum: number,
+    sectionId: string,
+    direction: 'horizontal' | 'vertical',
+  ) => {
+    setSectionsByPage((prev) => {
+      const curr = prev[pageNum] || [];
+      if (curr.length === 0) return prev;
+      return { ...prev, [pageNum]: splitSectionManually(curr, sectionId, direction) };
+    });
+    setSavingStatus(
+      direction === 'horizontal'
+        ? 'Split section into Left & Right outer boxes.'
+        : 'Split section into Top & Bottom outer boxes.',
+    );
+    setTimeout(() => setSavingStatus(''), 2500);
+  };
+
+  const handleResizeSectionBox = (
+    pageNum: number,
+    sectionId: string,
+    newBox: { x: number; y: number; width: number; height: number },
+  ) => {
+    setSectionsByPage((prev) => {
+      const curr = prev[pageNum] || [];
+      if (curr.length === 0) return prev;
+      return { ...prev, [pageNum]: resizeSectionOuterBox(curr, sectionId, newBox) };
+    });
+    setSavingStatus('Adjusted section box boundaries to match exact lines/words.');
+    setTimeout(() => setSavingStatus(''), 2500);
+  };
+
+  const handleExtractSelectedWords = (
+    pageNum: number,
+    selectedWordKeys: Set<string>,
+    action: 'section' | 'translate' | 'edit',
+  ) => {
+    const curr = sectionsByPageRef.current[pageNum] || [];
+    if (curr.length === 0 || selectedWordKeys.size === 0) return;
+    const { sections: updated, createdSection } = extractSelectedWordsIntoNewSection(
+      curr,
+      selectedWordKeys,
+    );
+    if (!createdSection) return;
+    setSectionsByPage((prev) => ({ ...prev, [pageNum]: updated }));
+
+    if (action === 'translate') {
+      void handleTranslateSingleSection(createdSection);
+    } else if (action === 'edit') {
+      handleLoadSectionsIntoEdit([createdSection], pageNum, false);
+    } else {
+      setSavingStatus(`Created section box from ${selectedWordKeys.size} selected words.`);
+      setTimeout(() => setSavingStatus(''), 2500);
+    }
+  };
+
+  const handleDrawCustomSectionBox = (
+    pageNum: number,
+    rect: { x: number; y: number; width: number; height: number },
+  ) => {
+    const curr = sectionsByPageRef.current[pageNum] || [];
+    const { sections: updated, createdSection } = createCustomSectionFromRect(curr, pageNum, rect);
+    if (createdSection) {
+      setSectionsByPage((prev) => ({ ...prev, [pageNum]: updated }));
+      setSavingStatus(`Created custom section box "${createdSection.title}".`);
+      setTimeout(() => setSavingStatus(''), 2500);
+    }
+    setSectionDrawBoxMode(false);
+  };
+
+  const handleMergeSectionBox = (pageNum: number, sectionId: string) => {
+    setSectionsByPage((prev) => {
+      const curr = prev[pageNum] || [];
+      if (curr.length < 2) return prev;
+      return { ...prev, [pageNum]: mergeSectionWithAdjacent(curr, sectionId) };
+    });
+    setSavingStatus('Merged adjacent sections into one box.');
+    setTimeout(() => setSavingStatus(''), 2500);
+  };
+
+  const handleRemoveSectionBox = (pageNum: number, sectionId: string) => {
+    setSectionsByPage((prev) => {
+      const curr = prev[pageNum] || [];
+      const next = curr
+        .filter((s) => s.id !== sectionId)
+        .map((s, i) => ({ ...s, order: i + 1 }));
+      return { ...prev, [pageNum]: next };
+    });
+  };
+
+  const handleExportSectionsDocx = async () => {
+    if (!pdfDoc || analyzingSectionsActive) return;
+    let map = sectionsByPageRef.current;
+    const hasAny = Object.values(map).some((arr) => arr && arr.length > 0);
+    if (!hasAny) {
+      setAnalyzingSectionsActive(true);
+      setSectionsStatusText(`Analyzing Page ${currentPage} sections before Word export...`);
+      try {
+        const found = await analyzeSinglePageSections(currentPage);
+        if (found.length === 0) {
+          setSavingStatus('No sections detected to export.');
+          return;
+        }
+        map = { ...map, [currentPage]: found };
+      } finally {
+        setAnalyzingSectionsActive(false);
+      }
+    }
+    await exportAnalyzedSectionsToDocx({
+      sectionsByPage: map,
+      translatedByPage: translatedOverlaysByPage,
+      docTitle: docItem?.title || 'document',
+    });
+    setSavingStatus('Exported AI-analyzed sections to Word (.docx).');
+    setTimeout(() => setSavingStatus(''), 3000);
+  };
+
+  const handleExportSectionsXlsx = async () => {
+    if (!pdfDoc || analyzingSectionsActive) return;
+    let map = sectionsByPageRef.current;
+    const hasAny = Object.values(map).some((arr) => arr && arr.length > 0);
+    if (!hasAny) {
+      setAnalyzingSectionsActive(true);
+      setSectionsStatusText(`Analyzing Page ${currentPage} sections before Excel export...`);
+      try {
+        const found = await analyzeSinglePageSections(currentPage);
+        if (found.length === 0) {
+          setSavingStatus('No sections detected to export.');
+          return;
+        }
+        map = { ...map, [currentPage]: found };
+      } finally {
+        setAnalyzingSectionsActive(false);
+      }
+    }
+    await exportAnalyzedSectionsToXlsx({
+      sectionsByPage: map,
+      translatedByPage: translatedOverlaysByPage,
+      docTitle: docItem?.title || 'document',
+    });
+    setSavingStatus('Exported AI-analyzed sections to Excel (.xlsx).');
+    setTimeout(() => setSavingStatus(''), 3000);
+  };
+
+  /**
+   * Translates a single page in-place with Google-Lens background preservation.
+   * ALWAYS runs AI Semantic Section Understanding FIRST (Read -> Split Half-Lines of 2 Sections ->
+   * Apply Non-Overlapping Outer Boxes) when online, or reuses already-approved Section Outer Boxes,
+   * so every translated line stays strictly inside its section & original line count with 0 overlaps.
+   */
+  const translateSinglePageInPlace = async (
+    targetPage: number,
+    scope: 'page' | 'document',
+    overrideTargetLang?: string,
+  ): Promise<TranslatedOverlayBlock[]> => {
+    const langCode = overrideTargetLang || translateTargetLang;
+    // Render crisp high-resolution canvas (2.4x) for razor-sharp Indic print-press glyph reading
+    const { canvas, pageHeightPt, page } = await renderPageCanvasForTranslate(targetPage, 2.4);
+    const { regions: nativeRaw } = await extractPageTextRegions(page, targetPage);
+    const legacyCheck = analyzeLegacyPrintPressText(
+      nativeRaw.map((r) => r.text).join('\n'),
+      nativeRaw.map((r) => r.cssFont || ''),
+    );
+
+    const token = getDriveAccessToken();
+    const useGoogleAiAccount = aiEngine === 'google-account' && isOnline && Boolean(token);
+    const preferAiLens = translateEngine === 'ai-lens' && isOnline;
+
+    // STAGE 0: If user already analyzed (or manually split!) sections on this page, honor them directly!
+    const existingSections = sectionsByPageRef.current[targetPage];
+    if (existingSections && existingSections.length > 0) {
+      const sectionBlocks = await translateAnalyzedSectionsInPlace({
+        sections: existingSections,
+        pageCanvas: canvas,
+        targetLangCode: langCode,
+        preferContextAi: preferAiLens,
+        scope,
+      });
+      if (sectionBlocks.length > 0) {
+        return sectionBlocks;
+      }
+    }
+
+    // STAGE 1 (SEMANTIC SECTIONS FIRST): Let Gemini 4 HIGH read & understand every line FIRST,
+    // decide complete line vs half-lines of 2 sections, and apply disjoint Outer-Box section breaks
+    // before translating — and cache those sections so they are ALSO ready for Edit & Convert!
+    if (isOnline && (legacyCheck.isLegacyPrintPress || nativeRaw.length === 0 || preferAiLens)) {
+      const sampledHints =
+        nativeRaw.length > 0 ? sampleRegionColorsFromCanvas(canvas, nativeRaw) : [];
+      const aiSectionResult = await analyzePageSectionsWithAi({
+        pageCanvas: canvas,
+        pageNumber: targetPage,
+        pageHeightPt,
+        nativeRegions: sampledHints,
+        isLegacyPrintPress: legacyCheck.isLegacyPrintPress,
+        languageHint: ocrLang || undefined,
+      });
+      if (aiSectionResult && aiSectionResult.sections.length > 0) {
+        setSectionsByPage((prev) => ({ ...prev, [targetPage]: aiSectionResult.sections }));
+        const sectionBlocks = await translateAnalyzedSectionsInPlace({
+          sections: aiSectionResult.sections,
+          pageCanvas: canvas,
+          targetLangCode: langCode,
+          preferContextAi: preferAiLens,
+          sourceLangHint: aiSectionResult.detectedLanguage || undefined,
+          scope,
+        });
+        if (sectionBlocks.length > 0) {
+          return sectionBlocks;
+        }
+      }
+    }
+
+    // PATH A: Legacy print-press (e.g. Anu Script / PageMaker) or Scanned/Image page fallback
+    if (legacyCheck.isLegacyPrintPress || nativeRaw.length === 0) {
+      // PATH A1: Legacy print-press PDF WITH exact native PDF line boxes
+      if (legacyCheck.isLegacyPrintPress && nativeRaw.length > 0 && isOnline) {
+        const sampledNativeHints = sampleRegionColorsFromCanvas(canvas, nativeRaw);
+        const nativeAnchors = groupRegionsIntoContextBlocks(sampledNativeHints, { keepRawPua: true });
+        if (nativeAnchors.length > 0) {
+          const anchoredBlocks = await translateAnchoredBlocksWithLensVision({
+            pageCanvas: canvas,
+            pageNumber: targetPage,
+            anchors: nativeAnchors,
+            targetLangCode: langCode,
+            scope,
+          });
+          if (anchoredBlocks && anchoredBlocks.length > 0) {
+            return anchoredBlocks;
+          }
+        }
+      }
+
+      // PATH A2: Pure scanned / artwork / cover page -> Gemini 4 HIGH Vision + ink-band line slicing
+      if (isOnline) {
+        const visionBlocks = await translateCanvasWithLensVision({
+          pageCanvas: canvas,
+          pageNumber: targetPage,
+          pageHeightPt,
+          targetLangCode: langCode,
+          scope,
+        });
+        if (visionBlocks && visionBlocks.length > 0) {
+          return visionBlocks;
+        }
+      }
+
+      // Fuse My Google AI onto exact native PDF line boxes (for 2026-dec-ms) OR run OCR -> translate
+      let ocrRegions: DetectedTextRegion[] = [];
+      const nativeHints = legacyCheck.isLegacyPrintPress
+        ? sampleRegionColorsFromCanvas(canvas, nativeRaw)
+        : legacyHintsByPage[targetPage] || [];
+
+      if (useGoogleAiAccount && token) {
+        ocrRegions = (
+          await detectEditableRegionsWithGoogleAccount(
+            token,
+            canvas,
+            targetPage,
+            pageHeightPt,
+            ocrLang,
+            docItem?.title || 'Document',
+            undefined,
+            nativeHints.length > 0 ? nativeHints : undefined,
+          )
+        ).regions;
+      }
+
+      // If Google Account AI wasn't used or returned 0 regions, try Anchor-Locked or Lens Vision then local OCR
+      if (ocrRegions.length === 0 && isOnline) {
+        if (legacyCheck.isLegacyPrintPress && nativeHints.length > 0) {
+          const nativeAnchors = groupRegionsIntoContextBlocks(nativeHints, { keepRawPua: true });
+          const anchoredBlocks = await translateAnchoredBlocksWithLensVision({
+            pageCanvas: canvas,
+            pageNumber: targetPage,
+            anchors: nativeAnchors,
+            targetLangCode: langCode,
+            scope,
+          });
+          if (anchoredBlocks && anchoredBlocks.length > 0) {
+            return anchoredBlocks;
+          }
+        }
+        const visionBlocks = await translateCanvasWithLensVision({
+          pageCanvas: canvas,
+          pageNumber: targetPage,
+          pageHeightPt,
+          targetLangCode: langCode,
+          scope,
+        });
+        if (visionBlocks && visionBlocks.length > 0) {
+          return visionBlocks;
+        }
+      }
+
+      if (ocrRegions.length === 0) {
+        ocrRegions = (
+          await ocrCanvasToRegions(canvas, targetPage, pageHeightPt, ocrLang, {
+            preferOnlineAi: isOnline && !isReader,
+            title: docItem?.title,
+          })
+        ).regions;
+      }
+
+      const grouped = groupRegionsIntoContextBlocks(ocrRegions);
+      if (grouped.length === 0) return [];
+      const translatedMap = await translateItemsWithContext(
+        grouped.map((g) => ({ id: g.id, text: g.text, lineCount: g.lineCount })),
+        langCode,
+        { preferContextAi: preferAiLens },
+      );
+
+      const built = grouped
+        .map((g) => {
+          const translatedText = (translatedMap.get(g.id) || '').trim();
+          if (!translatedText) return null;
+          const sampled = sampleRichOverlayBackground(
+            canvas,
+            { x: g.x, y: g.y, width: g.width, height: g.height },
+            g.colorHex,
+            g.bgHex,
+          );
+          return {
+            id: g.id,
+            pageNumber: targetPage,
+            x: g.x,
+            y: g.y,
+            width: g.width,
+            height: g.height,
+            lineCount: g.lineCount,
+            lineSlots: g.lineSlots,
+            originalText: g.text,
+            translatedText,
+            targetLang: langCode,
+            fontSizePt: g.fontSizePt,
+            fontFamily: g.fontFamily,
+            bold: g.bold,
+            italic: g.italic,
+            align: g.align,
+            colorHex: sampled.colorHex,
+            bgHex: sampled.bgHex,
+            bgGradientCss: sampled.bgGradientCss,
+            scope,
+          } as TranslatedOverlayBlock;
+        })
+        .filter((b): b is TranslatedOverlayBlock => b !== null);
+
+      return harmonizePageTypography(resolveBlockOverlaps(built), langCode);
+    }
+
+    // PATH B: Clean Native Unicode PDF -> Exact lineSlots + high-end contextual translation + unified typography
+    const cleanNative = nativeRaw
+      .map((r) => {
+        const cleaned = stripCorruptPuaChars(r.text);
+        return cleaned ? { ...r, text: cleaned } : null;
+      })
+      .filter((r): r is DetectedTextRegion => r !== null);
+    const sampledNative = sampleRegionColorsFromCanvas(canvas, cleanNative);
+    const grouped = groupRegionsIntoContextBlocks(sampledNative);
+    if (grouped.length === 0) return [];
+
+    const translatedMap = await translateItemsWithContext(
+      grouped.map((g) => ({ id: g.id, text: g.text, lineCount: g.lineCount })),
+      langCode,
+      { preferContextAi: preferAiLens },
+    );
+
+    const built = grouped
+      .map((g) => {
+        const translatedText = (translatedMap.get(g.id) || '').trim();
+        if (!translatedText) return null;
+        const sampled = sampleRichOverlayBackground(
+          canvas,
+          { x: g.x, y: g.y, width: g.width, height: g.height },
+          g.colorHex,
+          g.bgHex,
+        );
+        return {
+          id: g.id,
+          pageNumber: targetPage,
+          x: g.x,
+          y: g.y,
+          width: g.width,
+          height: g.height,
+          lineCount: g.lineCount,
+          lineSlots: g.lineSlots,
+          originalText: g.text,
+          translatedText,
+          targetLang: langCode,
+          fontSizePt: g.fontSizePt,
+          fontFamily: g.fontFamily,
+          bold: g.bold,
+          italic: g.italic,
+          align: g.align,
+          colorHex: sampled.colorHex,
+          bgHex: sampled.bgHex,
+          bgGradientCss: sampled.bgGradientCss,
+          scope,
+        } as TranslatedOverlayBlock;
+      })
+      .filter((b): b is TranslatedOverlayBlock => b !== null);
+
+    return harmonizePageTypography(resolveBlockOverlaps(built), langCode);
+  };
+
+  const handleTranslateCurrentPage = async (overrideTargetLang?: string) => {
+    if (!pdfDoc || translatingActive) return;
+    const langOpt = getTranslateLanguageOption(overrideTargetLang || translateTargetLang);
+    translateAbortRef.current = false;
+    setTranslatingActive(true);
+    setHideAllTranslations(false);
+    setTranslatingProgress(`Translating Page ${currentPage} to ${langOpt.label}...`);
+    try {
+      const blocks = await translateSinglePageInPlace(currentPage, 'page', overrideTargetLang);
+      if (blocks.length === 0) {
+        setSavingStatus('No translatable text detected on this page.');
+      } else {
+        setTranslatedOverlaysByPage((prev) => ({ ...prev, [currentPage]: blocks }));
+        setSavingStatus(`Translated ${blocks.length} blocks on Page ${currentPage} (${langOpt.label})`);
+      }
+      setTimeout(() => setSavingStatus(''), 3000);
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Page translation failed.');
+    } finally {
+      setTranslatingActive(false);
+      setTranslatingProgress('');
+    }
+  };
+
+  const handleTranslateEntireDocument = async () => {
+    if (!pdfDoc || translatingActive) return;
+    const langOpt = getTranslateLanguageOption(translateTargetLang);
+    translateAbortRef.current = false;
+    setTranslatingActive(true);
+    setHideAllTranslations(false);
+    let completedPages = 0;
+    try {
+      for (let p = 1; p <= numPages; p++) {
+        if (translateAbortRef.current) break;
+        setTranslatingProgress(`Translating Page ${p} of ${numPages} (${langOpt.label})...`);
+        try {
+          const blocks = await translateSinglePageInPlace(p, 'document');
+          if (translateAbortRef.current) break;
+          if (blocks.length > 0) {
+            setTranslatedOverlaysByPage((prev) => ({ ...prev, [p]: blocks }));
+            completedPages++;
+          }
+        } catch {
+          // Continue to next page even if one page has only images/artwork
+        }
+      }
+      setSavingStatus(
+        translateAbortRef.current
+          ? `Translation paused after ${completedPages} pages.`
+          : `Translated ${completedPages} of ${numPages} pages to ${langOpt.label} with backgrounds preserved.`,
+      );
+      setTimeout(() => setSavingStatus(''), 3500);
+    } finally {
+      setTranslatingActive(false);
+      setTranslatingProgress('');
+    }
+  };
+
+  const handleStopTranslation = () => {
+    translateAbortRef.current = true;
+    setTranslatingProgress('Stopping...');
+  };
+
+  /**
+   * Live on-the-spot Word / Sentence / Area Translation:
+   * Triggered by clicking any text line OR dragging a Google-Lens rectangle over ANY word,
+   * phrase, caption, or legacy print-press / scanned sentence!
+   */
+  const handleTranslateAreaOrLine = async (
+    pageNum: number,
+    box: { x: number; y: number; width: number; height: number },
+    knownText?: string,
+    sourceRegion?: DetectedTextRegion,
+  ) => {
+    if (!pdfDoc || translatingActive) return;
+    const langOpt = getTranslateLanguageOption(translateTargetLang);
+    setTranslatingActive(true);
+    setHideAllTranslations(false);
+    setTranslatingProgress(`Translating selection to ${langOpt.label}...`);
+    try {
+      const { canvas, pageHeightPt, page } = await renderPageCanvasForTranslate(pageNum, 2.4);
+      const cleanKnown =
+        knownText && !analyzeLegacyPrintPressText(knownText).isLegacyPrintPress
+          ? stripCorruptPuaChars(knownText)
+          : '';
+
+      // 1. Check if dragged box overlaps already-known clean Unicode regions on this page
+      let textToTranslate = cleanKnown;
+      let targetBox = box;
+      let targetLineSlots: LineSlot[] = [{ x: box.x, y: box.y, width: box.width, height: box.height }];
+      let fontSizePt = sourceRegion?.fontSizePt || Math.max(9, Math.min(24, Math.round(box.height * pageHeightPt * 0.62)));
+      let fontFamily: 'Helvetica' | 'Times' | 'Courier' = sourceRegion?.fontFamily || 'Helvetica';
+      let bold = Boolean(sourceRegion?.bold);
+      let italic = Boolean(sourceRegion?.italic);
+
+      if (!textToTranslate) {
+        const pageCleanRegions = detectedRegions.filter(
+          (r) =>
+            r.pageNumber === pageNum &&
+            !analyzeLegacyPrintPressText(r.text).isLegacyPrintPress,
+        );
+        const overlapping = pageCleanRegions.filter((r) => {
+          const ix = Math.max(0, Math.min(r.x + r.width, box.x + box.width) - Math.max(r.x, box.x));
+          const iy = Math.max(0, Math.min(r.y + r.height, box.y + box.height) - Math.max(r.y, box.y));
+          const inter = ix * iy;
+          const rArea = Math.max(0.00001, r.width * r.height);
+          return inter / rArea >= 0.35;
+        });
+        if (overlapping.length > 0) {
+          const grouped = groupRegionsIntoContextBlocks(overlapping);
+          if (grouped.length > 0) {
+            textToTranslate = grouped.map((g) => g.text).join(' ').trim();
+            const minX = Math.min(...overlapping.map((r) => r.x));
+            const minY = Math.min(...overlapping.map((r) => r.y));
+            const maxX = Math.max(...overlapping.map((r) => r.x + r.width));
+            const maxY = Math.max(...overlapping.map((r) => r.y + r.height));
+            targetBox = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+            targetLineSlots = grouped.flatMap((g) => g.lineSlots);
+            fontSizePt = grouped[0].fontSizePt;
+            fontFamily = grouped[0].fontFamily;
+            bold = grouped[0].bold;
+            italic = grouped[0].italic;
+          }
+        }
+      }
+
+      let newOverlays: TranslatedOverlayBlock[] = [];
+
+      if (textToTranslate) {
+        const trMap = await translateItemsWithContext(
+          [{ id: 'sel', text: textToTranslate, lineCount: targetLineSlots.length }],
+          translateTargetLang,
+          { preferContextAi: translateEngine === 'ai-lens' },
+        );
+        const translatedText = (trMap.get('sel') || '').trim();
+        if (translatedText) {
+          const sampled = sampleRichOverlayBackground(
+            canvas,
+            targetBox,
+            sourceRegion?.colorHex,
+            sourceRegion?.bgHex,
+          );
+          newOverlays = [
+            {
+              id: `tr_sel_p${pageNum}_${Date.now().toString(36)}`,
+              pageNumber: pageNum,
+              x: targetBox.x,
+              y: targetBox.y,
+              width: targetBox.width,
+              height: targetBox.height,
+              lineCount: targetLineSlots.length,
+              lineSlots: targetLineSlots,
+              originalText: textToTranslate,
+              translatedText,
+              targetLang: translateTargetLang,
+              fontSizePt,
+              fontFamily,
+              cssFont: getUnifiedTranslatedFontStack(translateTargetLang, translatedText, fontFamily),
+              bold,
+              italic,
+              align: 'left',
+              colorHex: sampled.colorHex,
+              bgHex: sampled.bgHex,
+              bgGradientCss: sampled.bgGradientCss,
+              scope: textToTranslate.split(/\s+/).length <= 3 ? 'word' : 'sentence',
+            },
+          ];
+        }
+      } else {
+        // Check if this page has exact native PDF line boxes (legacy print-press like 2026-dec-ms) overlapping the selection!
+        const { regions: nativeRaw } = await extractPageTextRegions(page, pageNum);
+        const overlappingNative = nativeRaw.filter((r) => {
+          const ix = Math.max(0, Math.min(r.x + r.width, box.x + box.width) - Math.max(r.x, box.x));
+          const iy = Math.max(0, Math.min(r.y + r.height, box.y + box.height) - Math.max(r.y, box.y));
+          const inter = ix * iy;
+          const rArea = Math.max(0.00001, r.width * r.height);
+          return inter / rArea >= 0.35;
+        });
+
+        if (overlappingNative.length > 0 && isOnline) {
+          const sampledNative = sampleRegionColorsFromCanvas(canvas, overlappingNative);
+          const anchors = groupRegionsIntoContextBlocks(sampledNative, { keepRawPua: true });
+          if (anchors.length > 0) {
+            const anchoredBlocks = await translateAnchoredBlocksWithLensVision({
+              pageCanvas: canvas,
+              pageNumber: pageNum,
+              anchors,
+              targetLangCode: translateTargetLang,
+              scope: anchors.length === 1 && anchors[0].lineCount === 1 ? 'word' : 'sentence',
+            });
+            if (anchoredBlocks && anchoredBlocks.length > 0) {
+              newOverlays = anchoredBlocks;
+            }
+          }
+        }
+
+        // Legacy print-press or Scanned image (kupdf) word/sentence crop!
+        const paddedCrop = {
+          x: Math.max(0, box.x - 0.008),
+          y: Math.max(0, box.y - 0.006),
+          width: Math.min(1 - Math.max(0, box.x - 0.008), box.width + 0.016),
+          height: Math.min(1 - Math.max(0, box.y - 0.006), box.height + 0.012),
+        };
+        if (newOverlays.length === 0 && isOnline) {
+          const visionBlocks = await translateCanvasWithLensVision({
+            pageCanvas: canvas,
+            pageNumber: pageNum,
+            pageHeightPt,
+            targetLangCode: translateTargetLang,
+            cropBox: paddedCrop,
+            scope: box.height < 0.05 ? 'word' : 'sentence',
+          });
+          if (visionBlocks && visionBlocks.length > 0) {
+            newOverlays = visionBlocks;
+          }
+        }
+
+        // Static hosting / offline / My Google AI fallback for cropped word or sentence
+        if (newOverlays.length === 0) {
+          const sx = Math.max(0, Math.floor(paddedCrop.x * canvas.width));
+          const sy = Math.max(0, Math.floor(paddedCrop.y * canvas.height));
+          const sw = Math.max(12, Math.min(canvas.width - sx, Math.ceil(paddedCrop.width * canvas.width)));
+          const sh = Math.max(12, Math.min(canvas.height - sy, Math.ceil(paddedCrop.height * canvas.height)));
+          const cropCanvas = document.createElement('canvas');
+          cropCanvas.width = sw;
+          cropCanvas.height = sh;
+          const cctx = cropCanvas.getContext('2d');
+          if (cctx) {
+            cctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+            let extractedCropText = '';
+            const token = getDriveAccessToken();
+            if (aiEngine === 'google-account' && isOnline && token) {
+              try {
+                const gRes = await runGoogleAccountImageOcr(
+                  token,
+                  cropCanvas.toDataURL('image/jpeg', 0.92),
+                  ocrLang,
+                  `Selection P${pageNum}`,
+                  { cleanupTempDoc: true },
+                );
+                extractedCropText = stripCorruptPuaChars(gRes.text).replace(/\s+/g, ' ').trim();
+              } catch {
+                // fall through to local OCR
+              }
+            }
+            if (!extractedCropText) {
+              const localCrop = await ocrCanvasToRegions(
+                cropCanvas,
+                pageNum,
+                Math.max(24, paddedCrop.height * pageHeightPt),
+                ocrLang,
+                { preferOnlineAi: isOnline && !isReader, title: docItem?.title },
+              );
+              extractedCropText = stripCorruptPuaChars(localCrop.text).replace(/\s+/g, ' ').trim();
+            }
+            if (extractedCropText) {
+              const trArr = await translateViaGoogleBatch([extractedCropText], translateTargetLang);
+              const translatedText = (trArr[0] || '').trim();
+              if (translatedText) {
+                const sampled = sampleRichOverlayBackground(
+                  canvas,
+                  box,
+                  sourceRegion?.colorHex,
+                  sourceRegion?.bgHex,
+                );
+                const estLines = Math.max(1, Math.round((box.height * pageHeightPt) / Math.max(10, fontSizePt * 1.25)));
+                newOverlays = [
+                  {
+                    id: `tr_crop_p${pageNum}_${Date.now().toString(36)}`,
+                    pageNumber: pageNum,
+                    x: box.x,
+                    y: box.y,
+                    width: box.width,
+                    height: box.height,
+                    lineCount: estLines,
+                    lineSlots: buildEvenLineSlots(box, estLines),
+                    originalText: extractedCropText,
+                    translatedText,
+                    targetLang: translateTargetLang,
+                    fontSizePt,
+                    fontFamily,
+                    cssFont: getUnifiedTranslatedFontStack(translateTargetLang, translatedText, fontFamily),
+                    bold,
+                    italic,
+                    align: 'left',
+                    colorHex: sampled.colorHex,
+                    bgHex: sampled.bgHex,
+                    bgGradientCss: sampled.bgGradientCss,
+                    scope: extractedCropText.split(/\s+/).length <= 3 ? 'word' : 'sentence',
+                  },
+                ];
+              }
+            }
+          }
+        }
+      }
+
+      if (newOverlays.length > 0) {
+        setTranslatedOverlaysByPage((prev) => {
+          const existing = prev[pageNum] || [];
+          const filtered = existing.filter((ex) => {
+            return !newOverlays.some((ov) => {
+              const ix = Math.max(0, Math.min(ex.x + ex.width, ov.x + ov.width) - Math.max(ex.x, ov.x));
+              const iy = Math.max(0, Math.min(ex.y + ex.height, ov.y + ov.height) - Math.max(ex.y, ov.y));
+              const area = Math.max(0.00001, Math.min(ex.width * ex.height, ov.width * ov.height));
+              return (ix * iy) / area >= 0.45;
+            });
+          });
+          return {
+            ...prev,
+            [pageNum]: harmonizePageTypography(
+              resolveBlockOverlaps([...filtered, ...newOverlays]),
+              translateTargetLang,
+            ),
+          };
+        });
+        setSavingStatus(`Translated selection to ${langOpt.label}`);
+        setTimeout(() => setSavingStatus(''), 2500);
+      } else {
+        setSavingStatus('Could not read text in the selected box — try dragging slightly wider.');
+        setTimeout(() => setSavingStatus(''), 2800);
+      }
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Selection translation failed.');
+    } finally {
+      setTranslatingActive(false);
+      setTranslatingProgress('');
+    }
+  };
+
+  const handleTranslateNativeSelection = async () => {
+    if (!selectionTranslatePopup) return;
+    setSelectionTranslatePopup((prev) => (prev ? { ...prev, loading: true } : null));
+    try {
+      const trMap = await translateItemsWithContext(
+        [{ id: 'sel', text: selectionTranslatePopup.text }],
+        translateTargetLang,
+        { preferContextAi: translateEngine === 'ai-lens' },
+      );
+      const translated = (trMap.get('sel') || '').trim();
+      setSelectionTranslatePopup((prev) =>
+        prev ? { ...prev, translated: translated || prev.text, loading: false } : null,
+      );
+    } catch {
+      setSelectionTranslatePopup((prev) => (prev ? { ...prev, loading: false } : null));
+    }
+  };
+
+  const handlePlaceSelectionOverlay = async () => {
+    if (!selectionTranslatePopup?.translated || !selectionTranslatePopup.box || !pdfDoc) return;
+    const { pageNumber: pg, box, text, translated } = selectionTranslatePopup;
+    try {
+      const { canvas, pageHeightPt } = await renderPageCanvasForTranslate(pg, 2.0);
+      const sampled = sampleRichOverlayBackground(canvas, box);
+      const estLines = Math.max(
+        1,
+        Math.min(12, Math.round((box.height * pageHeightPt) / 14)),
+      );
+      const block: TranslatedOverlayBlock = {
+        id: `tr_nat_p${pg}_${Date.now().toString(36)}`,
+        pageNumber: pg,
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        lineCount: estLines,
+        lineSlots: buildEvenLineSlots(box, estLines),
+        originalText: text,
+        translatedText: translated,
+        targetLang: translateTargetLang,
+        fontSizePt: Math.max(9, Math.min(20, Math.round((box.height / estLines) * pageHeightPt * 0.72))),
+        fontFamily: 'Helvetica',
+        cssFont: getUnifiedTranslatedFontStack(translateTargetLang, translated, 'Helvetica'),
+        bold: false,
+        italic: false,
+        align: 'left',
+        colorHex: sampled.colorHex,
+        bgHex: sampled.bgHex,
+        bgGradientCss: sampled.bgGradientCss,
+        scope: text.split(/\s+/).length <= 3 ? 'word' : 'sentence',
+      };
+      setHideAllTranslations(false);
+      setShowTranslateBar(true);
+      setTranslatedOverlaysByPage((prev) => ({
+        ...prev,
+        [pg]: harmonizePageTypography(
+          resolveBlockOverlaps([...(prev[pg] || []), block]),
+          translateTargetLang,
+        ),
+      }));
+      setSelectionTranslatePopup(null);
+      window.getSelection?.()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleQuickTranslateInlineAnn = async (ann: PdfAnnotation) => {
+    const raw = (ann.text || '').trim();
+    if (!raw) return;
+    const langOpt = getTranslateLanguageOption(translateTargetLang);
+    setSavingStatus(`Translating line to ${langOpt.label}...`);
+    try {
+      const trMap = await translateItemsWithContext([{ id: ann.id, text: raw }], translateTargetLang, {
+        preferContextAi: translateEngine === 'ai-lens',
+      });
+      const translated = (trMap.get(ann.id) || '').trim();
+      if (translated) {
+        handleUpdateAnnotation(
+          ann.id,
+          {
+            text: translated,
+            cssFont: hasNonLatinScript(translated)
+              ? buildWorldCssFontStack(ann.fontFamily || 'Helvetica', translated)
+              : undefined,
+          },
+          true,
+        );
+        setSavingStatus(`Translated to ${langOpt.label}`);
+        setTimeout(() => setSavingStatus(''), 2200);
+      }
+    } catch (err) {
+      setSavingStatus(err instanceof Error ? err.message : 'Inline translation failed.');
+    }
+  };
+
+  const handleToggleTranslatedBlockOriginal = useCallback((pageNum: number, blockId: string) => {
+    setTranslatedOverlaysByPage((prev) => ({
+      ...prev,
+      [pageNum]: (prev[pageNum] || []).map((b) =>
+        b.id === blockId ? { ...b, showOriginal: !b.showOriginal } : b,
+      ),
+    }));
+  }, []);
+
+  const handleRemoveTranslatedBlock = useCallback((pageNum: number, blockId: string) => {
+    setTranslatedOverlaysByPage((prev) => {
+      const nextList = (prev[pageNum] || []).filter((b) => b.id !== blockId);
+      const next = { ...prev };
+      if (nextList.length === 0) delete next[pageNum];
+      else next[pageNum] = nextList;
+      return next;
+    });
+  }, []);
+
+  const blockToPdfEditAnnotations = useCallback(
+    (block: TranslatedOverlayBlock): PdfAnnotation[] => {
+      const pageW = docMeta?.pageWidthPt || 595.28;
+      const pageH = docMeta?.pageHeightPt || 841.89;
+      const rawSlots =
+        block.lineSlots && block.lineSlots.length > 0
+          ? block.lineSlots
+          : buildEvenLineSlots(block, block.lineCount || 1);
+
+      const slotsPt = rawSlots.map((s) => ({
+        width: Math.max(16, s.width * pageW),
+        height: Math.max(8, s.height * pageH),
+      }));
+
+      const unifiedFamily: 'Helvetica' | 'Times' | 'Courier' = block.fontFamily || 'Helvetica';
+      const fontStack =
+        block.cssFont ||
+        getUnifiedTranslatedFontStack(block.targetLang, block.translatedText, unifiedFamily);
+
+      const fitted = fitTranslatedToExactLines(
+        block.translatedText,
+        slotsPt,
+        block.fontSizePt || 11,
+        fontStack,
+        block.bold,
+        block.italic,
+      );
+
+      const unifiedFontPt = Math.max(5.5, Math.min(28, fitted.fontSizePx));
+      const now = Date.now();
+
+      // Emit ONE tight, non-overlapping single-line editText annotation PER exact original lineSlot!
+      // Guarantees exported PDFs match the exact line-by-line placement with ZERO overflow or drift!
+      return rawSlots.map((slot, idx) => {
+        const lineText = (fitted.lines[idx] || '').trim();
+        const scaleX = fitted.lineScalesX[idx] ?? 1;
+        // If a single line needed gentle horizontal condensation in HTML, mirror it as a slight fontPt trim in PDF
+        const slotFontPt =
+          scaleX < 0.99
+            ? Math.max(5.0, Math.round(unifiedFontPt * scaleX * 10) / 10)
+            : Math.round(unifiedFontPt * 10) / 10;
+        const slotHPt = Math.max(8, slot.height * pageH);
+        const baselineOffsetNorm = Math.min(
+          slot.height * 0.86,
+          (slotHPt * 0.5 + slotFontPt * 0.32) / pageH,
+        );
+
+        return {
+          id: `ann_tr_${block.id}_L${idx}`,
+          docId: docItem?.id || 'doc',
+          pageNumber: block.pageNumber,
+          kind: 'editText' as const,
+          x: slot.x,
+          y: slot.y,
+          width: slot.width,
+          height: slot.height,
+          origX: slot.x,
+          origY: slot.y,
+          origWidth: slot.width,
+          origHeight: slot.height,
+          baselineY: Math.min(0.99, slot.y + baselineOffsetNorm),
+          maxWidth: slot.width,
+          cssFont: fontStack,
+          origText: block.originalText || ' ',
+          origFontFamily: unifiedFamily,
+          origFontSize: block.fontSizePt,
+          origBold: block.bold,
+          origItalic: block.italic,
+          origColor: block.colorHex,
+          text: lineText,
+          fontFamily: unifiedFamily,
+          fontSize: slotFontPt,
+          bold: block.bold,
+          italic: block.italic,
+          underline: false,
+          color: block.colorHex,
+          bgColor: block.bgHex,
+          updatedAtMs: now,
+        };
+      });
+    },
+    [docItem?.id, docMeta?.pageWidthPt, docMeta?.pageHeightPt],
+  );
+
+  const handleConvertTranslatedBlockToEdit = useCallback(
+    (block: TranslatedOverlayBlock) => {
+      if (isReader) return;
+      const anns = blockToPdfEditAnnotations(block);
+      if (anns.length === 0) return;
+      commitAnnotations([...annotationsRef.current, ...anns]);
+      handleRemoveTranslatedBlock(block.pageNumber, block.id);
+      setActiveTool('editText');
+      setSelectedAnnId(anns[0].id);
+      setEditingAnnId(anns[0].id);
+    },
+    [isReader, blockToPdfEditAnnotations, handleRemoveTranslatedBlock],
+  );
+
+  const handleApplyAllTranslationsToPdf = () => {
+    if (isReader) return;
+    const allBlocks = Object.values(translatedOverlaysByPage).flat().filter((b) => !b.showOriginal);
+    if (allBlocks.length === 0) return;
+    const newAnns = allBlocks.flatMap((b) => blockToPdfEditAnnotations(b));
+    commitAnnotations([...annotationsRef.current, ...newAnns]);
+    setTranslatedOverlaysByPage({});
+    setActiveTool('editText');
+    setSavingStatus(
+      `Applied ${allBlocks.length} translated blocks (${newAnns.length} exact lines) to PDF — click Save or Download PDF to export.`,
+    );
+    setTimeout(() => setSavingStatus(''), 4000);
+  };
+
+  const totalTranslatedBlocksCount = useMemo(
+    () => Object.values(translatedOverlaysByPage).reduce((sum, arr) => sum + arr.length, 0),
+    [translatedOverlaysByPage],
+  );
+  const translatedPagesCount = useMemo(
+    () => Object.values(translatedOverlaysByPage).filter((arr) => arr.length > 0).length,
+    [translatedOverlaysByPage],
+  );
 
   const getHydratedAnnotations = useCallback(
     () => annotations.map((a) => hydrateEditAnnotation(a, detectedRegions)),
@@ -3981,6 +6153,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const selectedAnn = annotations.find((a) => a.id === selectedAnnId) || null;
   const activeEditingAnn = annotations.find((a) => a.id === editingAnnId) || null;
   const currentPageHasRegions = detectedRegions.some((r) => r.pageNumber === currentPage);
+  const currentPageIsLegacyPrintPress = (legacyHintsByPage[currentPage]?.length || 0) > 0;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-slate-100">
@@ -4062,6 +6235,30 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowSectionsBar((v) => !v)}
+              title="AI Sections: Understand lines, split 2-section rows, apply outer boxes for Edit, Translate & Convert"
+              className={`p-1.5 rounded-md transition-colors ${
+                showSectionsBar || (sectionsByPage[currentPage]?.length || 0) > 0
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTranslateBar((v) => !v)}
+              title="Live Google Translate (Word, Sentence, Page, or Entire Document with background preserved)"
+              className={`p-1.5 rounded-md transition-colors ${
+                showTranslateBar || totalTranslatedBlocksCount > 0
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => setShowReadAloudBar((v) => !v)}
@@ -4310,6 +6507,48 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               </button>
             ))}
           </div>
+
+          {!isReader && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowSectionsBar((v) => !v)}
+                title="AI Sections: Let AI read & understand lines, split half-lines of 2 sections, and apply outer boxes ready for Edit, Translate, or Word/Excel conversion"
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                  showSectionsBar || (sectionsByPage[currentPage]?.length || 0) > 0
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                    : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span className="hidden xl:inline">Sections</span>
+                {(sectionsByPage[currentPage]?.length || 0) > 0 && (
+                  <span className="px-1 py-0.2 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                    {sectionsByPage[currentPage].length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowTranslateBar((v) => !v)}
+                title="Live Google Translate on the spot (selected word, sentence, page, or entire document with background & image preservation)"
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                  showTranslateBar || totalTranslatedBlocksCount > 0
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
+                    : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <Languages className="w-4 h-4" />
+                <span className="hidden xl:inline">Translate</span>
+                {translatedPagesCount > 0 && (
+                  <span className="px-1 py-0.2 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                    {translatedPagesCount}p
+                  </span>
+                )}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -4660,6 +6899,359 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
+      {/* AI Semantic Sections Bar (Read Lines -> Split 2-Section Rows -> Apply Outer Boxes -> Ready for Edit, Translate & Convert) */}
+      {!isReader && showSectionsBar && (
+        <div className="bg-indigo-50/95 border-b border-indigo-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-950">
+              <LayoutGrid className="w-4 h-4 text-indigo-700" />
+              AI Sections
+            </span>
+
+            <button
+              type="button"
+              onClick={() => void handleAnalyzeCurrentPageSections()}
+              disabled={analyzingSectionsActive}
+              title="Let Gemini AI read & understand every line on this page, decide single-line vs 2-section half-lines, and draw crisp outer boxes"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {analyzingSectionsActive
+                ? `Analyzing Page ${currentPage}...`
+                : (sectionsByPage[currentPage]?.length || 0) > 0
+                  ? `Re-Analyze Page ${currentPage}`
+                  : `Analyze Page ${currentPage}`}
+            </button>
+
+            {(sectionsByPage[currentPage]?.length || 0) > 0 && (
+              <>
+                <div className="h-4 w-px bg-indigo-200 hidden sm:block" />
+
+                <button
+                  type="button"
+                  onClick={() => setShowSectionBoxes((v) => !v)}
+                  title={showSectionBoxes ? 'Hide section outer boxes' : 'Show section outer boxes'}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold border whitespace-nowrap ${
+                    showSectionBoxes
+                      ? 'bg-white border-indigo-400 text-indigo-800'
+                      : 'bg-indigo-100/70 border-indigo-200 text-slate-600'
+                  }`}
+                >
+                  {showSectionBoxes ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showSectionBoxes ? 'Hide Boxes' : 'Show Boxes'} ({sectionsByPage[currentPage].length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSectionBoxes(true);
+                    setSectionDrawBoxMode(false);
+                    setSectionWordSelectMode((v) => !v);
+                  }}
+                  title="Select word-by-word directly on the PDF to split 1/2 line, partial phrase, or full line into its own box"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold border whitespace-nowrap ${
+                    sectionWordSelectMode
+                      ? 'bg-amber-500 border-amber-600 text-slate-950'
+                      : 'bg-white border-indigo-300 text-indigo-900 hover:bg-indigo-100'
+                  }`}
+                >
+                  <Type className="w-3.5 h-3.5" />
+                  {sectionWordSelectMode ? 'Word Select (On)' : 'Word Select'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSectionBoxes(true);
+                    setSectionWordSelectMode(false);
+                    setSectionDrawBoxMode((v) => !v);
+                  }}
+                  title="Drag a custom box around any lines or 1/2-lines on the page to create a new section box"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold border whitespace-nowrap ${
+                    sectionDrawBoxMode
+                      ? 'bg-indigo-700 border-indigo-800 text-white'
+                      : 'bg-white border-indigo-300 text-indigo-900 hover:bg-indigo-100'
+                  }`}
+                >
+                  <BoxSelect className="w-3.5 h-3.5" />
+                  {sectionDrawBoxMode ? 'Drawing Box...' : '+ Draw Box'}
+                </button>
+
+                {!isReader && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleLoadSectionsIntoEdit(sectionsByPage[currentPage], currentPage, true)
+                    }
+                    title="Load all clean section-bounded Unicode lines into Edit Text"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Edit Text
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleTranslatePageFromSections(currentPage)}
+                  disabled={translatingActive}
+                  title="Translate every section strictly inside its outer box and exact line slots"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Languages className="w-3.5 h-3.5" />
+                  Translate Sections
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleExportSectionsDocx()}
+                  title="Convert analyzed sections (preserving side-by-side columns & outer boxes) to Word (.docx)"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold bg-white border border-indigo-300 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 text-blue-600" />
+                  Word
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleExportSectionsXlsx()}
+                  title="Convert analyzed sections (original & translated) to Excel (.xlsx)"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold bg-white border border-indigo-300 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                  Excel
+                </button>
+              </>
+            )}
+
+            {sectionsStatusText && (
+              <span className="text-[11px] font-medium text-indigo-900 bg-white/90 border border-indigo-200 px-2 py-0.5 rounded-md">
+                {sectionsStatusText}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 ml-auto">
+            {(sectionsByPage[currentPage]?.length || 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionsByPage((prev) => {
+                    const next = { ...prev };
+                    delete next[currentPage];
+                    return next;
+                  });
+                  setSectionsStatusText('');
+                }}
+                title="Clear section boxes on this page"
+                className="px-2 py-1 rounded-md text-slate-600 hover:text-red-700 hover:bg-red-50 font-medium"
+              >
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowSectionsBar(false)}
+              title="Close AI Sections bar"
+              className="p-1 rounded-md text-slate-500 hover:bg-indigo-100 hover:text-slate-900"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Google-Lens-Style Live Translation Bar (Word, Sentence, Page, or Entire Document with Background Preservation) */}
+      {!isReader && showTranslateBar && (
+        <div className="bg-emerald-50/95 border-b border-emerald-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-950">
+              <Languages className="w-4 h-4 text-emerald-700" />
+              Live Translate
+            </span>
+
+            <select
+              value={translateTargetLang}
+              onChange={(e) => setTranslateTargetLang(e.target.value)}
+              aria-label="Target translation language"
+              title="Choose target translation language"
+              className="px-2 py-1 rounded-md bg-white border border-emerald-300 text-slate-900 font-medium outline-none focus:border-emerald-600 max-w-[175px]"
+            >
+              <optgroup label="Indian Languages">
+                {TRANSLATE_LANGUAGES.filter((l) => l.group === 'indian').map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.label} ({lang.nativeName})
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="World Languages">
+                {TRANSLATE_LANGUAGES.filter((l) => l.group === 'world').map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.label} ({lang.nativeName})
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+
+            <div className="inline-flex items-center rounded-md bg-white border border-emerald-300 p-0.5">
+              <button
+                type="button"
+                onClick={() => setTranslateEngine('ai-lens')}
+                title="Google Lens AI Context Translate (best for Indian print-press magazines, idioms & scanned pages)"
+                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                  translateEngine === 'ai-lens'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Lens AI
+              </button>
+              <button
+                type="button"
+                onClick={() => setTranslateEngine('google')}
+                title="Fast Google Translate engine"
+                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                  translateEngine === 'google'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Google Fast
+              </button>
+            </div>
+
+            <div className="h-4 w-px bg-emerald-200 hidden sm:block" />
+
+            {/* Scope Buttons: Word/Sentence Drag-or-Click, This Page, Entire Document */}
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTool((curr) =>
+                  curr === 'translate' ? (isReader ? 'select' : 'editText') : 'translate',
+                )
+              }
+              title="Click any sentence/line OR drag a box over any word, caption, or scanned text to translate it on the spot"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold border transition-colors whitespace-nowrap ${
+                activeTool === 'translate'
+                  ? 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
+                  : 'bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {activeTool === 'translate' ? 'Click Line / Drag Word (Active)' : 'Word / Sentence'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleAnalyzeCurrentPageSections()}
+              disabled={analyzingSectionsActive || translatingActive}
+              title="Inspect & adjust AI section outer boxes on this page before translating"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold bg-white border border-indigo-300 text-indigo-800 hover:bg-indigo-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              {(sectionsByPage[currentPage]?.length || 0) > 0
+                ? `Sections (${sectionsByPage[currentPage].length})`
+                : 'Section Boxes'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleTranslateCurrentPage()}
+              disabled={translatingActive}
+              title={`Translate all text on Page ${currentPage} in place while preserving backgrounds & images`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 whitespace-nowrap"
+            >
+              This Page ({currentPage})
+            </button>
+
+            {translatingActive ? (
+              <button
+                type="button"
+                onClick={handleStopTranslation}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-red-600 hover:bg-red-700 text-white whitespace-nowrap"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleTranslateEntireDocument()}
+                title={`Translate all ${numPages} pages live while preserving every image and background`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-slate-900 hover:bg-slate-800 text-white whitespace-nowrap"
+              >
+                Entire Document ({numPages}p)
+              </button>
+            )}
+
+            {translatingProgress && (
+              <span className="text-[11px] font-medium text-emerald-900 bg-white/90 border border-emerald-200 px-2 py-0.5 rounded-md">
+                {translatingProgress}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 ml-auto">
+            {totalTranslatedBlocksCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setHideAllTranslations((v) => !v)}
+                  title={
+                    hideAllTranslations
+                      ? 'Show live translated overlays'
+                      : 'Temporarily show original native document'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold border transition-colors whitespace-nowrap ${
+                    hideAllTranslations
+                      ? 'bg-amber-100 border-amber-300 text-amber-900'
+                      : 'bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                  }`}
+                >
+                  {hideAllTranslations ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  {hideAllTranslations ? 'Show Translated' : 'Peek Original'}
+                </button>
+                {!isReader && (
+                  <button
+                    type="button"
+                    onClick={handleApplyAllTranslationsToPdf}
+                    title="Convert live translations into permanent editable PDF text so Save / Download exports the translated PDF"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Apply to PDF
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTranslatedOverlaysByPage({});
+                    setHideAllTranslations(false);
+                  }}
+                  title="Clear all live translation overlays"
+                  className="px-2 py-1 rounded-md text-slate-600 hover:text-red-700 hover:bg-red-50 font-medium"
+                >
+                  Clear
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowTranslateBar(false);
+                if (activeTool === 'translate') {
+                  setActiveTool(isReader ? 'select' : 'editText');
+                }
+              }}
+              title="Close Live Translate bar"
+              className="p-1 rounded-md text-slate-500 hover:bg-emerald-100 hover:text-slate-900"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Full-Text Search Bar (Ctrl+F) */}
       {showSearchBar && (
         <div className="bg-slate-50 border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center gap-2 text-xs">
@@ -4746,6 +7338,23 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             >
               <MousePointer className="w-3.5 h-3.5" />
               View
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowTranslateBar(true);
+                setActiveTool('translate');
+              }}
+              title="Click any sentence or drag a box around any word/area to translate in place with background preserved"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'translate'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              Translate
             </button>
 
             <button
@@ -4945,7 +7554,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto">
           <div className="flex items-center gap-1 shrink-0">
             {[
-              { id: 'editText' as EditorTool, label: 'Edit Text', icon: Edit3 },
+              { id: 'editText' as EditorTool, label: 'Edit Text & Images', icon: Edit3 },
+              { id: 'translate' as EditorTool, label: 'Translate', icon: Languages },
               { id: 'addText' as EditorTool, label: 'Add Text', icon: Type },
               { id: 'select' as EditorTool, label: 'Select', icon: MousePointer },
               { id: 'whiteout' as EditorTool, label: 'Whiteout', icon: Eraser },
@@ -4961,11 +7571,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 <button
                   key={tool.id}
                   type="button"
-                  onClick={() => setActiveTool(tool.id)}
+                  onClick={() => {
+                    setActiveTool(tool.id);
+                    if (tool.id === 'translate') {
+                      setShowTranslateBar(true);
+                    }
+                  }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                     activeTool === tool.id
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? tool.id === 'translate'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-blue-600 text-white'
+                      : tool.id === 'translate'
+                        ? 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100'
+                        : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -5179,6 +7798,26 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               >
                 <Italic className="w-3.5 h-3.5" />
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !(selectedAnn?.underline ?? activeUnderline);
+                  setActiveUnderline(next);
+                  if (selectedAnn) {
+                    commitAnnotations(
+                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, underline: next } : a)),
+                    );
+                  }
+                }}
+                className={`p-1.5 rounded border text-xs ${
+                  (selectedAnn?.underline ?? activeUnderline)
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+                title="Underline"
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -5316,11 +7955,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Contextual Sejda Hint Banner when scanned page has no native text */}
+      {/* Contextual Sejda Hint Banner when scanned or legacy print-press page needs AI Unicode recognition */}
       {!isReader && activeTool === 'editText' && !currentPageHasRegions && !activeEditingAnn && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center justify-between gap-3 text-xs text-amber-900">
           <span>
-            This page looks like a scanned image without native PDF text. Run AI Detect to make text editable in place.
+            {currentPageIsLegacyPrintPress
+              ? `Legacy print-press font detected on Page ${currentPage} (non-Unicode glyph encoding). Click "Convert Print-Press Text" or tap any highlighted line to edit in clean Unicode while preserving columns, fonts & backgrounds.`
+              : 'Scanned or image-based page detected. Recognize text in any language (all 22 Indian languages offline + all world languages online) to edit in place.'}
           </span>
           <button
             type="button"
@@ -5329,73 +7970,134 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white rounded-md whitespace-nowrap"
           >
             <Sparkles className="w-3 h-3" />
-            {detectingAiText ? 'Scanning...' : 'Detect Text Now'}
+            {detectingAiText
+              ? currentPageIsLegacyPrintPress
+                ? 'Converting...'
+                : 'Recognizing...'
+              : currentPageIsLegacyPrintPress
+                ? 'Convert Print-Press Text'
+                : 'Recognize Text (All Languages)'}
           </button>
         </div>
       )}
 
-      {/* Mobile/Android & Quick In-Place Edit Dock (comfortably edit tiny PDF text on touchscreens without overlapping) */}
+      {/* Mobile/Android Compact Formatting Toolbar (typing happens directly on the document — no separate input box) */}
       {activeEditingAnn && activeEditingAnn.kind === 'editText' && (
-        <div className="bg-slate-900 text-white px-3 py-2 border-b border-slate-800 flex flex-wrap items-center gap-2 sm:hidden">
-          <input
-            type="text"
-            autoFocus={typeof window !== 'undefined' && window.innerWidth < 640}
-            onFocus={(e) => {
-              const len = e.currentTarget.value.length;
-              e.currentTarget.setSelectionRange(len, len);
-            }}
-            value={activeEditingAnn.text || ''}
-            onChange={(e) => {
-              const val = e.target.value;
-              setAnnotations((prev) =>
-                prev.map((a) =>
-                  a.id === activeEditingAnn.id ? { ...a, text: val, updatedAtMs: Date.now() } : a,
-                ),
-              );
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === 'Escape') {
-                e.preventDefault();
-                handleFinishEditAnn(activeEditingAnn);
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          className="bg-slate-900 text-white px-3 py-1.5 border-b border-slate-800 flex items-center justify-between gap-2 sm:hidden"
+        >
+          <div className="flex items-center gap-1 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() =>
+                commitAnnotations(
+                  annotations.map((a) =>
+                    a.id === activeEditingAnn.id
+                      ? { ...a, fontSize: Math.max(6, Math.round(((a.fontSize || 12) - 0.5) * 2) / 2) }
+                      : a,
+                  ),
+                )
               }
-            }}
-            placeholder="Edit existing text..."
-            className="flex-1 min-w-[160px] px-2.5 py-1.5 text-sm bg-slate-800 text-white border border-slate-700 rounded-lg outline-none focus:border-blue-500"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              commitAnnotations(annotations.filter((a) => a.id !== activeEditingAnn.id));
-              setSelectedAnnId(null);
-              setEditingAnnId(null);
-            }}
-            title="Revert to original"
-            className="p-2 rounded-lg bg-slate-800 text-slate-300"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              commitAnnotations(
-                annotations.map((a) => (a.id === activeEditingAnn.id ? { ...a, text: '' } : a)),
-              );
-              setEditingAnnId(null);
-            }}
-            title="Erase text"
-            className="p-2 rounded-lg bg-slate-800 text-red-400"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleFinishEditAnn(activeEditingAnn)}
-            title="Done"
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"
-          >
-            <Check className="w-4 h-4" />
-            Done
-          </button>
+              title="Decrease font size"
+              className="p-1.5 rounded-lg bg-slate-800 text-slate-200"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-[11px] font-mono tabular-nums px-1 text-slate-200">
+              {activeEditingAnn.fontSize || 12}pt
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                commitAnnotations(
+                  annotations.map((a) =>
+                    a.id === activeEditingAnn.id
+                      ? { ...a, fontSize: Math.min(72, Math.round(((a.fontSize || 12) + 0.5) * 2) / 2) }
+                      : a,
+                  ),
+                )
+              }
+              title="Increase font size"
+              className="p-1.5 rounded-lg bg-slate-800 text-slate-200"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                commitAnnotations(
+                  annotations.map((a) => (a.id === activeEditingAnn.id ? { ...a, bold: !a.bold } : a)),
+                )
+              }
+              title="Bold"
+              className={`p-1.5 rounded-lg ${activeEditingAnn.bold ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                commitAnnotations(
+                  annotations.map((a) => (a.id === activeEditingAnn.id ? { ...a, italic: !a.italic } : a)),
+                )
+              }
+              title="Italic"
+              className={`p-1.5 rounded-lg ${activeEditingAnn.italic ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                commitAnnotations(
+                  annotations.map((a) =>
+                    a.id === activeEditingAnn.id ? { ...a, underline: !a.underline } : a,
+                  ),
+                )
+              }
+              title="Underline"
+              className={`p-1.5 rounded-lg ${activeEditingAnn.underline ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+            >
+              <Underline className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                commitAnnotations(annotations.filter((a) => a.id !== activeEditingAnn.id));
+                setSelectedAnnId(null);
+                setEditingAnnId(null);
+              }}
+              title="Revert to original"
+              className="p-1.5 rounded-lg bg-slate-800 text-slate-300"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                commitAnnotations(
+                  annotations.map((a) => (a.id === activeEditingAnn.id ? { ...a, text: '' } : a)),
+                );
+                setEditingAnnId(null);
+              }}
+              title="Erase text"
+              className="p-1.5 rounded-lg bg-slate-800 text-red-400"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFinishEditAnn(activeEditingAnn)}
+              title="Done"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Done
+            </button>
+          </div>
         </div>
       )}
 
@@ -5526,9 +8228,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                     <p>No highlights, notes, or signatures added yet.</p>
                   </div>
                 ) : (
-                  annotations.map((ann) => (
+                  annotations.map((ann, annIdx) => (
                     <div
-                      key={ann.id}
+                      key={`${ann.id}_${annIdx}`}
                       onClick={() => {
                         scrollToPage(ann.pageNumber);
                         setSelectedAnnId(ann.id);
@@ -5619,6 +8321,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   activeTool={activeTool}
                   annotations={pAnns}
                   detectedRegions={pRegions}
+                  embeddedEdits={embeddedEdits}
                   speechHighlightRects={pSpeechRects}
                   speechActiveWordRect={pActiveWordRect}
                   speechHighlightKey={pSpeechRects.length > 0 ? speechState.chunkIndex : -1}
@@ -5632,6 +8335,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   activeFontSize={activeFontSize}
                   activeBold={activeBold}
                   activeItalic={activeItalic}
+                  activeUnderline={activeUnderline}
                   pendingImageUrl={pendingImageUrl}
                   pendingImageAspect={pendingImageAspect}
                   pendingIsCertSeal={Boolean(pendingCertRequest)}
@@ -5646,6 +8350,29 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   onDeleteAnnotation={handleDeleteAnnotation}
                   onFinishEditAnn={handleFinishEditAnn}
                   onPageRegionsExtracted={handlePageRegionsExtracted}
+                  onPageLegacyPrintPressDetected={handlePageLegacyPrintPressDetected}
+                  onRequestLegacyConvert={handleRequestLegacyConvert}
+                  legacyHintRegions={legacyHintsByPage[pageNum]}
+                  translatedOverlays={translatedOverlaysByPage[pageNum]}
+                  hideAllTranslations={hideAllTranslations}
+                  pageSections={sectionsByPage[pageNum]}
+                  showSectionBoxes={showSectionBoxes}
+                  sectionWordSelectMode={sectionWordSelectMode}
+                  sectionDrawBoxMode={sectionDrawBoxMode}
+                  onEditSection={(sec) => handleLoadSectionsIntoEdit([sec], sec.pageNumber, false)}
+                  onTranslateSection={(sec) => void handleTranslateSingleSection(sec)}
+                  onSplitSection={handleSplitSectionBox}
+                  onResizeSection={handleResizeSectionBox}
+                  onExtractSelectedWords={handleExtractSelectedWords}
+                  onDrawCustomSection={handleDrawCustomSectionBox}
+                  onMergeSection={handleMergeSectionBox}
+                  onRemoveSection={handleRemoveSectionBox}
+                  isReader={isReader}
+                  onTranslateArea={handleTranslateAreaOrLine}
+                  onToggleTranslatedBlockOriginal={handleToggleTranslatedBlockOriginal}
+                  onRemoveTranslatedBlock={handleRemoveTranslatedBlock}
+                  onConvertTranslatedBlockToEdit={handleConvertTranslatedBlockToEdit}
+                  onQuickTranslateInlineAnn={handleQuickTranslateInlineAnn}
                   onPageColorsSampled={handlePageColorsSampled}
                   onJumpToPage={scrollToPage}
                   docId={docItem.id}
@@ -5656,6 +8383,86 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Instant Floating Selection Translate Card (when user highlights a word or sentence in View/Select mode) */}
+      {selectionTranslatePopup && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-lg w-[calc(100vw-24px)] bg-slate-900/95 text-white rounded-xl shadow-2xl border border-slate-700 px-3.5 py-2.5 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="text-[11px] text-slate-400 truncate" title={selectionTranslatePopup.text}>
+                Selected: “{selectionTranslatePopup.text}”
+              </div>
+              {selectionTranslatePopup.translated ? (
+                <div className="text-sm font-medium text-emerald-300 leading-snug break-words">
+                  {selectionTranslatePopup.translated}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <select
+                    value={translateTargetLang}
+                    onChange={(e) => setTranslateTargetLang(e.target.value)}
+                    aria-label="Translate selected text to language"
+                    className="px-2 py-1 rounded-md bg-slate-800 border border-slate-600 text-white text-xs outline-none"
+                  >
+                    {TRANSLATE_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label} ({l.nativeName})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void handleTranslateNativeSelection()}
+                    disabled={selectionTranslatePopup.loading}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold disabled:opacity-50"
+                  >
+                    <Languages className="w-3.5 h-3.5" />
+                    {selectionTranslatePopup.loading ? 'Translating...' : 'Translate Now'}
+                  </button>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectionTranslatePopup(null)}
+              title="Close translation popup"
+              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {selectionTranslatePopup.translated && (
+            <div className="flex items-center gap-1.5 mt-2 pt-2 border-t border-slate-800">
+              {selectionTranslatePopup.box && (
+                <button
+                  type="button"
+                  onClick={() => void handlePlaceSelectionOverlay()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Place In-Place (Keep Background)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    void navigator.clipboard?.writeText(selectionTranslatePopup.translated);
+                  } catch {
+                    // ignore
+                  }
+                  setCopiedSelectionTr(true);
+                  setTimeout(() => setCopiedSelectionTr(false), 1400);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
+              >
+                {copiedSelectionTr ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                {copiedSelectionTr ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Document Properties / Metadata Inspector Modal */}
       {showDocInfo && (

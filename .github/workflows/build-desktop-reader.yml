@@ -186,7 +186,7 @@ jobs:
             desktop-reader/release/latest-linux.yml
 
   build-android:
-    name: Android Standalone Offline Reader (.apk)
+    name: Android Standalone Offline Reader (.apk & Play Store .aab)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -203,10 +203,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: 8.9
 
       - name: Resolve Android version metadata
         id: ver
@@ -255,13 +255,15 @@ jobs:
       - name: Build offline Reader renderer & sync into Android assets
         run: npm run build:reader
 
-      - name: Prepare Android APK signing keystore
+      - name: Prepare Android signing keystore
         shell: bash
         run: |
           KS_PATH="$RUNNER_TEMP/docflow-release.keystore"
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "$KS_PATH"
+            echo "Using permanent release keystore from GitHub Secrets (Google Play ready)."
           else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — generating a temporary keystore. Set ANDROID_KEYSTORE_BASE64 before uploading the .aab to Google Play Console so future updates share the same upload key."
             keytool -genkeypair -v \
               -keystore "$KS_PATH" \
               -alias docflow-reader \
@@ -272,24 +274,31 @@ jobs:
           fi
           echo "DOCFLOW_ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
 
-      - name: Build signed Android Release APK
+      - name: Build signed Android Release APK & Google Play AAB
         working-directory: android-reader
         env:
           DOCFLOW_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'docflow-reader-release' }}
           DOCFLOW_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'docflow-reader' }}
           DOCFLOW_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'docflow-reader-release' }}
         run: |
-          gradle assembleRelease --no-daemon \
+          gradle assembleRelease bundleRelease --no-daemon \
             -PDOCFLOW_VERSION_NAME="${{ steps.ver.outputs.name }}" \
             -PDOCFLOW_VERSION_CODE="${{ steps.ver.outputs.code }}"
           mkdir -p release
           cp app/build/outputs/apk/release/app-release.apk "release/123PDFWORLD-Reader-Android-${{ steps.ver.outputs.name }}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "release/123PDFWORLD-Reader-Android-${{ steps.ver.outputs.name }}-PlayStore.aab"
 
       - name: Upload Android Release APK
         uses: actions/upload-artifact@v4
         with:
           name: 123PDFWORLD-Reader-Android-apk
           path: android-reader/release/*.apk
+
+      - name: Upload Google Play Android App Bundle (.aab)
+        uses: actions/upload-artifact@v4
+        with:
+          name: 123PDFWORLD-Reader-Android-PlayStore-aab
+          path: android-reader/release/*.aab
 
   publish-release:
     name: Publish GitHub Release & Push OTA Updates
@@ -324,7 +333,7 @@ jobs:
             zip -9 "123PDFWORLD-Reader-Windows-Setup.zip" "$EXE_FILE"
           fi
 
-      - name: Publish Release with .exe, .zip, .AppImage, .deb, .apk, and OTA update manifests
+      - name: Publish Release with .exe, .zip, .AppImage, .deb, .apk, .aab, and OTA update manifests
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
@@ -337,5 +346,6 @@ jobs:
             release-artifacts/*.AppImage
             release-artifacts/*.deb
             release-artifacts/*.apk
+            release-artifacts/*.aab
             release-artifacts/latest.yml
             release-artifacts/latest-linux.yml

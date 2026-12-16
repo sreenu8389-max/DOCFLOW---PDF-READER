@@ -14,8 +14,12 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import * as XLSX from 'xlsx';
 import PptxGenJS from 'pptxgenjs';
+import {
+  buildStyledXlsxBytes,
+  type ExcelCellData,
+  type ExcelSheetModel,
+} from './pdfToExcelEngine';
 import type { DetectedTextRegion, LayoutBlock, LayoutPage } from '../types/docflow';
 import {
   destroyPdfProxy,
@@ -26,11 +30,19 @@ import {
 } from './pdfEngine';
 import { ocrCanvasToRegions } from './localOcrQa';
 import {
-  getIndicOfficeFontName,
+  getDocxRunFontSpec,
   getSelectedOcrLang,
+  getWorldOfficeFontName,
+  isRtlScriptText,
   type OcrLanguageId,
 } from './ocrLanguages';
-import { joinIndicFragments, normalizeIndicText } from './indicTextNormalize';
+import {
+  analyzeLegacyPrintPressText,
+  joinIndicFragments,
+  normalizeIndicText,
+  stripCorruptPuaChars,
+} from './indicTextNormalize';
+import { samplePageBackgroundHex } from './rasterLayoutDetector';
 
 type Mat6 = [number, number, number, number, number, number];
 
@@ -522,8 +534,7 @@ function cleanHex(hex?: string, fallback = '1E293B'): string {
 }
 
 function mapOfficeFont(family?: 'Helvetica' | 'Times' | 'Courier', textSample = ''): string {
-  const base = family === 'Times' ? 'Times New Roman' : family === 'Courier' ? 'Courier New' : 'Arial';
-  return getIndicOfficeFontName(textSample, base);
+  return getWorldOfficeFontName(textSample, family || 'Helvetica');
 }
 
 function mapDocxAlignment(align?: string) {
@@ -607,16 +618,27 @@ export async function extractLayoutPagesFromPdf(
       }
 
       const { regions: rawRegions } = await extractPageTextRegions(page, p);
+      const rawJoinedText = rawRegions.map((r) => r.text).join(' ');
+      const legacyCheck = analyzeLegacyPrintPressText(rawJoinedText);
       let regions =
-        rawRegions.length > 0 ? sampleRegionColorsFromCanvas(canvas, rawRegions) : [];
+        rawRegions.length > 0 && !legacyCheck.isLegacyPrintPress
+          ? sampleRegionColorsFromCanvas(canvas, rawRegions)
+          : [];
       let usedOfflineOcr = false;
 
-      // If page is a scanned image with no native text layer, run bundled free offline OCR
+      // If page is a scanned image OR uses legacy print-press PUA fonts, run bundled free offline OCR
       if (regions.length === 0) {
-        onProgress?.(`Running offline OCR (${ocrLang}) on scanned page ${p} of ${count}...`);
+        onProgress?.(
+          legacyCheck.isLegacyPrintPress
+            ? `Converting legacy print-press font via OCR (${ocrLang}) on page ${p} of ${count}...`
+            : `Running offline OCR (${ocrLang}) on scanned page ${p} of ${count}...`,
+        );
         const ocrRes = await ocrCanvasToRegions(canvas, p, vp1.height, ocrLang);
         if (ocrRes.regions.length > 0) {
-          regions = ocrRes.regions;
+          regions = ocrRes.regions.map((r) => ({
+            ...r,
+            text: stripCorruptPuaChars(r.text),
+          })).filter((r) => r.text.length > 0);
           usedOfflineOcr = true;
         }
       }
@@ -644,7 +666,7 @@ export async function extractLayoutPagesFromPdf(
 
       pagesOut.push({
         pageNumber: p,
-        backgroundColor: '#FFFFFF',
+        backgroundColor: samplePageBackgroundHex(canvas),
         columnCount: native.columnCount,
         widthPt: vp1.width,
         heightPt: vp1.height,
@@ -693,43 +715,44 @@ async function buildDocxBlock(
   if (block.type === 'table' && block.rows && block.rows.length > 0) {
     const headerBg = cleanHex(block.headerBgHex, 'EFF6FF');
     const colCount = Math.max(...block.rows.map((r) => r.length), 1);
-    const sampleTableText = block.rows.flat().join(' ');
-    const fontName = mapOfficeFont(block.fontFamily, sampleTableText);
     const cellBorder = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
 
     const tableRows = block.rows.map((row, rIdx) => {
       const padded = [...row];
       while (padded.length < colCount) padded.push('');
       return new TableRow({
-        children: padded.map(
-          (cellText) =>
-            new TableCell({
-              borders: {
-                top: cellBorder,
-                bottom: cellBorder,
-                left: cellBorder,
-                right: cellBorder,
-              },
-              shading:
-                rIdx === 0
-                  ? { type: ShadingType.CLEAR, color: 'auto', fill: headerBg }
-                  : undefined,
-              children: [
-                new Paragraph({
-                  spacing: { before: 40, after: 40 },
-                  children: [
-                    new TextRun({
-                      text: cellText,
-                      font: fontName,
-                      bold: rIdx === 0,
-                      size: 20,
-                      color: cleanHex(block.colorHex, '0F172A'),
-                    }),
-                  ],
-                }),
-              ],
-            }),
-        ),
+        children: padded.map((cellText) => {
+          const isRtl = isRtlScriptText(cellText);
+          return new TableCell({
+            borders: {
+              top: cellBorder,
+              bottom: cellBorder,
+              left: cellBorder,
+              right: cellBorder,
+            },
+            shading:
+              rIdx === 0
+                ? { type: ShadingType.CLEAR, color: 'auto', fill: headerBg }
+                : undefined,
+            children: [
+              new Paragraph({
+                alignment: isRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
+                bidirectional: isRtl ? true : undefined,
+                spacing: { before: 40, after: 40 },
+                children: [
+                  new TextRun({
+                    text: cellText,
+                    font: getDocxRunFontSpec(cellText, block.fontFamily || 'Helvetica'),
+                    bold: rIdx === 0,
+                    size: 20,
+                    color: cleanHex(block.colorHex, '0F172A'),
+                    rightToLeft: isRtl ? true : undefined,
+                  }),
+                ],
+              }),
+            ],
+          });
+        }),
       });
     });
 
@@ -743,12 +766,30 @@ async function buildDocxBlock(
     16,
     Math.min(64, Math.round((block.fontSizePt || (block.type === 'heading' ? 16 : 11)) * 2)),
   );
-  const color = cleanHex(block.colorHex, '1E293B');
-  const bgFill =
-    block.type === 'callout' && block.bgColorHex ? cleanHex(block.bgColorHex, 'F8FAFC') : undefined;
+  let color = cleanHex(block.colorHex, '1E293B');
+  const rawBg = block.bgColorHex ? cleanHex(block.bgColorHex, '') : '';
+  let bgFill = rawBg && rawBg !== 'FFFFFF' ? rawBg : undefined;
+  if (bgFill) {
+    const bgLum =
+      0.299 * parseInt(bgFill.slice(0, 2), 16) +
+      0.587 * parseInt(bgFill.slice(2, 4), 16) +
+      0.114 * parseInt(bgFill.slice(4, 6), 16);
+    const fgLum =
+      0.299 * parseInt(color.slice(0, 2), 16) +
+      0.587 * parseInt(color.slice(2, 4), 16) +
+      0.114 * parseInt(color.slice(4, 6), 16);
+    if (bgLum < 75 && fgLum < 110) {
+      bgFill = undefined;
+    } else if (bgLum > 220 && fgLum > 220) {
+      color = '1E293B';
+    }
+  }
+  const textVal = stripCorruptPuaChars(block.text || '');
+  const isRtl = isRtlScriptText(textVal);
 
   return new Paragraph({
-    alignment: mapDocxAlignment(block.align),
+    alignment: isRtl && (!block.align || block.align === 'left') ? AlignmentType.RIGHT : mapDocxAlignment(block.align),
+    bidirectional: isRtl ? true : undefined,
     shading: bgFill ? { type: ShadingType.CLEAR, color: 'auto', fill: bgFill } : undefined,
     spacing: {
       before: block.type === 'heading' ? 200 : 80,
@@ -756,12 +797,13 @@ async function buildDocxBlock(
     },
     children: [
       new TextRun({
-        text: block.text || '',
-        font: mapOfficeFont(block.fontFamily, block.text || ''),
+        text: textVal,
+        font: getDocxRunFontSpec(textVal, block.fontFamily || 'Helvetica'),
         bold: block.bold ?? block.type === 'heading',
         italics: block.italic ?? false,
         size: sizeHalfPt,
         color,
+        rightToLeft: isRtl ? true : undefined,
       }),
     ],
   });
@@ -840,7 +882,24 @@ export async function exportLayoutToDocx(pages: LayoutPage[], title: string): Pr
     sections.push({ children });
   }
 
-  const doc = new Document({ sections });
+  // Only set a document-wide background when a clear majority (>= 60%) of pages share the
+  // same non-white page background (prevents a colored Cover Page 1 from bleeding onto white pages).
+  const bgCounts = new Map<string, number>();
+  for (const p of pages) {
+    const bg = p.backgroundColor ? cleanHex(p.backgroundColor, 'FFFFFF') : 'FFFFFF';
+    bgCounts.set(bg, (bgCounts.get(bg) || 0) + 1);
+  }
+  let sharedDocBg: string | undefined;
+  for (const [hex, cnt] of bgCounts.entries()) {
+    if (hex !== 'FFFFFF' && cnt / Math.max(1, pages.length) >= 0.6) {
+      sharedDocBg = hex;
+      break;
+    }
+  }
+  const doc = new Document({
+    background: sharedDocBg ? { color: sharedDocBg } : undefined,
+    sections,
+  });
   const blob = await Packer.toBlob(doc);
   const safeName = title.replace(/\.pdf$/i, '') || 'DocFlow_Export';
   triggerDownload(
@@ -859,50 +918,119 @@ function parseExcelCellValue(raw: string): string | number {
   return trimmed;
 }
 
-export function exportLayoutToXlsx(pages: LayoutPage[], title: string): void {
-  const wb = XLSX.utils.book_new();
-  let tableCount = 0;
+export async function exportLayoutToXlsx(pages: LayoutPage[], title: string): Promise<void> {
+  const sheets: ExcelSheetModel[] = [];
 
   pages.forEach((page) => {
     const tables = page.blocks.filter((b) => b.type === 'table' && b.rows && b.rows.length > 0);
     if (tables.length > 0) {
       tables.forEach((tbl, tIdx) => {
-        tableCount++;
-        const rows = (tbl.rows || []).map((r, rIdx) =>
-          r.map((cell) => (rIdx === 0 ? cell : parseExcelCellValue(cell))),
-        );
-        const ws = XLSX.utils.aoa_to_sheet(rows);
-        const maxCols = Math.max(...rows.map((r) => r.length), 1);
-        ws['!cols'] = Array.from({ length: maxCols }, (_, colIdx) => {
+        const rawRows = tbl.rows || [];
+        const maxCols = Math.max(...rawRows.map((r) => r.length), 1);
+        const headerBg = cleanHex(tbl.headerBgHex, 'BFE1FF');
+        const rows: ExcelSheetModel['rows'] = rawRows.map((r, rIdx) => {
+          const cells = new Map<number, ExcelCellData>();
+          for (let c = 0; c < maxCols; c++) {
+            const raw = r[c] ?? '';
+            const val = rIdx === 0 ? raw : parseExcelCellValue(raw);
+            const isNum = typeof val === 'number';
+            const isRtl = isRtlScriptText(raw);
+            cells.set(c, {
+              value: val,
+              isNumber: isNum,
+              style: {
+                fontName: mapOfficeFont(tbl.fontFamily, raw),
+                fontSize: 10,
+                bold: rIdx === 0,
+                fontColor: cleanHex(tbl.colorHex, '0F172A'),
+                bgColor: rIdx === 0 ? headerBg : undefined,
+                borders: {
+                  top: { style: 'thin', color: 'B8B8B8' },
+                  bottom: { style: 'thin', color: 'B8B8B8' },
+                  left: { style: 'thin', color: 'B8B8B8' },
+                  right: { style: 'thin', color: 'B8B8B8' },
+                },
+                hAlign: isNum ? 'right' : rIdx === 0 ? 'center' : isRtl ? 'right' : 'left',
+                vAlign: 'center',
+                wrapText: true,
+                numFmt: isNum ? '#,##0.00' : undefined,
+                rtl: isRtl,
+              },
+            });
+          }
+          return { cells };
+        });
+
+        const colWidths = Array.from({ length: maxCols }, (_, colIdx) => {
           const maxLen = Math.max(
             12,
-            ...rows.map((r) => (r[colIdx] !== undefined ? String(r[colIdx]).length : 0)),
+            ...rawRows.map((r) => (r[colIdx] !== undefined ? String(r[colIdx]).length : 0)),
           );
-          return { wch: Math.min(48, maxLen + 4) };
+          return Math.min(44, maxLen + 4);
         });
-        const sheetName = `P${page.pageNumber}_Table${tIdx + 1}`.slice(0, 31);
-        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+        sheets.push({
+          name: `P${page.pageNumber}_Table${tIdx + 1}`.slice(0, 31),
+          colWidths,
+          rows,
+          merges: [],
+          freezeRows: 1,
+          showGridLines: true,
+        });
       });
     } else {
-      const aoa: Array<Array<string | number>> = [['Column', 'Type', 'Content']];
+      const rows: ExcelSheetModel['rows'] = [];
       page.blocks.forEach((b) => {
-        if (b.text) {
-          aoa.push([`Col ${(b.columnIndex ?? 0) + 1}`, b.type, b.text]);
-        }
+        if (!b.text) return;
+        const isRtl = isRtlScriptText(b.text);
+        const cells = new Map<number, ExcelCellData>();
+        cells.set(0, {
+          value: b.text,
+          style: {
+            fontName: mapOfficeFont(b.fontFamily, b.text),
+            fontSize: b.fontSizePt || (b.type === 'heading' ? 14 : 10),
+            bold: b.bold ?? b.type === 'heading',
+            italic: b.italic,
+            fontColor: cleanHex(b.colorHex, '0F172A'),
+            bgColor: b.bgColorHex ? cleanHex(b.bgColorHex, '') : undefined,
+            hAlign: b.align || (isRtl ? 'right' : 'left'),
+            vAlign: 'center',
+            wrapText: true,
+            rtl: isRtl,
+          },
+        });
+        rows.push({ cells });
       });
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 80 }];
-      XLSX.utils.book_append_sheet(wb, ws, `Page_${page.pageNumber}`.slice(0, 31));
+      if (rows.length > 0) {
+        sheets.push({
+          name: `Page_${page.pageNumber}`.slice(0, 31),
+          colWidths: [88],
+          rows,
+          merges: [],
+          showGridLines: true,
+        });
+      }
     }
   });
 
-  if (wb.SheetNames.length === 0 || (tableCount === 0 && wb.SheetNames.length === 0)) {
-    const ws = XLSX.utils.aoa_to_sheet([['Document', title]]);
-    XLSX.utils.book_append_sheet(wb, ws, 'Summary');
+  if (sheets.length === 0) {
+    sheets.push({
+      name: 'Summary',
+      colWidths: [20, 48],
+      rows: [
+        {
+          cells: new Map([
+            [0, { value: 'Document', style: { bold: true } }],
+            [1, { value: title }],
+          ]),
+        },
+      ],
+      merges: [],
+    });
   }
 
-  const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-  const blob = new Blob([arrayBuffer], {
+  const xlsxBytes = await buildStyledXlsxBytes(sheets);
+  const blob = new Blob([xlsxBytes as BlobPart], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const safeName = title.replace(/\.pdf$/i, '') || 'DocFlow_Export';
@@ -956,16 +1084,21 @@ export async function exportLayoutToPptx(pages: LayoutPage[], title: string): Pr
       } else if (blk.type === 'table' && blk.rows && blk.rows.length > 0) {
         const headerBg = cleanHex(blk.headerBgHex, 'EFF6FF');
         const tableData = blk.rows.map((row, rIdx) =>
-          row.map((cell) => ({
-            text: cell,
-            options: {
-              fontFace: mapOfficeFont(blk.fontFamily, cell),
-              bold: rIdx === 0,
-              fill: rIdx === 0 ? { color: headerBg } : undefined,
-              color: cleanHex(blk.colorHex, '0F172A'),
-              fontSize: 10,
-            },
-          })),
+          row.map((cell) => {
+            const isRtl = isRtlScriptText(cell);
+            return {
+              text: cell,
+              options: {
+                fontFace: mapOfficeFont(blk.fontFamily, cell),
+                bold: rIdx === 0,
+                fill: rIdx === 0 ? { color: headerBg } : undefined,
+                color: cleanHex(blk.colorHex, '0F172A'),
+                fontSize: 10,
+                align: (isRtl ? 'right' : 'left') as 'left' | 'right',
+                rtlMode: isRtl,
+              },
+            };
+          }),
         );
         slide.addTable(tableData, {
           x,
@@ -974,6 +1107,8 @@ export async function exportLayoutToPptx(pages: LayoutPage[], title: string): Pr
           border: { pt: 0.75, color: 'CBD5E1' },
         });
       } else if (blk.text) {
+        const isRtl = isRtlScriptText(blk.text);
+        const bgHex = blk.bgColorHex ? cleanHex(blk.bgColorHex, '') : '';
         slide.addText(blk.text, {
           x,
           y,
@@ -987,10 +1122,11 @@ export async function exportLayoutToPptx(pages: LayoutPage[], title: string): Pr
           bold: blk.bold ?? blk.type === 'heading',
           italic: blk.italic ?? false,
           color: cleanHex(blk.colorHex, '0F172A'),
-          fill: blk.bgColorHex ? { color: cleanHex(blk.bgColorHex, 'F8FAFC') } : undefined,
-          align: blk.align || 'left',
+          fill: bgHex && bgHex !== 'FFFFFF' ? { color: bgHex } : undefined,
+          align: blk.align || (isRtl ? 'right' : 'left'),
           valign: 'top',
           margin: 4,
+          rtlMode: isRtl,
         });
       }
     }

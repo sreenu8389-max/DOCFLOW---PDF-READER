@@ -1,0 +1,23 @@
+# 123PDFWORLD
+
+> 123PDFWORLD (https://123pdfworld.com) is a free, privacy-first browser PDF suite for viewing, editing, signing, scanning, organizing, compressing, running multilingual OCR, and converting PDF files to Word, Excel, PowerPoint, and images directly on the user's device.
+
+Most PDF operations run locally in the browser via WebAssembly with offline PWA support, a standalone Chrome Web Store reader extension, and optional personal Google Drive sync using the per-file `drive.file` scope.
+
+## Core Web Tools
+
+- [Home & Document Library](https://123pdfworld.com/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.
+- [PDF Viewer, Editor & Digital Signer](https://123pdfworld.com/editor): Continuous PDF reader with direct in-place text editing, font and background preservation, highlights, whiteout, drawing, stamps, electronic signatures, X.509 / USB DSC digital signing, and multilingual Read Aloud voice synthesis.
+- [Live Camera & Hardware PDF Scanner](https://123pdfworld.com/scanner): Webcam, mobile camera, and desktop flatbed/feeder document scanner with four-corner perspective flattening, A4 paper filters, and multi-page PDF assembly.
+- [Organize, Merge, Split & Compress PDFs](https://123pdfworld.com/organize): Merge multiple PDFs, split page ranges, drag to reorder or rotate pages, apply 128-bit password protection, and compress file sizes locally.
+- [Multilingual OCR & Office Converter](https://123pdfworld.com/convert): Offline and Google Account OCR across English, Indian languages (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Urdu), and world languages, with layout-preserving conversion to Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and PNG/JPG/WebP/SVG images.
+
+## Legal & Policies
+
+- [Privacy Policy](https://123pdfworld.com/privacy): Data protection disclosure for 123PDFWORLD and JiggyBoard, covering local browser processing, Google Drive API Limited Use compliance, retention, and deletion.
+- [Terms & Conditions](https://123pdfworld.com/terms): Usage terms covering document ownership, local processing, electronic signatures, and governing law.
+
+## Optional
+
+- [XML Sitemap](https://123pdfworld.com/sitemap.xml): Canonical list of all public pages on 123pdfworld.com.
+- [Contact](mailto:ceo@123pdfworld.com): Operator support and privacy inquiries for 123pdfworld.com.

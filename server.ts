@@ -115,6 +115,45 @@ async function generateWithFallback(
   throw lastError instanceof Error ? lastError : new Error('AI service is temporarily unavailable.');
 }
 
+// High-end deep-reasoning model chain for accurate literary/multilingual translation & print-press Vision OCR
+const HIGH_END_TRANSLATE_CHAIN: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.HIGH },
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MEDIUM },
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+];
+
+async function generateHighEndTranslation(
+  ai: GoogleGenAI,
+  params: {
+    contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+    config?: Omit<NonNullable<Parameters<GoogleGenAI['models']['generateContent']>[0]['config']>, 'thinkingConfig'>;
+  },
+) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (const candidate of HIGH_END_TRANSLATE_CHAIN) {
+      try {
+        return await ai.models.generateContent({
+          model: candidate.model,
+          contents: params.contents,
+          config: {
+            ...params.config,
+            thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
+          },
+        });
+      } catch (err) {
+        lastError = err;
+        if (!isRetryableAiError(err)) {
+          throw err;
+        }
+        await delayMs(attempt === 0 ? 400 : 1000);
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('High-end translation engine is temporarily unavailable.');
+}
+
 function parseJsonSafe<T>(raw: string | undefined, fallback: T): T {
   if (!raw) return fallback;
   const cleaned = raw
@@ -249,6 +288,10 @@ function sendApiError(res: Response, error: unknown, fallback = 'Request failed'
 
 async function startServer() {
   const app = express();
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+    next();
+  });
   app.use(express.json({ limit: '40mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -286,6 +329,15 @@ async function startServer() {
   };
   app.get('/app-ads.txt', serveStaticPlainTxt('app-ads.txt'));
   app.get('/ads.txt', serveStaticPlainTxt('ads.txt'));
+  app.get('/llms.txt', (_req: Request, res: Response) => {
+    const filePath =
+      process.env.NODE_ENV === 'production'
+        ? path.resolve(__dirname, 'dist', 'llms.txt')
+        : path.resolve(__dirname, 'public', 'llms.txt');
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(filePath);
+  });
 
   // Download pre-built Firebase Hosting ZIP (contains dist/, firebase.json, .firebaserc)
   // Supports 8 MB chunked streaming so >32 MB bundles (with all Indian OCR + TTS models) never hit Cloud Run's 32 MB response cap.
@@ -348,9 +400,58 @@ async function startServer() {
     });
   });
 
-  // Download pre-built Manifest V3 Chrome Web Store Extension ZIP
+  // Download pre-built Manifest V3 Chrome Web Store Standalone Offline Reader Extension ZIP
+  // Supports 8 MB chunked streaming so full offline OCR + TTS bundles never hit Cloud Run's 32 MB response cap.
+  const getChromeExtZipPath = () =>
+    path.resolve(__dirname, 'hosting-bundle', '123pdfworld-chrome-extension.zip');
+
+  app.get('/api/download-chrome-extension-zip/meta', (_req: Request, res: Response) => {
+    const zipPath = getChromeExtZipPath();
+    if (!fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Chrome Extension ZIP not found.' });
+      return;
+    }
+    const stat = fs.statSync(zipPath);
+    const chunks = Math.max(1, Math.ceil(stat.size / HOSTING_ZIP_CHUNK_BYTES));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      filename: '123pdfworld-chrome-extension.zip',
+      size: stat.size,
+      chunkSize: HOSTING_ZIP_CHUNK_BYTES,
+      chunks,
+    });
+  });
+
+  app.get('/api/download-chrome-extension-zip/chunk/:index', (req: Request, res: Response) => {
+    const zipPath = getChromeExtZipPath();
+    if (!fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Chrome Extension ZIP not found.' });
+      return;
+    }
+    const stat = fs.statSync(zipPath);
+    const totalChunks = Math.max(1, Math.ceil(stat.size / HOSTING_ZIP_CHUNK_BYTES));
+    const idx = Number.parseInt(String(req.params.index ?? ''), 10);
+    if (!Number.isFinite(idx) || idx < 0 || idx >= totalChunks) {
+      res.status(400).json({ error: 'Invalid chunk index.' });
+      return;
+    }
+    const start = idx * HOSTING_ZIP_CHUNK_BYTES;
+    const end = Math.min(stat.size - 1, start + HOSTING_ZIP_CHUNK_BYTES - 1);
+    const len = end - start + 1;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(len));
+    const stream = fs.createReadStream(zipPath, { start, end });
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to read Chrome Extension ZIP chunk.' });
+      }
+    });
+    stream.pipe(res);
+  });
+
   app.get('/api/download-chrome-extension-zip', (_req: Request, res: Response) => {
-    const zipPath = path.resolve(__dirname, 'hosting-bundle', '123pdfworld-chrome-extension.zip');
+    const zipPath = getChromeExtZipPath();
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/zip');
     res.download(zipPath, '123pdfworld-chrome-extension.zip', (err) => {
@@ -368,6 +469,35 @@ async function startServer() {
     res.download(zipPath, '123pdfworld-store-assets.zip', (err) => {
       if (err && !res.headersSent) {
         res.status(404).json({ error: 'Store Graphics ZIP not found.' });
+      }
+    });
+  });
+
+  // Direct download for individual allowlisted store graphic PNGs (48x48, 96x96, 32x32, 128x128, 220x140, etc.)
+  const ALLOWED_STORE_ASSETS = new Set([
+    'workspace-icon-32x32.png',
+    'workspace-icon-48x48.png',
+    'workspace-icon-96x96.png',
+    'store-icon-128x128.png',
+    'workspace-card-banner-220x140.png',
+    'small-promo-tile-440x280.png',
+    'marquee-promo-tile-1400x560.png',
+    'screenshot-1-workspace-1280x800.png',
+    'screenshot-2-editor-esign-1280x800.png',
+    'screenshot-3-organize-compress-1280x800.png',
+  ]);
+  app.get('/api/store-asset/:filename', (req: Request, res: Response) => {
+    const filename = String(req.params.filename || '').trim();
+    if (!ALLOWED_STORE_ASSETS.has(filename)) {
+      res.status(404).json({ error: 'Store asset not found.' });
+      return;
+    }
+    const assetPath = path.resolve(__dirname, 'store-assets', filename);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'image/png');
+    res.download(assetPath, filename, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Store asset not found.' });
       }
     });
   });
@@ -472,7 +602,7 @@ async function startServer() {
 
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
         {
-          text: `You are an expert multilingual OCR and document analysis engine. ${langInstruction} Extract all readable text accurately from these ${limitedPages.length} pages of "${title || 'Document'}" in natural multi-column reading order, preserving tables as clean aligned text. Also write a concise, structured executive summary highlighting key facts, numbers, dates, and takeaways.`,
+          text: `You are an expert multilingual OCR and print-press magazine layout analysis engine. ${langInstruction} Carefully read legacy print-press and DTP fonts (such as Anu Script, Shree-Lipi, Kruti Dev, PageMaker Telugu/Hindi/Tamil/Kannada/Malayalam) purely from the visual glyphs. CRITICAL RULES: (1) Always read multi-column magazine/newspaper pages strictly column-by-column (full-width headline first, then entire left column top-to-bottom, then entire right column top-to-bottom, then callout boxes/captions) — NEVER interleave left and right column lines. (2) Preserve section headings, bordered callout boxes, and tables cleanly. (3) Never mix unrelated scripts (e.g. never insert Tamil or Devanagari characters into a Telugu article). Extract all readable text accurately from these ${limitedPages.length} pages of "${title || 'Document'}". Also write a concise, structured executive summary highlighting key facts, numbers, dates, and takeaways.`,
         },
       ];
 
@@ -650,7 +780,7 @@ async function startServer() {
           parts: [
             { inlineData: { mimeType, data } },
             {
-              text: `Detect all distinct readable text lines or cohesive text blocks on this PDF page so a user can click and edit them in-place.${langNote} Return normalized percentage coordinates (0 to 100) for xPct, yPct, widthPct, heightPct relative to page width and height, along with the exact text, approximate fontSizePt, hex text colorHex, hex background color bgHex behind the text, fontFamily (Helvetica, Times, or Courier), bold, and italic.`,
+              text: `Detect all distinct readable text lines, headings, callout box lines, or table cells on this PDF page so a user can click, edit, or export them with exact print-press layout preservation.${langNote} IMPORTANT RULES: (1) Never merge two columns of a multi-column magazine, table, or side-by-side label/value pair into one region — output each column line and table cell as its own separate region with a tight bounding box strictly inside its column. (2) Read legacy print-press/DTP fonts (e.g. Telugu/Hindi/Tamil Anu Script, Shree-Lipi, PageMaker) accurately into clean Unicode NFC with zero cross-script hallucinations. (3) Report the TRUE interior background color bgHex immediately behind the text glyphs (e.g. #FFFFFF for white callout boxes with black borders — never #000000 for hollow black borders). Return normalized percentage coordinates (0 to 100) for xPct, yPct, widthPct, heightPct relative to page width and height, along with exact text, approximate fontSizePt, hex colorHex, hex bgHex, fontFamily (Helvetica, Times, or Courier), bold, italic, and underline.`,
             },
           ],
         },
@@ -675,6 +805,7 @@ async function startServer() {
                     fontFamily: { type: Type.STRING },
                     bold: { type: Type.BOOLEAN },
                     italic: { type: Type.BOOLEAN },
+                    underline: { type: Type.BOOLEAN },
                   },
                 },
               },
@@ -830,6 +961,661 @@ async function startServer() {
     }
   });
 
+  // Google Translate fast neural proxy (used as instant free translation fallback or primary when selected)
+  app.post('/api/translate/google', async (req: Request, res: Response) => {
+    try {
+      const { texts, targetLang, sourceLang } = req.body as {
+        texts?: string[];
+        targetLang?: string;
+        sourceLang?: string;
+      };
+      if (!Array.isArray(texts) || texts.length === 0) {
+        res.status(400).json({ error: 'texts array is required.' });
+        return;
+      }
+      const tl = String(targetLang || 'en').replace(/[^a-zA-Z0-9_-]/g, '') || 'en';
+      const sl = String(sourceLang || 'auto').replace(/[^a-zA-Z0-9_-]/g, '') || 'auto';
+      const safeTexts = texts.slice(0, 120).map((t) => String(t || '').trim());
+
+      const translateOne = async (text: string): Promise<string> => {
+        if (!text) return '';
+        const endpoints = [
+          `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`,
+          `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`,
+        ];
+        let lastErr: Error | null = null;
+        for (const url of endpoints) {
+          try {
+            const resp = await fetch(url, {
+              headers: { 'User-Agent': 'Mozilla/5.0' },
+            });
+            if (!resp.ok) {
+              lastErr = new Error(`Google Translate HTTP ${resp.status}`);
+              continue;
+            }
+            const data = (await resp.json()) as unknown;
+            if (Array.isArray(data)) {
+              // Format 1: translate_a/single -> [[[translated, orig], ...]]
+              if (Array.isArray(data[0]) && Array.isArray((data[0] as unknown[])[0])) {
+                const segs = data[0] as unknown[][];
+                const joined = segs
+                  .map((s) => (Array.isArray(s) && typeof s[0] === 'string' ? s[0] : ''))
+                  .join('')
+                  .trim();
+                if (joined) return joined;
+              }
+              // Format 2: clients5 dict-chrome-ex -> [["translated", "src"]] or ["translated"]
+              if (typeof data[0] === 'string') return data[0].trim();
+              if (Array.isArray(data[0]) && typeof (data[0] as unknown[])[0] === 'string') {
+                return String((data[0] as unknown[])[0]).trim();
+              }
+            }
+          } catch (e) {
+            lastErr = e instanceof Error ? e : new Error(String(e));
+          }
+        }
+        throw lastErr || new Error('Google Translate unavailable');
+      };
+
+      // Batch with unique numeric markers to preserve context and minimize HTTP calls
+      const translations: string[] = new Array(safeTexts.length).fill('');
+      try {
+        const CHUNK_CHAR_LIMIT = 2400;
+        let cursor = 0;
+        while (cursor < safeTexts.length) {
+          const chunkIndices: number[] = [];
+          let accLen = 0;
+          while (cursor < safeTexts.length) {
+            const t = safeTexts[cursor];
+            if (chunkIndices.length > 0 && accLen + t.length + 16 > CHUNK_CHAR_LIMIT) break;
+            chunkIndices.push(cursor);
+            accLen += t.length + 16;
+            cursor++;
+          }
+
+          if (chunkIndices.length === 1) {
+            const idx = chunkIndices[0];
+            translations[idx] = await translateOne(safeTexts[idx]);
+            continue;
+          }
+
+          const joined = chunkIndices
+            .map((idx, pos) => `[[${pos}]] ${safeTexts[idx]}`)
+            .join('\n');
+          const translatedJoined = await translateOne(joined);
+          // Parse back by [[pos]] markers; fall back to per-item if markers shifted
+          const markerRe = /\[\[\s*(\d+)\s*\]\]/g;
+          const hits: Array<{ pos: number; start: number; end: number }> = [];
+          let m: RegExpExecArray | null;
+          while ((m = markerRe.exec(translatedJoined)) !== null) {
+            hits.push({ pos: Number(m[1]), start: m.index, end: m.index + m[0].length });
+          }
+          if (hits.length === chunkIndices.length) {
+            for (let h = 0; h < hits.length; h++) {
+              const cur = hits[h];
+              const nextStart = h + 1 < hits.length ? hits[h + 1].start : translatedJoined.length;
+              const segText = translatedJoined.slice(cur.end, nextStart).trim();
+              if (cur.pos >= 0 && cur.pos < chunkIndices.length) {
+                translations[chunkIndices[cur.pos]] = segText;
+              }
+            }
+          } else {
+            const singleResults = await Promise.all(
+              chunkIndices.map((idx) => translateOne(safeTexts[idx])),
+            );
+            chunkIndices.forEach((idx, pos) => {
+              translations[idx] = singleResults[pos];
+            });
+          }
+        }
+        res.json({ translations, targetLang: tl, engine: 'google-gtx' });
+        return;
+      } catch {
+        // Shared cloud IP may hit HTTP 429 on public gtx endpoint — transparently fall back to Gemini AI
+        const ai = getGeminiClient();
+        const itemsPayload = safeTexts.map((text, idx) => ({ id: String(idx), text }));
+        const aiResp = await generateWithFallback(ai, {
+          contents:
+            `Translate each item in the JSON array into natural language code "${tl}"` +
+            (sl && sl !== 'auto' ? ` from "${sl}"` : '') +
+            `. Return the exact same "id" for every item, preserving full context and keeping translations concise to fit original document text boxes.\n\n` +
+            JSON.stringify(itemsPayload),
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                translations: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      translatedText: { type: Type.STRING },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+        const parsed = JSON.parse(aiResp.text || '{}') as {
+          translations?: Array<{ id?: string; translatedText?: string }>;
+        };
+        const map = new Map<number, string>();
+        for (const item of parsed.translations || []) {
+          const idx = Number(item.id);
+          if (Number.isFinite(idx) && typeof item.translatedText === 'string') {
+            map.set(idx, item.translatedText.trim());
+          }
+        }
+        const aiTranslations = safeTexts.map((orig, idx) => map.get(idx) || orig);
+        res.json({ translations: aiTranslations, targetLang: tl, engine: 'gemini-fallback' });
+      }
+    } catch (error) {
+      sendApiError(res, error, 'Google Translate request failed.');
+    }
+  });
+
+  // High-End Gemini 4 AI: Context-aware literary & document translation with meaningful-sentence read-back verification
+  app.post('/api/ai/translate', async (req: Request, res: Response) => {
+    try {
+      const { items, targetLangName, targetLangCode, sourceLangHint } = req.body as {
+        items?: Array<{
+          id: string;
+          text: string;
+          lineCount?: number;
+          sectionTitle?: string;
+          sectionType?: string;
+        }>;
+        targetLangName?: string;
+        targetLangCode?: string;
+        sourceLangHint?: string;
+      };
+      if (!Array.isArray(items) || items.length === 0) {
+        res.status(400).json({ error: 'items array is required.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const targetLabel = targetLangName || targetLangCode || 'English';
+      const safeItems = items.slice(0, 90).map((it, idx) => ({
+        id: String(it.id || idx),
+        text: String(it.text || '').trim(),
+        lineCount: Math.max(1, Math.min(24, Number(it.lineCount) || 1)),
+        ...(it.sectionTitle ? { sectionTitle: String(it.sectionTitle).slice(0, 60) } : {}),
+        ...(it.sectionType ? { sectionType: String(it.sectionType).slice(0, 30) } : {}),
+      }));
+
+      const response = await generateHighEndTranslation(ai, {
+        contents:
+          `You are a world-class literary, journalistic, and technical translator specializing in Indian regional languages (Telugu, Hindi, Tamil, Kannada, Malayalam, Marathi, Bengali, Sanskrit, Urdu) and all world languages.\n` +
+          `Translate EVERY item in INPUT JSON into crystal-clear, natural, completely faithful ${targetLabel}` +
+          (sourceLangHint && sourceLangHint !== 'auto' ? ` (source hint: ${sourceLangHint})` : '') +
+          `.\n\n` +
+          `MANDATORY 3-PASS TRANSLATION & MEANINGFUL-SENTENCE VERIFICATION:\n` +
+          `PASS 1 — READ & UNDERSTAND THE ENTIRE PAGE FIRST:\n` +
+          `Read ALL items across ALL sections together before translating a single word. Understand the full article topic, proper nouns, acronyms (e.g., APMAS, SERP-AP, SHGs, VOs, CLFs, FPOs), numbers, cultural idioms, and how sentences flow within each section/column.\n` +
+          `PASS 2 — TRANSLATE COMPLETE MEANINGFUL SENTENCES (NEVER BROKEN FRAGMENTS):\n` +
+          `- Inside each paragraph/item, understand the complete sentences formed by its wrapped lines and translate them into fluent, idiomatic, grammatically complete ${targetLabel} that conveys 100% of the original meaning.\n` +
+          `- NEVER produce broken word-for-word literal machine jargon, dangling clauses, or half-sentences that lose sense. If a sentence continues naturally from the previous item in the SAME section, maintain grammatical continuity across the break so the reader reads smooth, coherent prose.\n` +
+          `- NEVER merge or leak meaning between two DIFFERENT sections/columns.\n` +
+          `PASS 3 — READ BACK & VERIFY THE TRANSLATED PAGE:\n` +
+          `- Before emitting JSON, silently read your ENTIRE translated page back from top to bottom as a native ${targetLabel} editor.\n` +
+          `- Verify EVERY translated sentence makes complete, unmistakable sense and accurately reflects the original meaning — fix any awkward phrasing, mistranslated proper nouns, or unnatural word order.\n` +
+          `- Respect each item's exact printed "lineCount" (1-line heading/sentence stays concise for 1 line; 4-line paragraph fits naturally across 4 lines without dropping any facts).\n` +
+          `- Return the EXACT same "id" for every item in the exact same order. NEVER output placeholder characters or raw Unicode PUA codepoints.\n\n` +
+          `INPUT JSON:\n${JSON.stringify(safeItems)}`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedSourceLanguage: { type: Type.STRING },
+              translations: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    translatedText: { type: Type.STRING },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const parsed = parseJsonSafe<{
+        detectedSourceLanguage?: string;
+        translations?: Array<{ id?: string; translatedText?: string }>;
+      }>(response.text, { translations: [] });
+
+      res.json({
+        detectedSourceLanguage: parsed.detectedSourceLanguage || '',
+        translations: Array.isArray(parsed.translations) ? parsed.translations : [],
+      });
+    } catch (error) {
+      sendApiError(res, error, 'AI translation failed.');
+    }
+  });
+
+  // High-End Gemini 4 Vision: Precision Google-Lens-style visual OCR + faithful contextual translation.
+  // Mode 1 (anchorBlocks provided): Locks 100% onto exact native PDF line/paragraph anchors (zero box drift on legacy print-press PDFs like 2026-dec-ms!).
+  // Mode 2 (no anchorBlocks): Detects exact non-overlapping blocks + exact printed lineCount for scanned/image PDFs (kupdf) or cropped selections.
+  app.post('/api/ai/translate-page-image', async (req: Request, res: Response) => {
+    try {
+      const {
+        imageBase64,
+        annotatedGuideBase64,
+        anchorBlocks,
+        targetLangName,
+        targetLangCode,
+        sourceLangHint,
+        isCroppedSelection,
+      } = req.body as {
+        imageBase64?: string;
+        annotatedGuideBase64?: string;
+        anchorBlocks?: Array<{
+          id: string;
+          label: string;
+          xPct: number;
+          yPct: number;
+          widthPct: number;
+          heightPct: number;
+          lineCount: number;
+        }>;
+        targetLangName?: string;
+        targetLangCode?: string;
+        sourceLangHint?: string;
+        isCroppedSelection?: boolean;
+      };
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
+        res.status(400).json({ error: 'imageBase64 is required.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const { mimeType, data } = stripDataUrlPrefix(imageBase64);
+      const targetLabel = targetLangName || targetLangCode || 'English';
+
+      // MODE 1: EXACT ANCHOR-LOCKED VISUAL READING & TRANSLATION (for legacy print-press PDFs with exact PDF line boxes!)
+      if (Array.isArray(anchorBlocks) && anchorBlocks.length > 0) {
+        const safeAnchors = anchorBlocks.slice(0, 75).map((a) => ({
+          id: String(a.id),
+          label: String(a.label),
+          xPct: Math.round(Number(a.xPct) * 10) / 10,
+          yPct: Math.round(Number(a.yPct) * 10) / 10,
+          widthPct: Math.round(Number(a.widthPct) * 10) / 10,
+          heightPct: Math.round(Number(a.heightPct) * 10) / 10,
+          lineCount: Math.max(1, Math.min(20, Math.round(Number(a.lineCount) || 1))),
+        }));
+
+        const parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> = [
+          { inlineData: { mimeType, data } },
+        ];
+        if (annotatedGuideBase64 && typeof annotatedGuideBase64 === 'string') {
+          const guide = stripDataUrlPrefix(annotatedGuideBase64);
+          parts.push({ inlineData: { mimeType: guide.mimeType, data: guide.data } });
+        }
+
+        const anchorPrompt =
+          `You are a high-precision visual OCR and literary translation engine for print-press magazines and books (including legacy Indian print-press fonts such as Telugu Anu Script / PageMaker, Hindi Kruti Dev, Tamil, Kannada, Malayalam, and all world scripts).\n` +
+          `Image 1 is the clean high-resolution document page.` +
+          (annotatedGuideBase64
+            ? ` Image 2 shows the EXACT numbered magenta anchor boxes [B1], [B2], [B3], ... matching the exact printed lines/paragraphs on the page.`
+            : ``) +
+          `\n\nTASK:\n` +
+          `For EVERY anchor box listed in ANCHORS JSON below, visually read the EXACT printed text inside that specific box from Image 1, understand the ENTIRE page context holistically, and translate each box into crystal-clear, natural, 100% faithful ${targetLabel}` +
+          (sourceLangHint && sourceLangHint !== 'auto' ? ` (source hint: ${sourceLangHint})` : '') +
+          `.\n` +
+          `CRITICAL RULES:\n` +
+          `1. Return ONE entry for EVERY anchor "id" listed below — do NOT skip boxes, do NOT merge two anchor IDs together, and do NOT shift text from one box into another box!\n` +
+          `2. Read the WHOLE page together first so every Telugu/regional idiom, sentence spanning a column, title, caption, proper noun, and technical term translates with 100% exact meaning.\n` +
+          `3. MEANINGFUL-SENTENCE VERIFICATION: Inside every multi-line anchor block, check how the lines form complete meaningful sentences, translate them into fluent natural ${targetLabel}, and silently read the ENTIRE translated page back before returning JSON to confirm EVERY sentence is grammatically complete, crystal-clear, and delivers the exact original meaning (never broken literal machine fragments!).\n` +
+          `4. Respect each anchor's "lineCount": if lineCount=1, keep translatedText concise and natural for that single line; if lineCount=4, translate the exact 4-line paragraph faithfully so it fits naturally in 4 lines.\n` +
+          `5. originalText MUST be clean Unicode of what is printed inside that exact box (never PUA garbage). If an anchor box contains only decorative punctuation/empty border with no readable text, return empty strings for that id.\n\n` +
+          `ANCHORS JSON:\n${JSON.stringify(safeAnchors)}`;
+
+        parts.push({ text: anchorPrompt });
+
+        const response = await generateHighEndTranslation(ai, {
+          contents: { parts },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                detectedSourceLanguage: { type: Type.STRING },
+                anchors: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      originalText: { type: Type.STRING },
+                      translatedText: { type: Type.STRING },
+                      bold: { type: Type.BOOLEAN },
+                      italic: { type: Type.BOOLEAN },
+                      align: { type: Type.STRING },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        const parsed = parseJsonSafe<{
+          detectedSourceLanguage?: string;
+          anchors?: Array<{
+            id?: string;
+            originalText?: string;
+            translatedText?: string;
+            bold?: boolean;
+            italic?: boolean;
+            align?: string;
+          }>;
+        }>(response.text, { anchors: [] });
+
+        res.json({
+          detectedSourceLanguage: parsed.detectedSourceLanguage || '',
+          anchors: Array.isArray(parsed.anchors) ? parsed.anchors : [],
+        });
+        return;
+      }
+
+      // MODE 2: SCANNED / IMAGE PAGE OR CROPPED SELECTION (returns tight non-overlapping blocks with EXACT printed lineCount)
+      const prompt = isCroppedSelection
+        ? `You are a high-precision visual OCR & literary translator. Read the exact printed text in this cropped image region (including legacy Indian print-press fonts such as Telugu Anu Script, Hindi Kruti Dev, Tamil, Kannada, Malayalam, or any world language) and translate it into crystal-clear, 100% faithful ${targetLabel}` +
+          (sourceLangHint && sourceLangHint !== 'auto' ? ` (source hint: ${sourceLangHint})` : '') +
+          `.\n` +
+          `Return tight non-overlapping text blocks with exact percentage coordinates (xPct, yPct, widthPct, heightPct in 0-100), exact integer "lineCount" (1 if printed as 1 line, 4 if printed as 4 lines), originalText in clean Unicode, faithful translatedText in ${targetLabel}, true interior bgHex, true ink colorHex, fontSizePt, bold, italic, and align ("left"|"center"|"right").`
+        : `You are a high-precision visual OCR & literary translator for magazines, books, newspapers, and scanned PDFs. Visually read ALL text on this page (including Telugu Anu Script / PageMaker, Hindi Kruti Dev, Tamil, Kannada, Malayalam, scanned books, cover titles, captions, callouts, and multi-column articles) and translate every sentence/paragraph with 100% exact meaning into natural, crystal-clear ${targetLabel}` +
+          (sourceLangHint && sourceLangHint !== 'auto' ? ` (source hint: ${sourceLangHint})` : '') +
+          `.\n` +
+          `CRITICAL EXACT-LINE & ZERO-OVERLAP RULES:\n` +
+          `1. Read the ENTIRE page first so every idiom, sentence, heading, and cultural/technical phrase delivers the EXACT meaning of the original content.\n` +
+          `2. Keep every 1-line heading, subheading, caption, or standalone 1-line sentence as its OWN block with lineCount=1. Group wrapped lines of the SAME paragraph in the SAME column into ONE block and report the EXACT integer "lineCount" of printed lines inside that paragraph (e.g., 4 if the paragraph has 4 lines).\n` +
+          `3. NEVER merge left and right columns, NEVER let ANY two bounding boxes overlap each other, and NEVER cover photographs, illustrations, or artwork — keep (xPct, yPct, widthPct, heightPct in 0-100) tightly hugging ONLY the printed text.\n` +
+          `4. Sample the true interior background color directly behind each text block (bgHex — NEVER dark outer borders) and true ink color (colorHex).\n` +
+          `5. Return originalText in clean Unicode and faithful, natural translatedText in ${targetLabel} proportioned cleanly to fit its exact lineCount.`;
+
+      const response = await generateHighEndTranslation(ai, {
+        contents: {
+          parts: [{ inlineData: { mimeType, data } }, { text: prompt }],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedSourceLanguage: { type: Type.STRING },
+              blocks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    originalText: { type: Type.STRING },
+                    translatedText: { type: Type.STRING },
+                    xPct: { type: Type.NUMBER },
+                    yPct: { type: Type.NUMBER },
+                    widthPct: { type: Type.NUMBER },
+                    heightPct: { type: Type.NUMBER },
+                    lineCount: { type: Type.INTEGER },
+                    fontSizePt: { type: Type.NUMBER },
+                    colorHex: { type: Type.STRING },
+                    bgHex: { type: Type.STRING },
+                    fontFamily: { type: Type.STRING },
+                    bold: { type: Type.BOOLEAN },
+                    italic: { type: Type.BOOLEAN },
+                    align: { type: Type.STRING },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const parsed = parseJsonSafe<{
+        detectedSourceLanguage?: string;
+        blocks?: unknown[];
+      }>(response.text, { blocks: [] });
+
+      res.json({
+        detectedSourceLanguage: parsed.detectedSourceLanguage || '',
+        blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
+      });
+    } catch (error) {
+      sendApiError(res, error, 'Visual page translation failed.');
+    }
+  });
+
+  // High-End Gemini 4 HIGH Vision: Zero-Drift Anchored Semantic Page Section & Sentence Analyzer
+  // Mode 1 (nativeLines + annotatedGuideBase64 provided): Locks 100% onto REAL PDF line IDs (L0, L1, L2...)
+  //   so selection boxes NEVER drift onto different lines than the text they represent!
+  //   Gemini reads the clean page image, matches each numbered box in Image 2, decides 1-line vs 2-section rows,
+  //   and groups lines into meaningful sentences/paragraphs inside each section!
+  // Mode 2 (pure scanned page, no nativeLines): Detects tight non-overlapping sections & lines visually.
+  app.post('/api/ai/analyze-sections', async (req: Request, res: Response) => {
+    try {
+      const { imageBase64, annotatedGuideBase64, nativeLines, nativeLineHints, languageHint } =
+        req.body as {
+          imageBase64?: string;
+          annotatedGuideBase64?: string;
+          nativeLines?: Array<{
+            id: string;
+            xPct: number;
+            yPct: number;
+            widthPct: number;
+            heightPct: number;
+            fontSizePt?: number;
+            text?: string;
+          }>;
+          nativeLineHints?: Array<{
+            xPct: number;
+            yPct: number;
+            widthPct: number;
+            heightPct: number;
+            fontSizePt?: number;
+            text?: string;
+          }>;
+          languageHint?: string;
+        };
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
+        res.status(400).json({ error: 'imageBase64 is required.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const { mimeType, data } = stripDataUrlPrefix(imageBase64);
+
+      // MODE 1: ZERO-DRIFT SET-OF-MARK ANCHORED SECTION ANALYSIS (Locks 100% to exact PDF line IDs!)
+      if (Array.isArray(nativeLines) && nativeLines.length > 0) {
+        const safeLines = nativeLines.slice(0, 140).map((h) => ({
+          id: String(h.id),
+          xPct: Math.round(Number(h.xPct) * 10) / 10,
+          yPct: Math.round(Number(h.yPct) * 10) / 10,
+          widthPct: Math.round(Number(h.widthPct) * 10) / 10,
+          heightPct: Math.round(Number(h.heightPct) * 10) / 10,
+          fontSizePt: h.fontSizePt ? Math.round(Number(h.fontSizePt) * 10) / 10 : undefined,
+          ...(h.text ? { text: String(h.text).slice(0, 160) } : {}),
+        }));
+
+        const parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> =
+          [{ inlineData: { mimeType, data } }];
+        if (annotatedGuideBase64 && typeof annotatedGuideBase64 === 'string') {
+          const guide = stripDataUrlPrefix(annotatedGuideBase64);
+          parts.push({ inlineData: { mimeType: guide.mimeType, data: guide.data } });
+        }
+
+        const anchoredPrompt =
+          `You are a world-class document layout architect and multilingual semantic OCR engine (fluent in Telugu, Hindi, Tamil, Kannada, Malayalam, Marathi, Bengali, Urdu, English, and all world scripts, including legacy Indian print-press fonts like Anu Script, Shree-Lipi, PageMaker, and Kruti Dev).\n` +
+          (languageHint && languageHint !== 'auto'
+            ? `Expected document language/script hint: ${languageHint}.\n`
+            : '') +
+          `Image 1 is the CLEAN high-resolution page image (use this to read every letter accurately into clean Unicode NFC).\n` +
+          (annotatedGuideBase64
+            ? `Image 2 is the EXACT LINE-ID MAP showing every native PDF line box outlined and labeled with its exact ID (0 = L0, 1 = L1, 2 = L2, ...).\n`
+            : ``) +
+          `\nSTRICT ZERO-DRIFT ANCHORING & SEMANTIC SECTIONING RULES:\n` +
+          `1. EXACT LINE-ID LOCKING: Every line item you emit MUST reference its EXACT "lineId" from NATIVE_LINES JSON below (matching the exact numbered box in Image 2). NEVER put text from one line into a different lineId's box!\n` +
+          `2. READ & UNDERSTAND MEANING FIRST: Read EVERY numbered line in Image 1 into clean Unicode NFC (never PUA garbage). Omit purely decorative Wingdings/bullet specks that carry no words.\n` +
+          `3. DECIDE SINGLE FULL-WIDTH LINE vs. TWO-COLUMN HALF-LINES:\n` +
+          `   - Full-width headlines, sub-headlines, mastheads, full-width editorial credit lines, and full-width footers belong to their OWN full-width section (never merged into a 2-column body below them!).\n` +
+          `   - Left-column lines belong strictly to the Left Column section(s); Right-column lines belong strictly to the Right Column section(s). NEVER mix left-column and right-column lines into the same section!\n` +
+          `   - If a SINGLE native lineId STILL spans across two unrelated sections separated by a big horizontal whitespace gap, emit TWO items referencing that SAME lineId: one in the Left Section with splitHalf="left" (and splitRatio 0.2..0.8 where the whitespace gap is) containing ONLY the left text, and one in the Right Section with splitHalf="right" containing ONLY the right text. Otherwise ALWAYS set splitHalf="full".\n` +
+          `4. SENTENCE & PARAGRAPH COHERENCE (groupIndex):\n` +
+          `   - Inside each section, check which consecutive lines combine to form a COMPLETE MEANINGFUL SENTENCE or prose paragraph! Give all wrapped lines of the SAME paragraph the SAME integer groupIndex (e.g. 0,0,0,0 for a 4-line paragraph, then 1,1,1 for the next 3-line paragraph).\n` +
+          `   - Give standalone 1-line headlines, subheadings, credits, TOC entries, and 1-line table rows DISTINCT groupIndex values (0, 1, 2, 3...) so 1-line items stay strictly 1-line!\n` +
+          `5. Assign EVERY readable lineId to exactly one section (or split left/right across two sections if it straddles a column break). Do NOT skip readable lines!\n\n` +
+          `NATIVE_LINES JSON:\n${JSON.stringify(safeLines)}`;
+
+        parts.push({ text: anchoredPrompt });
+
+        const response = await generateHighEndTranslation(ai, {
+          contents: { parts },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                detectedLanguage: { type: Type.STRING },
+                pageSummary: { type: Type.STRING },
+                sections: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      title: { type: Type.STRING },
+                      type: { type: Type.STRING },
+                      items: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            lineId: { type: Type.STRING },
+                            text: { type: Type.STRING },
+                            groupIndex: { type: Type.INTEGER },
+                            splitHalf: { type: Type.STRING },
+                            splitRatio: { type: Type.NUMBER },
+                            bold: { type: Type.BOOLEAN },
+                            italic: { type: Type.BOOLEAN },
+                            align: { type: Type.STRING },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        const parsed = parseJsonSafe<{
+          detectedLanguage?: string;
+          pageSummary?: string;
+          sections?: unknown[];
+        }>(response.text, { sections: [] });
+
+        res.json({
+          mode: 'anchored',
+          detectedLanguage: parsed.detectedLanguage || '',
+          pageSummary: parsed.pageSummary || '',
+          sections: Array.isArray(parsed.sections) ? parsed.sections : [],
+        });
+        return;
+      }
+
+      // MODE 2: SCANNED / IMAGE-ONLY PAGE (no native PDF lines exist)
+      const safeHints = Array.isArray(nativeLineHints)
+        ? nativeLineHints.slice(0, 110).map((h) => ({
+            xPct: Math.round(Number(h.xPct) * 10) / 10,
+            yPct: Math.round(Number(h.yPct) * 10) / 10,
+            widthPct: Math.round(Number(h.widthPct) * 10) / 10,
+            heightPct: Math.round(Number(h.heightPct) * 10) / 10,
+            fontSizePt: h.fontSizePt ? Math.round(Number(h.fontSizePt) * 10) / 10 : undefined,
+            ...(h.text ? { text: String(h.text).slice(0, 160) } : {}),
+          }))
+        : [];
+
+      const prompt =
+        `You are a world-class document layout architect and multilingual semantic OCR engine.\n` +
+        (languageHint && languageHint !== 'auto'
+          ? `Expected document language/script hint: ${languageHint}.\n`
+          : '') +
+        `Read EVERY printed line on this scanned page into clean Unicode NFC, decide per row whether it is ONE complete full-width line (like a headline/subheadline/footer) OR half-lines of 2 separate columns/sections separated by whitespace, group wrapped lines of the same meaningful sentence/paragraph with the same groupIndex (and standalone 1-line headings with distinct groupIndex), and return tight non-overlapping section outer boxes (xPct, yPct, widthPct, heightPct in 0..100) with ordered lines[] strictly inside each section.\n` +
+        (safeHints.length > 0 ? `HINTS:\n${JSON.stringify(safeHints)}` : '');
+
+      const response = await generateHighEndTranslation(ai, {
+        contents: {
+          parts: [{ inlineData: { mimeType, data } }, { text: prompt }],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedLanguage: { type: Type.STRING },
+              pageSummary: { type: Type.STRING },
+              sections: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    type: { type: Type.STRING },
+                    xPct: { type: Type.NUMBER },
+                    yPct: { type: Type.NUMBER },
+                    widthPct: { type: Type.NUMBER },
+                    heightPct: { type: Type.NUMBER },
+                    lines: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          text: { type: Type.STRING },
+                          xPct: { type: Type.NUMBER },
+                          yPct: { type: Type.NUMBER },
+                          widthPct: { type: Type.NUMBER },
+                          heightPct: { type: Type.NUMBER },
+                          groupIndex: { type: Type.INTEGER },
+                          wasSplitFromRow: { type: Type.BOOLEAN },
+                          fontSizePt: { type: Type.NUMBER },
+                          bold: { type: Type.BOOLEAN },
+                          italic: { type: Type.BOOLEAN },
+                          align: { type: Type.STRING },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const parsed = parseJsonSafe<{
+        detectedLanguage?: string;
+        pageSummary?: string;
+        sections?: unknown[];
+      }>(response.text, { sections: [] });
+
+      res.json({
+        mode: 'visual',
+        detectedLanguage: parsed.detectedLanguage || '',
+        pageSummary: parsed.pageSummary || '',
+        sections: Array.isArray(parsed.sections) ? parsed.sections : [],
+      });
+    } catch (error) {
+      sendApiError(res, error, 'Semantic section analysis failed.');
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     // Serve a clean zero-WebSocket /@vite/client shim (preserving CSS style injection & HMR exports)
     // so the browser never attempts a failing HMR WebSocket handshake in AI Studio's proxy environment.
@@ -897,6 +1683,17 @@ export class ErrorOverlay extends HTMLElement {}
       next();
     });
     const distPath = path.resolve(__dirname, 'dist');
+    const routeHtmlMap: Record<string, string> = {
+      '/editor': 'editor.html',
+      '/scanner': 'scanner.html',
+      '/organize': 'organize.html',
+      '/convert': 'convert.html',
+    };
+    app.get(['/editor', '/scanner', '/organize', '/convert'], (req: Request, res: Response) => {
+      const target = routeHtmlMap[req.path];
+      const targetPath = target ? path.join(distPath, target) : path.join(distPath, 'index.html');
+      res.sendFile(fs.existsSync(targetPath) ? targetPath : path.join(distPath, 'index.html'));
+    });
     app.use(express.static(distPath));
     app.get('/{*splat}', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));

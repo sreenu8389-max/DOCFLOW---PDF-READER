@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  BarChart3,
   BookOpen,
   Camera,
   CloudUpload,
@@ -102,6 +103,9 @@ const DeviceSyncModal = lazy(() =>
 );
 const LegalPage = lazy(() =>
   import('./components/LegalPages').then((m) => ({ default: m.LegalPage })),
+);
+const AdminTrafficModal = lazy(() =>
+  import('./components/AdminTrafficModal').then((m) => ({ default: m.AdminTrafficModal })),
 );
 
 const ToolFallback = () => (
@@ -220,6 +224,7 @@ function DocFlowShell() {
   const [pendingScanFiles, setPendingScanFiles] = useState<File[] | undefined>(undefined);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
   const [showSyncModal, setShowSyncModal] = useState(false);
+  const [showTrafficModal, setShowTrafficModal] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -603,12 +608,23 @@ function DocFlowShell() {
         thumbnailDataUrl: '',
         extractedText: '',
       };
-      try {
-        const { inspectPdfQuick } = await import('./lib/pdfEngine');
-        inspected = await inspectPdfQuick(bytes);
-      } catch (err) {
-        // Fallback: still open the PDF in the viewer even if quick thumbnail/text pre-indexing fails
-        console.warn('[DocFlow] Quick PDF inspection fallback:', err);
+      if (sourceType !== 'upload' || bytes.byteLength > 2048) {
+        try {
+          const { inspectPdfQuick } = await import('./lib/pdfEngine');
+          inspected = await Promise.race([
+            inspectPdfQuick(bytes),
+            new Promise<{ pageCount: number; thumbnailDataUrl: string; extractedText: string }>(
+              (resolve) =>
+                setTimeout(
+                  () => resolve({ pageCount: 1, thumbnailDataUrl: '', extractedText: '' }),
+                  3500,
+                ),
+            ),
+          ]);
+        } catch (err) {
+          // Fallback: still open the PDF in the viewer even if quick thumbnail/text pre-indexing fails
+          console.warn('[DocFlow] Quick PDF inspection fallback:', err);
+        }
       }
       try {
         await idbSavePdfBytes(id, bytes);
@@ -671,10 +687,21 @@ function DocFlowShell() {
 
   const handleUploadFiles = async (fileList: FileList | File[], nativePaths?: string[]) => {
     const files = Array.from(fileList);
-    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
-    const pdfFiles = files.filter(
-      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
-    );
+    const isPdfFile = (f: File) =>
+      f.type === 'application/pdf' ||
+      f.type === 'application/x-pdf' ||
+      f.name.toLowerCase().endsWith('.pdf');
+    const isImageFile = (f: File) =>
+      f.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(f.name);
+
+    const pdfFiles = files.filter(isPdfFile);
+    const imageFiles = files.filter((f) => !isPdfFile(f) && isImageFile(f));
+
+    if (pdfFiles.length === 0 && imageFiles.length === 0 && files.length > 0) {
+      showToast('Please select a PDF (.pdf) or image file (.png, .jpg, .webp).');
+      return;
+    }
 
     if (pdfFiles.length > 0) {
       let openedCount = 0;
@@ -702,7 +729,10 @@ function DocFlowShell() {
         }
       }
       if (openedCount > 0) {
-        showToast(`Opened ${openedCount} PDF${openedCount > 1 ? 's' : ''}`);
+        if (!readerModeRef.current) {
+          navigateSection('viewer');
+        }
+        showToast(`Opened ${openedCount} PDF${openedCount > 1 ? 's' : ''} in View & Edit mode`);
       }
     }
 
@@ -721,8 +751,18 @@ function DocFlowShell() {
       }
       const { createPdfFromScannedCanvases } = await import('./lib/pdfEngine');
       const bytes = await createPdfFromScannedCanvases(dataUrls);
-      await createAndStorePdfDocument(bytes, imageFiles[0].name.replace(/\.[^.]+$/, ''), 'scan');
-      showToast('Converted images to A4 PDF');
+      const created = await createAndStorePdfDocument(
+        bytes,
+        imageFiles[0].name.replace(/\.[^.]+$/, ''),
+        'scan',
+      );
+      setActiveDoc(created);
+      setActiveBytes(bytes);
+      setActiveAnnotations([]);
+      if (!readerModeRef.current) {
+        navigateSection('viewer');
+      }
+      showToast('Converted images to PDF — opened in View & Edit mode');
     }
   };
 
@@ -1316,23 +1356,41 @@ function DocFlowShell() {
     setActiveDoc(created);
     setActiveBytes(bytes);
     setActiveAnnotations([]);
-    showToast(`Imported "${created.title}"`);
+    if (!readerModeRef.current) {
+      navigateSection('viewer');
+    }
+    showToast(`Imported "${created.title}" — opened in View & Edit mode`);
   };
 
   const handleCreateBlankPdf = async () => {
-    const [{ PDFDocument }, { saveAsPdf20 }] = await Promise.all([
-      import('pdf-lib'),
-      import('./lib/pdfEngine'),
-    ]);
-    const title = `Untitled Document ${documents.length + 1}`;
-    const pdf = await PDFDocument.create();
-    pdf.addPage([595.28, 841.89]);
-    const bytes = await saveAsPdf20(pdf, { title });
-    const created = await createAndStorePdfDocument(bytes, title, 'upload');
-    setActiveDoc(created);
-    setActiveBytes(bytes);
-    setActiveAnnotations([]);
-    navigateSection('viewer');
+    try {
+      const [{ PDFDocument }, { saveAsPdf20 }] = await Promise.all([
+        import('pdf-lib'),
+        import('./lib/pdfEngine'),
+      ]);
+      const title = `Untitled Document ${documents.length + 1}`;
+      const pdf = await PDFDocument.create();
+      pdf.addPage([595.28, 841.89]);
+      let bytes: Uint8Array;
+      try {
+        bytes = await saveAsPdf20(pdf, { title });
+      } catch {
+        bytes = await pdf.save();
+      }
+      const created = await createAndStorePdfDocument(bytes, title, 'upload');
+      setActiveDoc(created);
+      setActiveBytes(bytes);
+      setActiveAnnotations([]);
+      navigateSection('viewer');
+      showToast(`Created "${title}" — ready to edit`);
+    } catch (err) {
+      console.error('[DocFlow] Failed to create blank PDF:', err);
+      showToast(
+        err instanceof Error
+          ? `Could not create blank PDF: ${err.message}`
+          : 'Could not create blank PDF. Please try again.',
+      );
+    }
   };
 
   const loadDocumentAndOpen = async (
@@ -1409,6 +1467,58 @@ function DocFlowShell() {
     await idbPutDocument(updated);
     if (driveConnected) setHasPendingMetadataSync(true);
     await refreshLocalLibrary();
+    const targetName = folderId
+      ? folders.find((f) => f.id === folderId)?.name || 'folder'
+      : 'MyPDFs';
+    showToast(`Moved "${docItem.title}" to ${targetName}`);
+  };
+
+  const handleShareDoc = async (
+    docItem: DocFlowDocument,
+  ): Promise<'shared' | 'modal'> => {
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (nav && typeof nav.share === 'function') {
+      try {
+        let bytes = await idbGetPdfBytes(docItem.id);
+        const token = getDriveAccessToken();
+        if (!bytes && token && isOnline && docItem.driveFileId) {
+          const downloaded = await downloadDocumentBlobFromDrive(token, docItem);
+          if (downloaded) {
+            bytes = downloaded.bytes;
+          }
+        }
+        if (bytes) {
+          const fileName = docItem.title.toLowerCase().endsWith('.pdf')
+            ? docItem.title
+            : `${docItem.title}.pdf`;
+          const pdfBlob = new Blob([bytes.slice()], { type: 'application/pdf' });
+          const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+          if (typeof nav.canShare === 'function' && nav.canShare({ files: [pdfFile] })) {
+            await nav.share({
+              title: docItem.title,
+              text: `Shared from 123PDFWORLD: ${fileName}`,
+              files: [pdfFile],
+            });
+            showToast(`Shared "${docItem.title}"`);
+            return 'shared';
+          }
+        }
+        if (docItem.driveWebViewLink) {
+          await nav.share({
+            title: docItem.title,
+            text: `View "${docItem.title}"`,
+            url: docItem.driveWebViewLink,
+          });
+          showToast(`Shared link for "${docItem.title}"`);
+          return 'shared';
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return 'shared';
+        }
+      }
+    }
+    return 'modal';
   };
 
   // MANDATORY explicit confirmation before deleting a PDF from Google Drive
@@ -2147,12 +2257,11 @@ function DocFlowShell() {
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900">
-      {/* Hidden global Ctrl+O file picker */}
+      {/* Hidden global Ctrl+O file picker — omit image/* accept so Android/OEM browsers show Folders & Documents instead of Gallery only */}
       <input
         ref={globalOpenInputRef}
         type="file"
         multiple
-        accept="application/pdf,image/*"
         aria-label="Open PDF or image files"
         onChange={(e) => {
           if (e.target.files?.length) {
@@ -2225,6 +2334,17 @@ function DocFlowShell() {
             Reader
           </button>
           <DownloadReaderButton variant="header" />
+          {isOwner && !readerMode && (
+            <button
+              type="button"
+              onClick={() => setShowTrafficModal(true)}
+              title="Private Visitor Traffic (Admin Only)"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Traffic</span>
+            </button>
+          )}
           {!authReady ? (
             <span className="text-xs font-medium text-slate-500">Loading...</span>
           ) : user && driveConnected ? (
@@ -2490,6 +2610,7 @@ function DocFlowShell() {
               onOpenInTool={(docItem, target) => loadDocumentAndOpen(docItem, target)}
               onToggleStar={handleToggleStar}
               onMoveToFolder={handleMoveToFolder}
+              onShareDocument={handleShareDoc}
               onDeleteDocument={handleDeleteDoc}
               onDownloadDocument={handleDownloadDoc}
               onCreateFolder={handleCreateFolder}
@@ -2638,6 +2759,16 @@ function DocFlowShell() {
             onSignIn={() => void executeGoogleDriveSignIn(false)}
             onSyncNow={handleSyncNow}
             onRemoveDevice={handleRemoveDevice}
+          />
+        </Suspense>
+      )}
+
+      {isOwner && showTrafficModal && (
+        <Suspense fallback={null}>
+          <AdminTrafficModal
+            open={showTrafficModal}
+            onClose={() => setShowTrafficModal(false)}
+            accountEmail={user?.email || null}
           />
         </Suspense>
       )}

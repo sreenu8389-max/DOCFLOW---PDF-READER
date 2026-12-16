@@ -12,6 +12,8 @@ CHROME WEB STORE UPLOAD MAPPING:
 
 GOOGLE WORKSPACE MARKETPLACE UPLOAD MAPPING:
 - Application Icon 32x32         -> workspace-icon-32x32.png
+- Universal Nav Icon 48x48       -> workspace-icon-48x48.png
+- Universal Nav Icon 96x96       -> workspace-icon-96x96.png
 - Application Icon 128x128       -> store-icon-128x128.png
 - Application Card Banner 220x140-> workspace-card-banner-220x140.png
 - Screenshots (1280 x 800)       -> screenshot-1..3-*-1280x800.png

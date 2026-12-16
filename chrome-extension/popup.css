@@ -4,30 +4,52 @@
 
 body {
   margin: 0;
-  width: 320px;
+  width: 340px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background: #f8fafc;
   color: #0f172a;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .header {
   background: #0f172a;
   color: #ffffff;
   padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .logo {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   background: #ffffff;
   padding: 2px;
+  flex-shrink: 0;
+}
+
+.brand-text {
+  min-width: 0;
 }
 
 .header h1 {
@@ -35,12 +57,26 @@ body {
   font-size: 14px;
   font-weight: 800;
   letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .header p {
   margin: 2px 0 0;
   font-size: 11px;
   color: #94a3b8;
+}
+
+.offline-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+  flex-shrink: 0;
 }
 
 .content {
@@ -51,10 +87,10 @@ body {
 }
 
 .hidden {
-  display: none;
+  display: none !important;
 }
 
-.primary-cta {
+.current-pdf-cta {
   width: 100%;
   border: none;
   border-radius: 10px;
@@ -65,44 +101,99 @@ body {
   font-weight: 700;
   cursor: pointer;
   text-align: center;
+  transition: background 0.12s;
 }
 
-.primary-cta:hover {
+.current-pdf-cta:hover {
   background: #047857;
 }
 
-.tool-grid {
+.primary-cta {
+  width: 100%;
+  border: none;
+  border-radius: 10px;
+  padding: 11px 14px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+  transition: background 0.12s;
+}
+
+.primary-cta:hover {
+  background: #1d4ed8;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 14px 12px;
+  border: 1.5px dashed #94a3b8;
+  border-radius: 11px;
+  background: #ffffff;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.dropzone:hover,
+.dropzone.dragging {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.dropzone-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.dropzone-sub {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.status-msg {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.feature-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
 
-.tool-btn {
+.feature-card {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 10px;
+  gap: 2px;
+  padding: 9px 10px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   background: #ffffff;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
 }
 
-.tool-btn:hover {
-  border-color: #2563eb;
-  background: #eff6ff;
-}
-
-.tool-title {
-  font-size: 12px;
+.feature-title {
+  font-size: 11.5px;
   font-weight: 700;
   color: #0f172a;
 }
 
-.tool-sub {
+.feature-sub {
   font-size: 10.5px;
   line-height: 1.3;
   color: #64748b;
@@ -115,9 +206,10 @@ body {
   padding: 9px 12px;
   background: #ffffff;
   color: #1e293b;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
 }
 
 .secondary-btn:hover {

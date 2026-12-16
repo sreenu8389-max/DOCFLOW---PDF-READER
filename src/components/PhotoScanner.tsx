@@ -756,32 +756,54 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     try {
       const imgUrl = activePage.flattenedDataUrl || activePage.rawDataUrl;
       if (useGoogleAi && token) {
-        const res = await runGoogleAccountImageOcr(
-          token,
-          imgUrl,
-          ocrLang,
-          `${docTitle || 'Scan'} - ${activePage.name}`,
-        );
-        setPages((prev) =>
-          prev.map((p) =>
-            p.id === activePage.id
-              ? {
-                  ...p,
-                  extractedText: res.text,
-                  googleDocId: res.googleDocId,
-                  googleDocUrl: res.googleDocUrl,
-                }
-              : p,
-          ),
-        );
-        const langs = detectDocumentLanguages(res.text);
-        const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'Auto';
-        setStatusMsg(
-          res.text
-            ? `Extracted via your Google Account AI (${langSummary})`
-            : 'No readable text detected in this scan',
-        );
-        setTimeout(() => setStatusMsg(''), 3500);
+        try {
+          const res = await runGoogleAccountImageOcr(
+            token,
+            imgUrl,
+            ocrLang,
+            `${docTitle || 'Scan'} - ${activePage.name}`,
+          );
+          setPages((prev) =>
+            prev.map((p) =>
+              p.id === activePage.id
+                ? {
+                    ...p,
+                    extractedText: res.text,
+                    googleDocId: res.googleDocId,
+                    googleDocUrl: res.googleDocUrl,
+                  }
+                : p,
+            ),
+          );
+          const langs = detectDocumentLanguages(res.text);
+          const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'Auto';
+          setStatusMsg(
+            res.text
+              ? `Extracted via your Google Account AI (${langSummary})`
+              : 'No readable text detected in this scan',
+          );
+          setTimeout(() => setStatusMsg(''), 3500);
+        } catch (googleErr) {
+          if (googleErr instanceof Error && googleErr.name === 'DriveAuthError') {
+            throw googleErr;
+          }
+          setStatusMsg('Google Drive OCR returned a temporary error; falling back to local OCR...');
+          const fallbackText = await ocrImageDataUrl(imgUrl, ocrLang, {
+            preferOnlineAi: isOnline,
+            title: `${docTitle || 'Scan'} - ${activePage.name}`,
+          });
+          setPages((prev) =>
+            prev.map((p) => (p.id === activePage.id ? { ...p, extractedText: fallbackText } : p)),
+          );
+          const langs = detectDocumentLanguages(fallbackText);
+          const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'None detected';
+          setStatusMsg(
+            fallbackText
+              ? `Text extracted via fallback OCR (${langSummary})`
+              : 'No readable text detected in this scan',
+          );
+          setTimeout(() => setStatusMsg(''), 3500);
+        }
       } else {
         const text = await ocrImageDataUrl(imgUrl, ocrLang, {
           preferOnlineAi: isOnline,

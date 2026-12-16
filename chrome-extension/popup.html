@@ -3,49 +3,59 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>123PDFWORLD</title>
+    <title>123PDFWORLD Offline PDF Reader</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header class="header">
       <div class="brand">
         <img src="icons/icon-48.png" alt="123PDFWORLD" class="logo" />
-        <div>
-          <h1>123PDFWORLD</h1>
-          <p>Free A-to-Z PDF Workspace</p>
+        <div class="brand-text">
+          <h1>123PDFWORLD Reader</h1>
+          <p>100% Standalone Offline PDF Reader</p>
         </div>
       </div>
+      <span class="offline-tag">Offline</span>
     </header>
 
     <main class="content">
-      <button id="open-current-pdf" class="primary-cta hidden" type="button">
-        Open / Edit Current PDF in 123PDFWORLD
+      <button id="open-current-pdf" class="current-pdf-cta hidden" type="button">
+        Open Current Tab PDF in Offline Reader
       </button>
 
-      <div class="tool-grid">
-        <button class="tool-btn" data-url="https://123pdfworld.com/editor" type="button">
-          <span class="tool-title">PDF Editor &amp; Sign</span>
-          <span class="tool-sub">Edit text, highlight, eSign &amp; DSC</span>
-        </button>
+      <button id="launch-reader" class="primary-cta" type="button">
+        Launch Standalone Offline Reader
+      </button>
 
-        <button class="tool-btn" data-url="https://123pdfworld.com/scanner" type="button">
-          <span class="tool-title">Scanner &amp; Camera</span>
-          <span class="tool-sub">Scan paper or photos to A4 PDF</span>
-        </button>
+      <label id="dropzone" class="dropzone" for="local-pdf-input">
+        <input id="local-pdf-input" type="file" accept=".pdf,application/pdf" multiple class="sr-only" />
+        <span class="dropzone-title">Open or Drop Local PDF File</span>
+        <span class="dropzone-sub">Runs 100% locally in Chrome &mdash; zero cloud upload</span>
+      </label>
 
-        <button class="tool-btn" data-url="https://123pdfworld.com/organize" type="button">
-          <span class="tool-title">Organize &amp; Compress</span>
-          <span class="tool-sub">Merge, split, rotate &amp; shrink PDFs</span>
-        </button>
+      <p id="status-msg" class="status-msg hidden" role="status"></p>
 
-        <button class="tool-btn" data-url="https://123pdfworld.com/convert" type="button">
-          <span class="tool-title">OCR &amp; Convert</span>
-          <span class="tool-sub">Word, Excel, PPT &amp; High-Res Images</span>
-        </button>
-      </div>
+      <section class="feature-grid" aria-label="Built-in Offline Features">
+        <div class="feature-card">
+          <span class="feature-title">500% HiDPI &amp; Edit</span>
+          <span class="feature-sub">Crisp view, in-place text edit &amp; highlights</span>
+        </div>
+        <div class="feature-card">
+          <span class="feature-title">Offline OCR &amp; Voice</span>
+          <span class="feature-sub">English + 22 Indian languages locally</span>
+        </div>
+        <div class="feature-card">
+          <span class="feature-title">128-bit PDF Lock</span>
+          <span class="feature-sub">Password protect &amp; set permissions</span>
+        </div>
+        <div class="feature-card">
+          <span class="feature-title">eSign &amp; .P12 Sign</span>
+          <span class="feature-sub">Draw signatures &amp; digital certificates</span>
+        </div>
+      </section>
 
-      <button class="secondary-btn" data-url="https://123pdfworld.com/?mode=reader" type="button">
-        Launch Offline PDF Reader Mode
+      <button id="open-online-studio" class="secondary-btn" type="button">
+        Open Online Studio (Merge, Scan &amp; Word/Excel Convert)
       </button>
     </main>
 

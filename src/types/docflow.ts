@@ -7,6 +7,7 @@ export type ReadingTint = 'paper' | 'sepia' | 'night';
 export type EditorTool =
   | 'select'
   | 'editText'
+  | 'translate'
   | 'addText'
   | 'whiteout'
   | 'redact'
@@ -53,6 +54,7 @@ export interface PdfAnnotation {
   fontSize?: number; // in PDF points (at 100% zoom)
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
   color?: string;
   bgColor?: string;
   shapeType?: ShapeType;
@@ -74,6 +76,7 @@ export interface PdfAnnotation {
   origFontSize?: number;
   origBold?: boolean;
   origItalic?: boolean;
+  origUnderline?: boolean;
   origColor?: string;
   updatedAtMs: number;
 }
@@ -97,6 +100,17 @@ export interface DetectedTextRegion {
   fontFamily: 'Helvetica' | 'Times' | 'Courier';
   bold: boolean;
   italic: boolean;
+  underline?: boolean;
+}
+
+export interface DetectedImageRegion {
+  id: string;
+  pageNumber: number;
+  x: number; // 0..1 left
+  y: number; // 0..1 top
+  width: number; // 0..1 width
+  height: number; // 0..1 height
+  bgHex: string; // sampled surrounding background color for seamless replace/delete
 }
 
 export interface DocFlowFolder {

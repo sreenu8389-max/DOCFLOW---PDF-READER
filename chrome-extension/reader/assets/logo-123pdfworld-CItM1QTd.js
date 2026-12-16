@@ -1,0 +1,1 @@
+var e=new URL(`logo-123pdfworld-DLEnzsrw.png`,import.meta.url).href;export{e as t};

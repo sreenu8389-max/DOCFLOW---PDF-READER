@@ -14,5 +14,8 @@ export const dirtyDozenCases = [
   { id: 9, name: 'Path ID poisoning (>128 chars or invalid chars)', expected: 'PERMISSION_DENIED' },
   { id: 10, name: 'String length overflow on folder name', expected: 'PERMISSION_DENIED' },
   { id: 11, name: 'Orphaned annotation write without parent document', expected: 'PERMISSION_DENIED' },
-  { id: 12, name: 'Cross-user PII read on users/{userId}', expected: 'PERMISSION_DENIED' }
+  { id: 12, name: 'Cross-user PII read on users/{userId}', expected: 'PERMISSION_DENIED' },
+  { id: 13, name: 'Non-admin or unverified read on site_traffic_daily', expected: 'PERMISSION_DENIED' },
+  { id: 14, name: 'Traffic counter inflation (+100) or decrement on site_traffic_daily', expected: 'PERMISSION_DENIED' },
+  { id: 15, name: 'Invalid dateKey ID or shadow field on site_traffic_daily', expected: 'PERMISSION_DENIED' }
 ];
