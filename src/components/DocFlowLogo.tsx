@@ -4,25 +4,51 @@ import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 interface DocFlowLogoProps {
   size?: 'sm' | 'md' | 'lg';
   showWordmark?: boolean;
-  tone?: 'light' | 'dark';
+  tone?: 'light' | 'dark' | 'auto';
 }
 
 export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
   size = 'md',
   showWordmark = true,
-  tone = 'light',
+  tone = 'auto',
 }) => {
   const iconBox =
     size === 'sm' ? 'w-8 h-8 rounded-lg' : size === 'lg' ? 'w-12 h-12 rounded-xl' : 'w-9 h-9 rounded-xl';
   const textSize =
     size === 'sm' ? 'text-base' : size === 'lg' ? 'text-2xl' : 'text-lg sm:text-xl';
 
+  const boxTone =
+    tone === 'dark'
+      ? 'bg-white/95 ring-1 ring-white/20'
+      : tone === 'light'
+        ? 'bg-white ring-1 ring-slate-200/90'
+        : 'bg-white ring-1 ring-slate-200/90 dark:bg-white/95 dark:ring-white/20';
+
+  const wordmarkTone =
+    tone === 'dark'
+      ? 'text-white'
+      : tone === 'light'
+        ? 'text-slate-900'
+        : 'text-slate-900 dark:text-white';
+
+  const redTone =
+    tone === 'dark'
+      ? 'text-[#f43f5e]'
+      : tone === 'light'
+        ? 'text-red-600'
+        : 'text-red-600 dark:text-[#f43f5e]';
+
+  const blueTone =
+    tone === 'dark'
+      ? 'text-[#38bdf8]'
+      : tone === 'light'
+        ? 'text-blue-600'
+        : 'text-blue-600 dark:text-[#38bdf8]';
+
   return (
     <span className="inline-flex items-center gap-2.5 shrink-0 select-none">
       <span
-        className={`${iconBox} shrink-0 bg-white p-0.5 overflow-hidden flex items-center justify-center shadow-xs ${
-          tone === 'dark' ? 'ring-1 ring-white/25' : 'ring-1 ring-slate-200/90'
-        }`}
+        className={`${iconBox} shrink-0 p-0.5 overflow-hidden flex items-center justify-center shadow-xs ${boxTone}`}
       >
         <img
           src={logo123PdfWorld}
@@ -34,12 +60,10 @@ export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
 
       {showWordmark && (
         <span
-          className={`font-display font-extrabold tracking-tight whitespace-nowrap ${textSize} ${
-            tone === 'dark' ? 'text-white' : 'text-slate-900'
-          }`}
+          className={`font-display font-extrabold tracking-[-0.03em] whitespace-nowrap ${textSize} ${wordmarkTone}`}
         >
-          <span className={tone === 'dark' ? 'text-red-400' : 'text-red-600'}>123PDF</span>
-          <span className={tone === 'dark' ? 'text-sky-400' : 'text-blue-600'}>WORLD</span>
+          <span className={redTone}>123PDF</span>
+          <span className={blueTone}>WORLD</span>
         </span>
       )}
     </span>

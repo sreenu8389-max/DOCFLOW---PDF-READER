@@ -12,12 +12,14 @@ Most PDF operations run locally in the browser via WebAssembly with offline PWA 
 - [Organize, Merge, Split & Compress PDFs](https://123pdfworld.com/organize): Merge multiple PDFs, split page ranges, drag to reorder or rotate pages, apply 128-bit password protection, and compress file sizes locally.
 - [Multilingual OCR & Office Converter](https://123pdfworld.com/convert): Offline and Google Account OCR across English, Indian languages (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Urdu), and world languages, with layout-preserving conversion to Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and PNG/JPG/WebP/SVG images.
 
-## Legal & Policies
+## Company, Support & Policies
 
-- [Privacy Policy](https://123pdfworld.com/privacy): Data protection disclosure for 123PDFWORLD and JiggyBoard, covering local browser processing, Google Drive API Limited Use compliance, retention, and deletion.
+- [About VIKSHIT BHARAT TECHNOLOGIES](https://123pdfworld.com/about): Developer profile, company background, product lineup, and official contact details for VIKSHIT BHARAT TECHNOLOGIES.
+- [Support & Help Center](https://123pdfworld.com/support): Customer support, Google Drive™ integration guide, troubleshooting FAQs, and direct email support.
+- [Privacy Policy](https://123pdfworld.com/privacy): Data protection disclosure for 123PDFWORLD and JiggyBoard, covering local browser processing, Google Drive™ API Limited Use compliance, retention, and deletion.
 - [Terms & Conditions](https://123pdfworld.com/terms): Usage terms covering document ownership, local processing, electronic signatures, and governing law.
 
 ## Optional
 
 - [XML Sitemap](https://123pdfworld.com/sitemap.xml): Canonical list of all public pages on 123pdfworld.com.
-- [Contact](mailto:ceo@123pdfworld.com): Operator support and privacy inquiries for 123pdfworld.com.
+- [Contact](mailto:ceo@123pdfworld.com): Operator support and privacy inquiries for VIKSHIT BHARAT TECHNOLOGIES (123pdfworld.com).

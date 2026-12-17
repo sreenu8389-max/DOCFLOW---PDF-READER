@@ -5,6 +5,7 @@ import {
   BookOpen,
   Camera,
   CloudUpload,
+  Download,
   ExternalLink,
   FileCheck2,
   FolderOpen,
@@ -85,6 +86,12 @@ import { StandaloneReaderHome } from './components/StandaloneReaderHome';
 import { MobileReaderAppMenu } from './components/MobileReaderAppMenu';
 import { parseSectionRoute, sectionToPath, usePageSeo } from './hooks/usePageSeo';
 import { getDocFlowNative, type NativePdfFilePayload } from './types/docflowNative';
+import { ThemeSelector } from './components/ThemeSelector';
+import {
+  BackgroundTaskFloatingDock,
+  BackgroundTaskHeaderButton,
+} from './components/BackgroundTaskDock';
+import { registerTaskNavigator } from './lib/backgroundTasks';
 
 const PdfViewerEditor = lazy(() =>
   import('./components/PdfViewerEditor').then((m) => ({ default: m.PdfViewerEditor })),
@@ -107,11 +114,14 @@ const LegalPage = lazy(() =>
 const AdminTrafficModal = lazy(() =>
   import('./components/AdminTrafficModal').then((m) => ({ default: m.AdminTrafficModal })),
 );
+const DownloadsPage = lazy(() =>
+  import('./components/DownloadsPage').then((m) => ({ default: m.DownloadsPage })),
+);
 
 const ToolFallback = () => (
-  <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 bg-slate-50">
-    <div className="w-9 h-9 rounded-full border-2 border-blue-200 border-t-blue-600 animate-spin" />
-    <span className="text-xs font-medium text-slate-600">
+  <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 bg-slate-50 dark:bg-[#0b1120]">
+    <div className="w-9 h-9 rounded-full border-2 border-blue-200 dark:border-blue-900 border-t-blue-600 animate-spin" />
+    <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
       Loading PDF workspace tool...
     </span>
   </div>
@@ -129,9 +139,11 @@ interface PendingConfirm {
 }
 
 function parseLegalRoute(pathname: string): LegalPageKind | null {
-  const p = pathname.replace(/\/+$/, '');
+  const p = pathname.replace(/\/+$/, '').toLowerCase();
   if (p === '/privacy-policy' || p === '/privacy') return 'privacy-policy';
   if (p === '/terms-and-conditions' || p === '/terms') return 'terms-and-conditions';
+  if (p === '/support' || p === '/help') return 'support';
+  if (p === '/about' || p === '/developer') return 'about';
   return null;
 }
 
@@ -199,6 +211,21 @@ function DocFlowShell() {
     if (typeof window === 'undefined') return 'library';
     return parseSectionRoute(window.location.pathname);
   });
+  // Keep visited tool tabs mounted so OCR, conversions, compression & scans continue running in background when switching tabs
+  const [visitedSections, setVisitedSections] = useState<Record<WorkspaceSection, boolean>>(() => {
+    const initial: WorkspaceSection =
+      typeof window === 'undefined' ? 'library' : parseSectionRoute(window.location.pathname);
+    return {
+      library: true,
+      viewer: initial === 'viewer',
+      scanner: initial === 'scanner',
+      organizer: initial === 'organizer',
+      'ai-studio': initial === 'ai-studio',
+      downloads: initial === 'downloads',
+    };
+  });
+  const [globalDragActive, setGlobalDragActive] = useState(false);
+  const globalDragDepthRef = useRef(0);
   const [user, setUser] = useState<User | null>(null);
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -226,11 +253,12 @@ function DocFlowShell() {
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showTrafficModal, setShowTrafficModal] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined') return true;
     try {
-      return window.localStorage.getItem('docflow-sidebar-collapsed') === '1';
+      const stored = window.localStorage.getItem('docflow-sidebar-collapsed');
+      return stored === null ? true : stored === '1';
     } catch {
-      return false;
+      return true;
     }
   });
   const toggleSidebarCollapsed = useCallback(() => {
@@ -267,6 +295,7 @@ function DocFlowShell() {
     setLegalPage(null);
     setReaderMode(false);
     setSection(nextSection);
+    setVisitedSections((prev) => (prev[nextSection] ? prev : { ...prev, [nextSection]: true }));
     if (typeof window !== 'undefined') {
       const nextPath = sectionToPath(nextSection);
       if (window.location.pathname !== nextPath || window.location.search) {
@@ -274,6 +303,15 @@ function DocFlowShell() {
       }
     }
   }, []);
+
+  useEffect(() => {
+    setVisitedSections((prev) => (prev[section] ? prev : { ...prev, [section]: true }));
+  }, [section]);
+
+  useEffect(() => {
+    registerTaskNavigator(navigateSection);
+    return () => registerTaskNavigator(null);
+  }, [navigateSection]);
 
   const enterReaderMode = useCallback(() => {
     setLegalPage(null);
@@ -318,7 +356,11 @@ function DocFlowShell() {
           ? '/privacy'
           : target === 'terms-and-conditions'
             ? '/terms'
-            : sectionToPath(section);
+            : target === 'support'
+              ? '/support'
+              : target === 'about'
+                ? '/about'
+                : sectionToPath(section);
       if (window.location.pathname !== nextUrl) {
         window.history.pushState({}, '', nextUrl);
       }
@@ -1845,41 +1887,46 @@ function DocFlowShell() {
       id: 'library',
       label: 'Library',
       icon: FolderOpen,
-      iconBg: 'bg-blue-100 text-blue-600',
-      iconColor: 'text-blue-600',
-      activeClass: 'bg-blue-50 text-blue-700 border-blue-200 shadow-xs',
+      iconBg: 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400',
+      iconColor: 'text-blue-600 dark:text-[#60a5fa]',
+      activeClass:
+        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'viewer',
       label: 'Viewer & Editor',
       icon: BookOpen,
-      iconBg: 'bg-indigo-100 text-indigo-600',
-      iconColor: 'text-indigo-600',
-      activeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 shadow-xs',
+      iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400',
+      iconColor: 'text-indigo-600 dark:text-[#818cf8]',
+      activeClass:
+        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'scanner',
       label: 'Scanner',
       icon: Camera,
-      iconBg: 'bg-emerald-100 text-emerald-600',
-      iconColor: 'text-emerald-600',
-      activeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs',
+      iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400',
+      iconColor: 'text-emerald-600 dark:text-[#34d399]',
+      activeClass:
+        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'organizer',
       label: 'Organize',
       icon: Layers,
-      iconBg: 'bg-rose-100 text-rose-600',
-      iconColor: 'text-rose-600',
-      activeClass: 'bg-rose-50 text-rose-700 border-rose-200 shadow-xs',
+      iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400',
+      iconColor: 'text-rose-600 dark:text-[#fb7185]',
+      activeClass:
+        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'ai-studio',
       label: 'OCR & Convert',
       icon: Sparkles,
-      iconBg: 'bg-amber-100 text-amber-600',
-      iconColor: 'text-amber-600',
-      activeClass: 'bg-amber-50 text-amber-800 border-amber-200 shadow-xs',
+      iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400',
+      iconColor: 'text-amber-600 dark:text-[#fbbf24]',
+      activeClass:
+        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
   ];
 
@@ -1974,7 +2021,10 @@ function DocFlowShell() {
               <span className="hidden sm:inline">Open PDF</span>
             </button>
 
-            <DownloadReaderButton variant="header" />
+            <DownloadReaderButton
+              variant="header"
+              onOpenDownloadsPage={() => navigateSection('downloads')}
+            />
 
             <button
               type="button"
@@ -2278,7 +2328,38 @@ function DocFlowShell() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900">
+    <div
+      className="h-screen w-screen overflow-hidden flex flex-col bg-[#f8fafc] text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] relative"
+      onDragEnter={(e) => {
+        if (section === 'library') return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          globalDragDepthRef.current += 1;
+          setGlobalDragActive(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (section === 'library') return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDragLeave={(e) => {
+        if (section === 'library') return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          globalDragDepthRef.current = Math.max(0, globalDragDepthRef.current - 1);
+          if (globalDragDepthRef.current === 0) setGlobalDragActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (section === 'library') return;
+        globalDragDepthRef.current = 0;
+        setGlobalDragActive(false);
+        if (e.dataTransfer?.files?.length) {
+          e.preventDefault();
+          void handleUploadFiles(e.dataTransfer.files);
+        }
+      }}
+    >
       {/* Hidden global Ctrl+O file picker — omit image/* accept so Android/OEM browsers show Folders & Documents instead of Gallery only */}
       <input
         ref={globalOpenInputRef}
@@ -2294,19 +2375,32 @@ function DocFlowShell() {
         className="hidden"
       />
 
-      {/* Top Header (auto-collapsed while reading aloud so the document fills the viewport) */}
+      {globalDragActive && (
+        <div className="fixed inset-0 z-50 bg-blue-600/15 dark:bg-blue-950/60 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+          <div className="rounded-3xl bg-white dark:bg-[#111c34] border-2 border-dashed border-blue-500 px-10 py-8 text-center shadow-2xl">
+            <p className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+              Drop PDF or Image anywhere to open
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Processed privately in your browser — zero server uploads
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Top Header (Light default + Dark glass header; auto-collapsed while reading aloud) */}
       <header
         className={`${
           section === 'viewer' && isReadingAloudActive ? 'hidden' : 'flex'
-        } h-[68px] bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 items-center justify-between gap-4 shrink-0 z-30 shadow-2xs`}
+        } h-[72px] bg-white/88 dark:bg-[#0b1120]/85 backdrop-blur-xl border-b border-slate-200/90 dark:border-white/[0.08] px-4 sm:px-6 lg:px-8 items-center justify-between gap-3 shrink-0 z-30`}
       >
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors"
+            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] dark:hover:border-white/[0.08] transition-colors"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -2319,11 +2413,14 @@ function DocFlowShell() {
             onClick={() => navigateSection('library')}
             className="flex items-center whitespace-nowrap shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
-            <DocFlowLogo size="md" />
+            <DocFlowLogo size="md" tone="auto" />
           </button>
         </div>
 
-        <nav aria-label="Primary PDF Tools" className="hidden md:flex items-center gap-1.5 lg:gap-2">
+        <nav
+          aria-label="Primary PDF Tools"
+          className="hidden md:flex items-center gap-1.5 bg-slate-100/90 dark:bg-white/[0.03] p-1.5 rounded-[14px] border border-slate-200/80 dark:border-white/[0.08]"
+        >
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -2332,50 +2429,72 @@ function DocFlowShell() {
                 key={item.id}
                 type="button"
                 onClick={() => navigateSection(item.id)}
-                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
                   active
                     ? item.activeClass
-                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.04]'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
+                <Icon
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    active ? 'text-blue-600 dark:text-white' : item.iconColor
+                  }`}
+                />
                 {item.label}
               </button>
             );
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <BackgroundTaskHeaderButton
+            onNavigateSection={navigateSection}
+            onShowToast={showToast}
+          />
+          <ThemeSelector />
           <button
             type="button"
             onClick={enterReaderMode}
             title="Switch to Standalone Offline PDF Reader mode (View, Highlight, Lock, eSign & Certificate Sign)"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-[10px] transition-colors whitespace-nowrap shrink-0"
           >
-            <BookOpen className="w-3.5 h-3.5 text-blue-600" />
-            Reader
+            <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-[#38bdf8]" />
+            <span className="hidden xl:inline">Reader</span>
           </button>
-          <DownloadReaderButton variant="header" />
+          <button
+            type="button"
+            onClick={() => navigateSection('downloads')}
+            title="Download Offline PDF Readers & Mobile App"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-bold transition-all whitespace-nowrap shrink-0 border ${
+              section === 'downloads'
+                ? 'bg-blue-700 text-white border-blue-500 shadow-[0_0_20px_rgba(37,99,235,0.45)]'
+                : 'bg-gradient-to-br from-blue-600 to-blue-700 text-white border-white/20 hover:from-blue-500 hover:to-blue-700 shadow-[0_0_20px_rgba(37,99,235,0.35)]'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Downloads</span>
+            <span className="sm:hidden">Apps</span>
+          </button>
           {isOwner && !readerMode && (
             <button
               type="button"
               onClick={() => setShowTrafficModal(true)}
               title="Private Visitor Traffic (Admin Only)"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-[10px] transition-colors whitespace-nowrap shrink-0"
             >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Traffic</span>
+              <BarChart3 className="w-3.5 h-3.5 text-blue-600 dark:text-[#38bdf8]" />
+              <span className="hidden xl:inline">Traffic</span>
             </button>
           )}
           {!authReady ? (
-            <span className="text-xs font-medium text-slate-500">Loading...</span>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Loading...</span>
           ) : user && driveConnected ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowSyncModal(true)}
                 title="Google Drive & Android Sync"
-                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 transition-colors"
+                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] bg-white border border-slate-200 hover:border-blue-400 hover:bg-slate-50 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors"
               >
                 {user.photoURL ? (
                   <img
@@ -2384,22 +2503,22 @@ function DocFlowShell() {
                     width={24}
                     height={24}
                     referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full border border-slate-200 object-cover"
+                    className="w-6 h-6 rounded-full border border-slate-200 dark:border-white/15 object-cover"
                   />
                 ) : (
                   <GoogleDriveLogo className="w-4 h-4" />
                 )}
-                <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[140px] truncate">
+                <span className="hidden xl:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[130px] truncate">
                   {user.displayName || user.email}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-white/20 dark:hover:bg-white/[0.09] transition-colors whitespace-nowrap shrink-0"
               >
-                <LogOut className="w-3.5 h-3.5 text-slate-500" />
-                Sign out
+                <LogOut className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                <span className="hidden sm:inline">Sign out</span>
               </button>
             </div>
           ) : (
@@ -2408,6 +2527,7 @@ function DocFlowShell() {
                 onClick={handleOpenDriveConnect}
                 disabled={signingIn || restoringDrive}
                 compact
+                tone="auto"
                 icon="drive"
                 label={
                   signingIn
@@ -2424,7 +2544,7 @@ function DocFlowShell() {
                   type="button"
                   onClick={handleSignOut}
                   title="Sign out"
-                  className="p-2 rounded-xl text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-100 transition-colors"
+                  className="p-2 rounded-[10px] text-slate-500 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 dark:text-slate-400 dark:hover:text-white dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:bg-white/[0.09] transition-colors"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -2437,139 +2557,216 @@ function DocFlowShell() {
       {/* Body: Collapsible Desktop Left Rail + Main Viewport */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <aside
-          className={`hidden lg:flex bg-white border-r border-slate-200 flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
-            sidebarCollapsed ? 'w-[68px] p-2.5' : 'w-[252px] xl:w-[268px] p-5 xl:p-6'
+          className={`hidden lg:flex bg-white/90 dark:bg-[#0b1120]/75 border-r border-slate-200/90 dark:border-white/[0.08] flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
+            sidebarCollapsed ? 'w-[80px] py-5 px-3.5 items-center' : 'w-[252px] xl:w-[264px] p-5'
           }`}
         >
-          <div className="flex flex-col gap-1.5">
-            <div
-              className={`flex items-center ${
-                sidebarCollapsed ? 'justify-center mb-2' : 'justify-between px-2 mb-1.5'
-              }`}
-            >
-              {!sidebarCollapsed && (
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+          <div className={`flex flex-col ${sidebarCollapsed ? 'items-center gap-3.5 w-full' : 'gap-1.5 w-full'}`}>
+            {!sidebarCollapsed && (
+              <div className="flex items-center justify-between px-2 mb-1.5">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
                   PDF Workspace
                 </span>
-              )}
-              <button
-                type="button"
-                onClick={toggleSidebarCollapsed}
-                title={sidebarCollapsed ? 'Expand side toolbar' : 'Collapse side toolbar'}
-                aria-label={sidebarCollapsed ? 'Expand side toolbar' : 'Collapse side toolbar'}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-              >
-                {sidebarCollapsed ? (
-                  <PanelLeftOpen className="w-4 h-4" />
-                ) : (
+                <button
+                  type="button"
+                  onClick={toggleSidebarCollapsed}
+                  title="Collapse side toolbar"
+                  aria-label="Collapse side toolbar"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors"
+                >
                   <PanelLeftClose className="w-4 h-4" />
-                )}
-              </button>
-            </div>
+                </button>
+              </div>
+            )}
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
-              return (
+              return sidebarCollapsed ? (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => navigateSection(item.id)}
                   title={item.label}
-                  className={`w-full flex items-center ${
-                    sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-3 px-3 py-2.5'
-                  } rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
+                  aria-label={item.label}
+                  className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all ${
+                    active
+                      ? 'bg-[#2563eb] border-[#3b82f6] text-white shadow-[0_4px_16px_rgba(37,99,235,0.4)]'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-white hover:border-blue-300 dark:bg-white/[0.02] dark:border-white/[0.08] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.07] dark:hover:border-white/15'
+                  }`}
+                >
+                  <Icon className="w-5 h-5 shrink-0" />
+                </button>
+              ) : (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateSection(item.id)}
+                  title={item.label}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
                     active
                       ? item.activeClass
-                      : 'bg-transparent text-slate-700 border-transparent hover:bg-slate-50 hover:text-slate-900'
+                      : 'bg-transparent text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.04] dark:hover:text-white'
                   }`}
                 >
                   <span
                     className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                      active ? item.iconBg : 'bg-slate-100 text-slate-500'
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 dark:bg-white/[0.05]'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${item.iconColor}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : item.iconColor}`} />
                   </span>
-                  {!sidebarCollapsed && item.label}
+                  {item.label}
                 </button>
               );
             })}
           </div>
 
-          <div className="pt-4 border-t border-slate-200 space-y-4">
-            <div className="space-y-2">
-              <DownloadReaderButton variant="sidebar" collapsed={sidebarCollapsed} />
+          <div
+            className={`${
+              sidebarCollapsed
+                ? 'flex flex-col items-center gap-3 w-full pt-4 border-t border-slate-200 dark:border-white/[0.08]'
+                : 'pt-4 border-t border-slate-200 dark:border-white/[0.08] space-y-4 w-full'
+            }`}
+          >
+            <div className={sidebarCollapsed ? 'flex flex-col items-center gap-3 w-full' : 'space-y-2'}>
+              {sidebarCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => navigateSection('downloads')}
+                  title="Downloads"
+                  aria-label="Downloads"
+                  className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all ${
+                    section === 'downloads'
+                      ? 'bg-[#2563eb] border-[#3b82f6] text-white shadow-[0_4px_16px_rgba(37,99,235,0.4)]'
+                      : 'bg-gradient-to-br from-blue-600 to-blue-700 border-white/20 text-white hover:from-blue-500 hover:to-blue-700 shadow-[0_0_16px_rgba(37,99,235,0.35)]'
+                  }`}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigateSection('downloads')}
+                  title="Open Downloads page"
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-white border transition-all whitespace-nowrap ${
+                    section === 'downloads'
+                      ? 'bg-blue-700 border-blue-400 shadow-[0_0_20px_rgba(37,99,235,0.45)]'
+                      : 'bg-gradient-to-br from-blue-600 to-blue-700 border-white/20 hover:from-blue-500 hover:to-blue-700 shadow-[0_0_18px_rgba(37,99,235,0.32)]'
+                  }`}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Downloads</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowSyncModal(true)}
                 title="Drive & Android Sync"
-                className={`w-full flex items-center ${
-                  sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3 py-2.5'
-                } rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-300 hover:bg-blue-50/60 transition-colors whitespace-nowrap`}
+                aria-label="Drive & Android Sync"
+                className={
+                  sidebarCollapsed
+                    ? 'w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-white hover:border-blue-300 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.07] flex items-center justify-center transition-colors'
+                    : 'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-white dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap'
+                }
               >
                 <span className="inline-flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
+                  <Smartphone className="w-4 h-4 text-blue-600 dark:text-[#38bdf8] shrink-0" />
                   {!sidebarCollapsed && <span>Drive &amp; Android</span>}
                 </span>
                 {!sidebarCollapsed && driveConnected && (
-                  <span className="font-mono text-[11px] font-semibold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-md tabular-nums">
+                  <span className="font-mono text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-500/20 px-1.5 py-0.5 rounded-md tabular-nums">
                     {devices.length}
                   </span>
                 )}
               </button>
+              {sidebarCollapsed && user && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  title="Sign Out"
+                  aria-label="Sign Out"
+                  className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-white dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.07] flex items-center justify-center transition-colors"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                </button>
+              )}
             </div>
 
             {!sidebarCollapsed && (
               <>
                 <div>
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2 block">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-2 block">
                     Shortcuts
                   </span>
-                  <div className="space-y-1.5 text-xs text-slate-600">
+                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
                     <div className="flex items-center justify-between">
                       <span>Search Library</span>
-                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 dark:bg-white/[0.05] dark:text-slate-300 dark:border-white/10 px-1.5 py-0.5 rounded">
                         Ctrl+F
                       </kbd>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Open File</span>
-                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 dark:bg-white/[0.05] dark:text-slate-300 dark:border-white/10 px-1.5 py-0.5 rounded">
                         Ctrl+O
                       </kbd>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Undo / Redo</span>
-                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 dark:bg-white/[0.05] dark:text-slate-300 dark:border-white/10 px-1.5 py-0.5 rounded">
                         Ctrl+Z / Y
                       </kbd>
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1.5 block">
-                    Legal
+                <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08]">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-1.5 block">
+                    Info &amp; Legal
                   </span>
-                  <div className="flex items-center gap-3 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                    <a
+                      href="/support"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateLegal('support');
+                      }}
+                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
+                    >
+                      Support
+                    </a>
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">&middot;</span>
+                    <a
+                      href="/about"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateLegal('about');
+                      }}
+                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
+                    >
+                      About
+                    </a>
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">&middot;</span>
                     <a
                       href="/privacy"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateLegal('privacy-policy');
                       }}
-                      className="hover:text-blue-600 hover:underline underline-offset-2"
+                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
                     >
-                      Privacy Policy
+                      Privacy
                     </a>
-                    <span aria-hidden="true" className="text-slate-300">&middot;</span>
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">&middot;</span>
                     <a
                       href="/terms"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateLegal('terms-and-conditions');
                       }}
-                      className="hover:text-blue-600 hover:underline underline-offset-2"
+                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
                     >
                       Terms
                     </a>
@@ -2580,9 +2777,15 @@ function DocFlowShell() {
           </div>
         </aside>
 
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-slate-50">
+        <main
+          className={`flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden ${
+            section === 'library' || section === 'downloads'
+              ? 'docflow-blueprint-bg text-slate-900 dark:text-[#f8fafc]'
+              : 'bg-slate-50 text-slate-900'
+          }`}
+        >
           {pendingDriveFileId && !driveAccessToken && authReady && (
-            <div className="bg-blue-50 border-b border-blue-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950 shrink-0">
+            <div className="bg-blue-50 dark:bg-[#182849] border-b border-blue-200 dark:border-blue-500/30 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-900 dark:text-blue-100 shrink-0">
               <span className="font-medium">
                 A PDF from Google Drive is ready to open in 123PDFWORLD Studio. Sign in with Google to load it.
               </span>
@@ -2591,7 +2794,7 @@ function DocFlowShell() {
                   type="button"
                   onClick={handleOpenDriveConnect}
                   disabled={signingIn || restoringDrive}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
                 >
                   {signingIn ? 'Connecting...' : restoringDrive ? 'Restoring...' : 'Sign in with Google'}
                 </button>
@@ -2601,7 +2804,7 @@ function DocFlowShell() {
                     setPendingDriveFileId(null);
                     window.history.replaceState({}, '', '/');
                   }}
-                  className="px-2 py-1.5 rounded-lg text-blue-700 hover:bg-blue-100 font-medium"
+                  className="px-2 py-1.5 rounded-lg text-blue-700 hover:bg-blue-100 dark:text-blue-200 dark:hover:bg-white/10 font-medium"
                 >
                   Dismiss
                 </button>
@@ -2609,7 +2812,8 @@ function DocFlowShell() {
             </div>
           )}
 
-          {section === 'library' && (
+          {/* Keep-alive workspace panels: once visited, switching tabs preserves state & running background tasks */}
+          <div className={section === 'library' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
             <LibraryWorkspace
               documents={documents}
               folders={folders}
@@ -2648,81 +2852,104 @@ function DocFlowShell() {
               }}
               onNavigateLegal={navigateLegal}
             />
+          </div>
+
+          {visitedSections.viewer && (
+            <div className={section === 'viewer' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+              <Suspense fallback={<ToolFallback />}>
+                <PdfViewerEditor
+                  docItem={activeDoc}
+                  pdfBytes={activeBytes}
+                  initialAnnotations={activeAnnotations}
+                  onSaveDraftAnnotations={handleSaveDraftAnnotations}
+                  onSaveFlattenedPdf={handleUpdateExistingPdfBytes}
+                  onBackToLibrary={() => navigateSection('library')}
+                  userEmail={user?.email || null}
+                  userDisplayName={user?.displayName || null}
+                  googleConnected={driveConnected}
+                  isOnline={isOnline}
+                  onConnectGoogle={handleOpenDriveConnect}
+                  onReadingAloudChange={setIsReadingAloudActive}
+                />
+              </Suspense>
+            </div>
           )}
 
-          {section === 'viewer' && (
-            <Suspense fallback={<ToolFallback />}>
-              <PdfViewerEditor
-                docItem={activeDoc}
-                pdfBytes={activeBytes}
-                initialAnnotations={activeAnnotations}
-                onSaveDraftAnnotations={handleSaveDraftAnnotations}
-                onSaveFlattenedPdf={handleUpdateExistingPdfBytes}
-                onBackToLibrary={() => navigateSection('library')}
-                userEmail={user?.email || null}
-                userDisplayName={user?.displayName || null}
-                googleConnected={driveConnected}
-                isOnline={isOnline}
-                onConnectGoogle={handleOpenDriveConnect}
-                onReadingAloudChange={setIsReadingAloudActive}
-              />
-            </Suspense>
+          {visitedSections.scanner && (
+            <div className={section === 'scanner' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+              <Suspense fallback={<ToolFallback />}>
+                <PhotoScanner
+                  initialFiles={pendingScanFiles}
+                  onSaveScannedPdf={async (bytes, title) => {
+                    const created = await createAndStorePdfDocument(bytes, title, 'scan');
+                    setPendingScanFiles(undefined);
+                    setActiveDoc(created);
+                    setActiveBytes(bytes);
+                    setActiveAnnotations([]);
+                    navigateSection('viewer');
+                  }}
+                  userEmail={user?.email || null}
+                  googleConnected={driveConnected}
+                  isOnline={isOnline}
+                  onConnectGoogle={handleOpenDriveConnect}
+                />
+              </Suspense>
+            </div>
           )}
 
-          {section === 'scanner' && (
-            <Suspense fallback={<ToolFallback />}>
-              <PhotoScanner
-                initialFiles={pendingScanFiles}
-                onSaveScannedPdf={async (bytes, title) => {
-                  const created = await createAndStorePdfDocument(bytes, title, 'scan');
-                  setPendingScanFiles(undefined);
-                  setActiveDoc(created);
-                  setActiveBytes(bytes);
-                  setActiveAnnotations([]);
-                  navigateSection('viewer');
-                }}
-                userEmail={user?.email || null}
-                googleConnected={driveConnected}
-                isOnline={isOnline}
-                onConnectGoogle={handleOpenDriveConnect}
-              />
-            </Suspense>
+          {visitedSections.organizer && (
+            <div className={section === 'organizer' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+              <Suspense fallback={<ToolFallback />}>
+                <PdfOrganizer
+                  documents={documents}
+                  activeDoc={activeDoc}
+                  activeBytes={activeBytes}
+                  onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'organizer')}
+                  onSaveNewPdf={async (bytes, title, sourceType) => {
+                    const created = await createAndStorePdfDocument(bytes, title, sourceType);
+                    setActiveDoc(created);
+                    setActiveBytes(bytes);
+                    setActiveAnnotations([]);
+                  }}
+                  onUpdateExistingPdf={handleUpdateExistingPdfBytes}
+                />
+              </Suspense>
+            </div>
           )}
 
-          {section === 'organizer' && (
-            <Suspense fallback={<ToolFallback />}>
-              <PdfOrganizer
-                documents={documents}
-                activeDoc={activeDoc}
-                activeBytes={activeBytes}
-                onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'organizer')}
-                onSaveNewPdf={async (bytes, title, sourceType) => {
-                  const created = await createAndStorePdfDocument(bytes, title, sourceType);
-                  setActiveDoc(created);
-                  setActiveBytes(bytes);
-                  setActiveAnnotations([]);
-                }}
-                onUpdateExistingPdf={handleUpdateExistingPdfBytes}
-              />
-            </Suspense>
+          {visitedSections['ai-studio'] && (
+            <div className={section === 'ai-studio' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+              <Suspense fallback={<ToolFallback />}>
+                <AiStudio
+                  documents={documents}
+                  activeDoc={activeDoc}
+                  activeBytes={activeBytes}
+                  initialMode={aiStudioMode}
+                  onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'ai-studio')}
+                  onUploadFiles={handleUploadFiles}
+                  onUpdateOcrAndSummary={handleUpdateOcrAndSummary}
+                  userEmail={user?.email || null}
+                  googleConnected={driveConnected}
+                  isOnline={isOnline}
+                  onConnectGoogle={handleOpenDriveConnect}
+                />
+              </Suspense>
+            </div>
           )}
 
-          {section === 'ai-studio' && (
-            <Suspense fallback={<ToolFallback />}>
-              <AiStudio
-                documents={documents}
-                activeDoc={activeDoc}
-                activeBytes={activeBytes}
-                initialMode={aiStudioMode}
-                onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'ai-studio')}
-                onUploadFiles={handleUploadFiles}
-                onUpdateOcrAndSummary={handleUpdateOcrAndSummary}
-                userEmail={user?.email || null}
-                googleConnected={driveConnected}
-                isOnline={isOnline}
-                onConnectGoogle={handleOpenDriveConnect}
-              />
-            </Suspense>
+          {section === 'downloads' && (
+            <div className="flex-1 flex flex-col min-h-0">
+              <Suspense fallback={<ToolFallback />}>
+                <DownloadsPage
+                  isOwner={isOwner}
+                  userEmail={user?.email || null}
+                  onBackToLibrary={() => navigateSection('library')}
+                  onOpenReaderMode={enterReaderMode}
+                  onConnectDrive={handleOpenDriveConnect}
+                  onNavigateLegal={navigateLegal}
+                />
+              </Suspense>
+            </div>
           )}
 
           {(section === 'organizer' || section === 'ai-studio') && (
@@ -2737,7 +2964,10 @@ function DocFlowShell() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav aria-label="Mobile Navigation" className="lg:hidden h-14 bg-white border-t border-slate-200 grid grid-cols-5 shrink-0">
+      <nav
+        aria-label="Mobile Navigation"
+        className="lg:hidden h-14 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur-lg border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-5 shrink-0"
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -2745,22 +2975,30 @@ function DocFlowShell() {
             <button
               key={item.id}
               type="button"
+              data-no-3d
               onClick={() => navigateSection(item.id)}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                active ? 'text-blue-600 bg-blue-50/70' : 'text-slate-600 hover:text-slate-900'
+                active
+                  ? 'text-blue-600 bg-blue-50/70 dark:text-[#60a5fa] dark:bg-blue-500/10'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? 'text-blue-600' : item.iconColor}`} />
+              <Icon className={`w-4 h-4 ${active ? 'text-blue-600 dark:text-[#60a5fa]' : item.iconColor}`} />
               <span className="truncate max-w-full px-1">{item.label.split(' ')[0]}</span>
             </button>
           );
         })}
       </nav>
 
+      <BackgroundTaskFloatingDock
+        activeSection={section}
+        onNavigateSection={navigateSection}
+      />
+
       <OfflineIndicator />
 
       {toast && (
-        <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg border border-slate-700">
+        <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-[#111c34] text-white text-xs font-medium shadow-2xl border border-slate-700 dark:border-blue-500/35">
           {toast}
         </div>
       )}

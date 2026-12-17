@@ -1,4 +1,4 @@
-package online.docflowpdf.reader
+package com.pdfworld.reader
 
 import android.annotation.SuppressLint
 import android.app.Activity

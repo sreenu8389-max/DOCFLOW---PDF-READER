@@ -43,6 +43,12 @@ const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
     description:
       'Run local browser OCR on scanned PDFs and export editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and high-resolution JPG, PNG, WebP, or SVG images free without uploading files.',
   },
+  downloads: {
+    path: '/downloads',
+    title: 'Downloads — Offline PDF Readers & Android Mobile App | 123PDFWORLD',
+    description:
+      'Download the free 100% offline 123PDFWORLD PDF Reader for Windows, Linux, and Android mobile devices with built-in OCR, voice read aloud, and digital signature support.',
+  },
 };
 
 const LEGAL_SEO: Record<LegalPageKind, RouteSeoMeta> = {
@@ -50,13 +56,25 @@ const LEGAL_SEO: Record<LegalPageKind, RouteSeoMeta> = {
     path: '/privacy',
     title: 'Privacy Policy | 123PDFWORLD',
     description:
-      'Read how 123PDFWORLD keeps your PDF files private on your device, handles optional Google Drive sync, and discloses Google AdSense usage.',
+      'Read how 123PDFWORLD keeps your PDF files private on your device, handles optional Google Drive™ sync, and discloses Google AdSense usage.',
   },
   'terms-and-conditions': {
     path: '/terms',
     title: 'Terms & Conditions | 123PDFWORLD',
     description:
-      'Review the Terms and Conditions for using 123PDFWORLD, including offline local PDF processing, optional Google Drive integration, and acceptable use.',
+      'Review the Terms and Conditions for using 123PDFWORLD, including offline local PDF processing, optional Google Drive™ integration, and acceptable use.',
+  },
+  support: {
+    path: '/support',
+    title: 'Support & Help Center | 123PDFWORLD',
+    description:
+      'Official customer support, Google Drive™ integration guide, troubleshooting FAQs, and email support for 123PDFWORLD by VIKSHIT BHARAT TECHNOLOGIES.',
+  },
+  about: {
+    path: '/about',
+    title: 'About VIKSHIT BHARAT TECHNOLOGIES | 123PDFWORLD',
+    description:
+      'Learn about VIKSHIT BHARAT TECHNOLOGIES, the independent software publisher behind 123PDFWORLD PDF Studio and offline PDF reader tools.',
   },
 };
 
@@ -70,6 +88,7 @@ export function parseSectionRoute(pathname: string): WorkspaceSection {
   if (normalized === '/scanner' || normalized === '/scan') return 'scanner';
   if (normalized === '/organize' || normalized === '/organizer') return 'organizer';
   if (normalized === '/convert' || normalized === '/ocr') return 'ai-studio';
+  if (normalized === '/downloads' || normalized === '/download') return 'downloads';
   return 'library';
 }
 

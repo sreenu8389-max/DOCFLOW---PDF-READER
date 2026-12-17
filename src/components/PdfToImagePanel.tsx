@@ -26,6 +26,13 @@ import {
   type PdfPageThumb,
 } from '../lib/pdfToImage';
 import { triggerDownload } from '../lib/pdfEngine';
+import {
+  completeBackgroundTask,
+  dismissBackgroundTask,
+  failBackgroundTask,
+  startBackgroundTask,
+  updateBackgroundTask,
+} from '../lib/backgroundTasks';
 
 interface PdfToImagePanelProps {
   activeDoc: DocFlowDocument;
@@ -190,6 +197,14 @@ export const PdfToImagePanel: React.FC<PdfToImagePanelProps> = ({
     const controller = new AbortController();
     exportAbortRef.current = controller;
 
+    const pageWord = selectedPages.length === 1 ? 'page' : 'pages';
+    const taskId = startBackgroundTask({
+      title: `PDF to ${format.toUpperCase()} (${selectedPages.length} ${pageWord})`,
+      detail: `Rendering "${activeDoc.title}" at ${dpi} DPI...`,
+      section: 'ai-studio',
+      progress: 0,
+    });
+
     try {
       const summary = await exportPdfPagesToImages(
         activeBytes,
@@ -197,16 +212,25 @@ export const PdfToImagePanel: React.FC<PdfToImagePanelProps> = ({
         currentOptions,
         activeDoc.title,
         (curr, total, msg) => {
+          const pct = Math.round((curr / Math.max(1, total)) * 100);
           setExportProgress(msg);
-          setExportPercent(Math.round((curr / Math.max(1, total)) * 100));
+          setExportPercent(pct);
+          updateBackgroundTask(taskId, { detail: msg, progress: pct });
         },
         controller.signal,
       );
       setLastSummary(summary);
+      completeBackgroundTask(
+        taskId,
+        `Exported ${summary.downloadName} (${summary.exportedCount} ${summary.exportedCount === 1 ? 'page' : 'pages'}).`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Image export failed.';
-      if (!/cancelled/i.test(msg)) {
+      if (/cancelled/i.test(msg)) {
+        dismissBackgroundTask(taskId);
+      } else {
         setErrorMsg(msg);
+        failBackgroundTask(taskId, msg);
       }
     } finally {
       setExporting(false);

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -298,8 +299,10 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Serve static, crawler-friendly Privacy Policy and Terms & Conditions HTML directly (200 OK)
-  const serveStaticLegalHtml = (filename: 'privacy-policy.html' | 'terms-and-conditions.html') => (_req: Request, res: Response) => {
+  // Serve static, crawler-friendly Privacy Policy, Terms & Conditions, Support, and Developer About HTML directly (200 OK)
+  const serveStaticLegalHtml = (
+    filename: 'privacy-policy.html' | 'terms-and-conditions.html' | 'support.html' | 'about.html',
+  ) => (_req: Request, res: Response) => {
     const filePath =
       process.env.NODE_ENV === 'production'
         ? path.resolve(__dirname, 'dist', filename)
@@ -315,6 +318,14 @@ async function startServer() {
   app.get(
     ['/terms-and-conditions', '/terms-and-conditions/', '/terms-and-conditions.html', '/terms', '/terms/', '/terms.html'],
     serveStaticLegalHtml('terms-and-conditions.html'),
+  );
+  app.get(
+    ['/support', '/support/', '/support.html', '/help', '/help/', '/help.html'],
+    serveStaticLegalHtml('support.html'),
+  );
+  app.get(
+    ['/about', '/about/', '/about.html', '/developer', '/developer/', '/developer.html'],
+    serveStaticLegalHtml('about.html'),
   );
 
   // Serve /app-ads.txt and /ads.txt directly as plain UTF-8 text (200 OK) for Google AdMob & AdSense crawlers
@@ -339,14 +350,277 @@ async function startServer() {
     res.sendFile(filePath);
   });
 
-  // Download pre-built Firebase Hosting ZIP (contains dist/, firebase.json, .firebaserc)
+  // Server-side Admin Verification (Firebase ID Token or Google OAuth2 Access Token bound to this app)
+  const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'sreenu8389@gmail.com').trim().toLowerCase();
+  const firebaseWebConfig = (() => {
+    try {
+      const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+      if (!fs.existsSync(cfgPath)) return { apiKey: '', oAuthClientId: '' };
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        apiKey?: string;
+        oAuthClientId?: string;
+      };
+      return {
+        apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
+        oAuthClientId: typeof parsed.oAuthClientId === 'string' ? parsed.oAuthClientId.trim() : '',
+      };
+    } catch {
+      return { apiKey: '', oAuthClientId: '' };
+    }
+  })();
+
+  const verifiedAdminTokenCache = new Map<string, { email: string; expiresAtMs: number }>();
+
+  async function verifyAdminBearerToken(
+    token: string,
+    authHint?: string,
+  ): Promise<{ ok: boolean; status: number; error?: string; email?: string }> {
+    const cleanToken = token.trim();
+    if (!cleanToken || cleanToken.length > 4096) {
+      return { ok: false, status: 401, error: 'Admin authentication token is missing or invalid.' };
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
+    const cached = verifiedAdminTokenCache.get(tokenHash);
+    if (cached && Date.now() < cached.expiresAtMs) {
+      return { ok: true, status: 200, email: cached.email };
+    }
+
+    const tryFirebaseIdToken = async (): Promise<{
+      verified: boolean;
+      email?: string;
+      emailVerified?: boolean;
+    }> => {
+      if (!firebaseWebConfig.apiKey) return { verified: false };
+      try {
+        const resp = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseWebConfig.apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: cleanToken }),
+          },
+        );
+        if (!resp.ok) return { verified: false };
+        const data = (await resp.json()) as {
+          users?: Array<{ email?: string; emailVerified?: boolean }>;
+        };
+        const u = data.users?.[0];
+        if (!u?.email) return { verified: false };
+        return {
+          verified: true,
+          email: u.email.trim().toLowerCase(),
+          emailVerified: Boolean(u.emailVerified),
+        };
+      } catch {
+        return { verified: false };
+      }
+    };
+
+    const tryGoogleOAuthAccessToken = async (): Promise<{
+      verified: boolean;
+      email?: string;
+      emailVerified?: boolean;
+    }> => {
+      try {
+        const resp = await fetch(
+          `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(cleanToken)}`,
+        );
+        if (!resp.ok) return { verified: false };
+        const info = (await resp.json()) as {
+          email?: string;
+          email_verified?: string | boolean;
+          aud?: string;
+          azp?: string;
+          exp?: string;
+        };
+        if (!info.email) return { verified: false };
+        if (firebaseWebConfig.oAuthClientId) {
+          const matchesClient =
+            info.aud === firebaseWebConfig.oAuthClientId ||
+            info.azp === firebaseWebConfig.oAuthClientId;
+          if (!matchesClient) return { verified: false };
+        }
+        return {
+          verified: true,
+          email: info.email.trim().toLowerCase(),
+          emailVerified: info.email_verified === true || info.email_verified === 'true',
+        };
+      } catch {
+        return { verified: false };
+      }
+    };
+
+    const checks =
+      authHint === 'google-oauth'
+        ? [tryGoogleOAuthAccessToken, tryFirebaseIdToken]
+        : [tryFirebaseIdToken, tryGoogleOAuthAccessToken];
+
+    for (const check of checks) {
+      const result = await check();
+      if (!result.verified) continue;
+      if (!result.emailVerified || result.email !== ADMIN_EMAIL) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Admin access is restricted to the authorized publisher account.',
+        };
+      }
+      if (verifiedAdminTokenCache.size > 64) {
+        verifiedAdminTokenCache.clear();
+      }
+      verifiedAdminTokenCache.set(tokenHash, {
+        email: result.email,
+        expiresAtMs: Date.now() + 60_000,
+      });
+      return { ok: true, status: 200, email: result.email };
+    }
+
+    return {
+      ok: false,
+      status: 401,
+      error: 'Admin session expired or invalid. Please verify your admin Google sign-in.',
+    };
+  }
+
+  const requireAdminAuth = async (req: Request, res: Response, next: () => void) => {
+    const authHeader = String(req.headers.authorization || '');
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+      res.status(401).json({ error: 'Admin sign-in is required to access release assets.' });
+      return;
+    }
+    const authHint = String(req.headers['x-auth-type'] || '').trim().toLowerCase();
+    const verdict = await verifyAdminBearerToken(match[1], authHint);
+    if (!verdict.ok) {
+      res.status(verdict.status).json({ error: verdict.error || 'Unauthorized.' });
+      return;
+    }
+    next();
+  };
+
+  // Download pre-built Admin Release Bundles (strictly admin-authenticated & path-confined)
   // Supports 8 MB chunked streaming so >32 MB bundles (with all Indian OCR + TTS models) never hit Cloud Run's 32 MB response cap.
   const HOSTING_ZIP_CHUNK_BYTES = 8 * 1024 * 1024;
-  const getHostingZipPath = () => path.resolve(__dirname, 'hosting-bundle', 'docflow-firebase-hosting.zip');
+  const HOSTING_BUNDLE_DIR = path.resolve(__dirname, 'hosting-bundle');
+  const STORE_ASSETS_DIR = path.resolve(__dirname, 'store-assets');
 
-  app.get('/api/download-hosting-zip/meta', (_req: Request, res: Response) => {
+  const resolveConfinedFile = (baseDir: string, filename: string): string | null => {
+    const resolved = path.resolve(baseDir, filename);
+    if (!resolved.startsWith(baseDir + path.sep)) return null;
+    return resolved;
+  };
+
+  const getHostingZipPath = () =>
+    resolveConfinedFile(HOSTING_BUNDLE_DIR, 'docflow-firebase-hosting.zip');
+  const getChromeExtZipPath = () =>
+    resolveConfinedFile(HOSTING_BUNDLE_DIR, '123pdfworld-chrome-extension.zip');
+  const getStoreAssetsZipPath = () =>
+    resolveConfinedFile(HOSTING_BUNDLE_DIR, '123pdfworld-store-assets.zip');
+
+  // Direct download allowlist for individual store graphic PNGs & Partner Center listing CSV
+  const ALLOWED_STORE_ASSETS = new Set([
+    'workspace-icon-32x32.png',
+    'workspace-icon-48x48.png',
+    'workspace-icon-96x96.png',
+    'store-icon-128x128.png',
+    'ms-store-logo-300x300.png',
+    'ms-store-logo-1080x1080.png',
+    'workspace-card-banner-220x140.png',
+    'small-promo-tile-440x280.png',
+    'marquee-promo-tile-1400x560.png',
+    'screenshot-1-workspace-1280x800.png',
+    'screenshot-2-editor-esign-1280x800.png',
+    'screenshot-3-organize-compress-1280x800.png',
+    'Store_listing_123PDFWORLD-READER_filled.csv',
+  ]);
+
+  // Admin Downloads Catalog: lists real file sizes, modified dates, and availability for admin-only release packages
+  app.get('/api/admin/downloads/catalog', requireAdminAuth, (_req: Request, res: Response) => {
+    const inspectBundle = (
+      id: string,
+      title: string,
+      description: string,
+      filename: string,
+      filePath: string | null,
+      endpoint: string,
+      chunked: boolean,
+      category: 'hosting' | 'extension' | 'store',
+    ) => {
+      const exists = Boolean(filePath && fs.existsSync(filePath));
+      const stat = exists && filePath ? fs.statSync(filePath) : null;
+      return {
+        id,
+        title,
+        description,
+        filename,
+        category,
+        endpoint,
+        chunked,
+        available: exists,
+        size: stat?.size ?? 0,
+        updatedAtMs: stat ? stat.mtimeMs : null,
+      };
+    };
+
+    const bundles = [
+      inspectBundle(
+        'firebase-hosting',
+        'Firebase Hosting Production Bundle',
+        'Complete compiled web app (dist/), firebase.json, and .firebaserc ready for Firebase Hosting deployment.',
+        'docflow-firebase-hosting.zip',
+        getHostingZipPath(),
+        '/api/download-hosting-zip',
+        true,
+        'hosting',
+      ),
+      inspectBundle(
+        'chrome-extension',
+        'Chrome Web Store Extension Package (MV3)',
+        'Standalone Manifest V3 Chrome & Edge Offline PDF Reader extension bundle with offline OCR and TTS engines.',
+        '123pdfworld-chrome-extension.zip',
+        getChromeExtZipPath(),
+        '/api/download-chrome-extension-zip',
+        true,
+        'extension',
+      ),
+      inspectBundle(
+        'store-assets',
+        'Store Listing Graphics & Metadata Pack',
+        'All Chrome Web Store, Google Workspace Marketplace, and Microsoft Store icons, promo tiles, screenshots, and listing CSV.',
+        '123pdfworld-store-assets.zip',
+        getStoreAssetsZipPath(),
+        '/api/download-store-assets-zip',
+        false,
+        'store',
+      ),
+    ];
+
+    const storeAssets = Array.from(ALLOWED_STORE_ASSETS).map((filename) => {
+      const assetPath = resolveConfinedFile(STORE_ASSETS_DIR, filename);
+      const exists = Boolean(assetPath && fs.existsSync(assetPath));
+      const stat = exists && assetPath ? fs.statSync(assetPath) : null;
+      return {
+        filename,
+        endpoint: `/api/store-asset/${encodeURIComponent(filename)}`,
+        kind: filename.endsWith('.csv') ? 'csv' : 'png',
+        available: exists,
+        size: stat?.size ?? 0,
+        updatedAtMs: stat ? stat.mtimeMs : null,
+      };
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      adminEmail: ADMIN_EMAIL,
+      bundles,
+      storeAssets,
+    });
+  });
+
+  app.get('/api/download-hosting-zip/meta', requireAdminAuth, (_req: Request, res: Response) => {
     const zipPath = getHostingZipPath();
-    if (!fs.existsSync(zipPath)) {
+    if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
       return;
     }
@@ -361,9 +635,9 @@ async function startServer() {
     });
   });
 
-  app.get('/api/download-hosting-zip/chunk/:index', (req: Request, res: Response) => {
+  app.get('/api/download-hosting-zip/chunk/:index', requireAdminAuth, (req: Request, res: Response) => {
     const zipPath = getHostingZipPath();
-    if (!fs.existsSync(zipPath)) {
+    if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
       return;
     }
@@ -389,8 +663,12 @@ async function startServer() {
     stream.pipe(res);
   });
 
-  app.get('/api/download-hosting-zip', (_req: Request, res: Response) => {
+  app.get('/api/download-hosting-zip', requireAdminAuth, (_req: Request, res: Response) => {
     const zipPath = getHostingZipPath();
+    if (!zipPath || !fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/zip');
     res.download(zipPath, 'docflow-firebase-hosting.zip', (err) => {
@@ -402,12 +680,9 @@ async function startServer() {
 
   // Download pre-built Manifest V3 Chrome Web Store Standalone Offline Reader Extension ZIP
   // Supports 8 MB chunked streaming so full offline OCR + TTS bundles never hit Cloud Run's 32 MB response cap.
-  const getChromeExtZipPath = () =>
-    path.resolve(__dirname, 'hosting-bundle', '123pdfworld-chrome-extension.zip');
-
-  app.get('/api/download-chrome-extension-zip/meta', (_req: Request, res: Response) => {
+  app.get('/api/download-chrome-extension-zip/meta', requireAdminAuth, (_req: Request, res: Response) => {
     const zipPath = getChromeExtZipPath();
-    if (!fs.existsSync(zipPath)) {
+    if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Chrome Extension ZIP not found.' });
       return;
     }
@@ -422,9 +697,9 @@ async function startServer() {
     });
   });
 
-  app.get('/api/download-chrome-extension-zip/chunk/:index', (req: Request, res: Response) => {
+  app.get('/api/download-chrome-extension-zip/chunk/:index', requireAdminAuth, (req: Request, res: Response) => {
     const zipPath = getChromeExtZipPath();
-    if (!fs.existsSync(zipPath)) {
+    if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Chrome Extension ZIP not found.' });
       return;
     }
@@ -450,8 +725,12 @@ async function startServer() {
     stream.pipe(res);
   });
 
-  app.get('/api/download-chrome-extension-zip', (_req: Request, res: Response) => {
+  app.get('/api/download-chrome-extension-zip', requireAdminAuth, (_req: Request, res: Response) => {
     const zipPath = getChromeExtZipPath();
+    if (!zipPath || !fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Chrome Extension ZIP not found.' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/zip');
     res.download(zipPath, '123pdfworld-chrome-extension.zip', (err) => {
@@ -462,8 +741,12 @@ async function startServer() {
   });
 
   // Download Store Listing Graphics ZIP (Icon 128x128, 3x 1280x800 Screenshots, 440x280 & 1400x560 Promo Tiles)
-  app.get('/api/download-store-assets-zip', (_req: Request, res: Response) => {
-    const zipPath = path.resolve(__dirname, 'hosting-bundle', '123pdfworld-store-assets.zip');
+  app.get('/api/download-store-assets-zip', requireAdminAuth, (_req: Request, res: Response) => {
+    const zipPath = getStoreAssetsZipPath();
+    if (!zipPath || !fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Store Graphics ZIP not found.' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/zip');
     res.download(zipPath, '123pdfworld-store-assets.zip', (err) => {
@@ -473,29 +756,17 @@ async function startServer() {
     });
   });
 
-  // Direct download for individual allowlisted store graphic PNGs & Partner Center listing CSV
-  const ALLOWED_STORE_ASSETS = new Set([
-    'workspace-icon-32x32.png',
-    'workspace-icon-48x48.png',
-    'workspace-icon-96x96.png',
-    'store-icon-128x128.png',
-    'ms-store-logo-300x300.png',
-    'ms-store-logo-1080x1080.png',
-    'workspace-card-banner-220x140.png',
-    'small-promo-tile-440x280.png',
-    'marquee-promo-tile-1400x560.png',
-    'screenshot-1-workspace-1280x800.png',
-    'screenshot-2-editor-esign-1280x800.png',
-    'screenshot-3-organize-compress-1280x800.png',
-    'Store_listing_123PDFWORLD-READER_filled.csv',
-  ]);
-  app.get('/api/store-asset/:filename', (req: Request, res: Response) => {
+  app.get('/api/store-asset/:filename', requireAdminAuth, (req: Request, res: Response) => {
     const filename = String(req.params.filename || '').trim();
     if (!ALLOWED_STORE_ASSETS.has(filename)) {
       res.status(404).json({ error: 'Store asset not found.' });
       return;
     }
-    const assetPath = path.resolve(__dirname, 'store-assets', filename);
+    const assetPath = resolveConfinedFile(STORE_ASSETS_DIR, filename);
+    if (!assetPath || !fs.existsSync(assetPath)) {
+      res.status(404).json({ error: 'Store asset not found.' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Type',

@@ -1,8 +1,9 @@
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { DocFlowLogo } from './DocFlowLogo';
+import { ThemeSelector } from './ThemeSelector';
 
-export type LegalPageKind = 'privacy-policy' | 'terms-and-conditions';
+export type LegalPageKind = 'privacy-policy' | 'terms-and-conditions' | 'support' | 'about';
 
 interface LegalPageProps {
   page: LegalPageKind;
@@ -11,10 +12,13 @@ interface LegalPageProps {
 
 export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
   const isPrivacy = page === 'privacy-policy';
+  const isTerms = page === 'terms-and-conditions';
+  const isSupport = page === 'support';
+  const isAbout = page === 'about';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200">
+    <div className="min-h-screen docflow-blueprint-bg text-slate-900 dark:text-[#f8fafc] flex flex-col">
+      <header className="sticky top-0 z-20 bg-white/85 dark:bg-[#0b1120]/85 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.08]">
         <div className="max-w-5xl mx-auto px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <a
             href="/"
@@ -24,10 +28,40 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
             }}
             className="inline-flex items-center"
           >
-            <DocFlowLogo size="md" />
+            <DocFlowLogo size="md" tone="auto" />
           </a>
 
-          <nav className="flex flex-wrap items-center gap-2" aria-label="Legal navigation">
+          <nav className="flex flex-wrap items-center gap-2" aria-label="Company and legal navigation">
+            <a
+              href="/support"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('support');
+              }}
+              aria-current={isSupport ? 'page' : undefined}
+              className={`btn-3d px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-colors ${
+                isSupport
+                  ? 'border-blue-200 text-blue-700 bg-blue-50 dark:border-white/15 dark:text-white dark:bg-[#182849]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              Support
+            </a>
+            <a
+              href="/about"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('about');
+              }}
+              aria-current={isAbout ? 'page' : undefined}
+              className={`btn-3d px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-colors ${
+                isAbout
+                  ? 'border-blue-200 text-blue-700 bg-blue-50 dark:border-white/15 dark:text-white dark:bg-[#182849]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              About Us
+            </a>
             <a
               href="/privacy"
               onClick={(e) => {
@@ -35,10 +69,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 onNavigate('privacy-policy');
               }}
               aria-current={isPrivacy ? 'page' : undefined}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+              className={`btn-3d px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-colors ${
                 isPrivacy
-                  ? 'border-blue-200 text-blue-700 bg-blue-50'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  ? 'border-blue-200 text-blue-700 bg-blue-50 dark:border-white/15 dark:text-white dark:bg-[#182849]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
               }`}
             >
               Privacy Policy
@@ -49,22 +83,23 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 e.preventDefault();
                 onNavigate('terms-and-conditions');
               }}
-              aria-current={!isPrivacy ? 'page' : undefined}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                !isPrivacy
-                  ? 'border-blue-200 text-blue-700 bg-blue-50'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              aria-current={isTerms ? 'page' : undefined}
+              className={`btn-3d px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-colors ${
+                isTerms
+                  ? 'border-blue-200 text-blue-700 bg-blue-50 dark:border-white/15 dark:text-white dark:bg-[#182849]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
               }`}
             >
               Terms &amp; Conditions
             </a>
+            <ThemeSelector compact />
             <a
               href="/"
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate(null);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
+              className="btn-3d btn-3d-prominent inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] text-xs font-bold text-white bg-gradient-to-br from-blue-600 to-blue-700 border border-white/20 shadow-[0_4px_16px_rgba(37,99,235,0.3)] hover:from-blue-500 hover:to-blue-700 transition-all"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to 123PDFWORLD
@@ -74,49 +109,187 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
       </header>
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-8 py-8 sm:py-12">
-        <article className="bg-white rounded-3xl border border-slate-200 shadow-xs p-6 sm:p-12 space-y-6">
+        <article className="bg-white text-slate-900 rounded-3xl border border-slate-200/80 dark:border-white/10 shadow-xl dark:shadow-2xl p-6 sm:p-12 space-y-6">
           <div className="border-b border-slate-200 pb-5 space-y-2">
             <div className="font-mono text-xs font-semibold uppercase tracking-[0.12em] text-blue-600">
-              Legal Documentation
+              {isSupport
+                ? 'Customer Support & Help Center'
+                : isAbout
+                  ? 'Developer Information & Company Profile'
+                  : 'Legal Documentation'}
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
-              {isPrivacy ? 'Privacy Policy' : 'Terms & Conditions'}
+              {isSupport
+                ? '123PDFWORLD Support'
+                : isAbout
+                  ? 'About VIKSHIT BHARAT TECHNOLOGIES'
+                  : isPrivacy
+                    ? 'Privacy Policy'
+                    : 'Terms & Conditions'}
             </h1>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-slate-500">
-              <span>
-                <strong className="text-slate-900">Effective Date:</strong> December 5, 2026
-              </span>
-              <span>
-                <strong className="text-slate-900">Last Updated:</strong> December 11, 2026
-              </span>
+              {isSupport ? (
+                <>
+                  <span>
+                    <strong className="text-slate-900">Developer:</strong> VIKSHIT BHARAT TECHNOLOGIES
+                  </span>
+                  <span>
+                    <strong className="text-slate-900">Support Email:</strong> ceo@123pdfworld.com
+                  </span>
+                  <span>
+                    <strong className="text-slate-900">Response Time:</strong> Within 1–2 business days
+                  </span>
+                </>
+              ) : isAbout ? (
+                <>
+                  <span>
+                    <strong className="text-slate-900">Developer:</strong> VIKSHIT BHARAT TECHNOLOGIES
+                  </span>
+                  <span>
+                    <strong className="text-slate-900">Headquarters:</strong> Hyderabad, Telangana, India
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    <strong className="text-slate-900">Effective Date:</strong> December 5, 2026
+                  </span>
+                  <span>
+                    <strong className="text-slate-900">Last Updated:</strong> December 17, 2026
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
-            <strong>Operator Details:</strong>{' '}
-            {isPrivacy
-              ? 'This policy applies to '
-              : 'These Terms & Conditions apply to '}
-            <strong>123PDFWORLD</strong> (
-            <a
-              href="https://123pdfworld.com/"
-              className="text-[#2563EB] underline underline-offset-2"
-            >
-              https://123pdfworld.com
-            </a>
-            ) and our Android mobile game <strong>JiggyBoard</strong> (
-            <code className="font-mono text-xs bg-white/80 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>
-            ), operated by <strong>123pdfworld.com</strong>, HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India. Contact:{' '}
-            <a
-              href="mailto:ceo@123pdfworld.com"
-              className="text-[#2563EB] underline underline-offset-2"
-            >
-              ceo@123pdfworld.com
-            </a>
-            .
-          </div>
+          {(isPrivacy || isTerms) && (
+            <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <strong>Operator Details:</strong>{' '}
+              {isPrivacy
+                ? 'This policy applies to '
+                : 'These Terms & Conditions apply to '}
+              <strong>123PDFWORLD</strong> (
+              <a
+                href="https://123pdfworld.com/"
+                className="text-[#2563EB] underline underline-offset-2"
+              >
+                https://123pdfworld.com
+              </a>
+              ) and our Android&trade; mobile game <strong>JiggyBoard</strong> (
+              <code className="font-mono text-xs bg-white/80 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>
+              ), operated by <strong>VIKSHIT BHARAT TECHNOLOGIES</strong> (123pdfworld.com), HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India. Contact:{' '}
+              <a
+                href="mailto:ceo@123pdfworld.com"
+                className="text-[#2563EB] underline underline-offset-2"
+              >
+                ceo@123pdfworld.com
+              </a>
+              .
+            </div>
+          )}
 
-          {isPrivacy ? (
+          {isSupport ? (
+            <div className="space-y-6 text-sm text-slate-700 leading-relaxed">
+              <p>
+                Welcome to the official Support &amp; Help Center for <strong>123PDFWORLD</strong> (Web Studio, Google Drive&trade; integration, Windows Desktop Reader, Google Chrome&trade; Offline Extension, and Android&trade; Reader).
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+                  <h2 className="font-display text-base font-bold text-slate-900">Direct Email Support</h2>
+                  <p className="text-xs sm:text-sm text-slate-600">
+                    For technical support, bug reports, Google Drive&trade; questions, or account/data inquiries, email:
+                  </p>
+                  <p>
+                    <a href="mailto:ceo@123pdfworld.com?subject=123PDFWORLD%20Support%20Request" className="text-[#2563EB] font-semibold underline underline-offset-2">
+                      ceo@123pdfworld.com
+                    </a>
+                  </p>
+                  <p className="text-xs text-slate-500">Mon–Sat, 9:30 AM – 6:30 PM IST. Replies within 1–2 business days.</p>
+                </div>
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+                  <h2 className="font-display text-base font-bold text-slate-900">Developer Office</h2>
+                  <p className="text-xs sm:text-sm text-slate-600">
+                    <strong>VIKSHIT BHARAT TECHNOLOGIES</strong>
+                    <br />
+                    HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad – 500089, Telangana, India.
+                  </p>
+                </div>
+              </div>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">1. Google Drive&trade; Integration Guide</h2>
+                <ol className="list-decimal pl-5 space-y-1.5">
+                  <li>Right-click any PDF in Google Drive&trade; and select <strong>Open with &rarr; 123PDFWORLD</strong>, or sign in inside 123PDFWORLD to sync your files.</li>
+                  <li>Approve the per-file permission (<code className="font-mono text-xs bg-slate-100 rounded px-1">drive.file</code>) so 123PDFWORLD only accesses PDFs you explicitly open or save in <code className="font-mono text-xs bg-slate-100 rounded px-1">My Drive / DocFlow</code>.</li>
+                  <li>Save edits back to Google Drive&trade; or download locally anytime.</li>
+                </ol>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">2. Troubleshooting &amp; FAQs</h2>
+                <ul className="list-disc pl-5 space-y-2">
+                  <li>
+                    <strong>Disconnect Google Drive&trade;:</strong> Click <em>Sign out</em> in the app header or revoke permissions anytime at{' '}
+                    <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-[#2563EB] underline underline-offset-2">
+                      myaccount.google.com/permissions
+                    </a>
+                    .
+                  </li>
+                  <li>
+                    <strong>Sign-in popup blocked:</strong> Allow popups for <code className="font-mono text-xs bg-slate-100 rounded px-1">https://123pdfworld.com</code> in your browser address bar and retry.
+                  </li>
+                  <li>
+                    <strong>Offline OCR &amp; Conversion:</strong> Use the Convert tab for 100% local OCR in English and all 22 official Indian languages, plus export to Word, Excel, PowerPoint, and images.
+                  </li>
+                  <li>
+                    <strong>USB DSC Token Signing (Windows):</strong> Use the standalone 123PDFWORLD-READER desktop app with your token&rsquo;s Windows CSP/minidriver installed; your private key never leaves the token.
+                  </li>
+                </ul>
+              </section>
+
+              <p className="text-xs text-slate-500 pt-2 border-t border-slate-200">
+                Google Drive&trade;, Google Workspace&trade;, Google Workspace Marketplace&trade;, Google Docs&trade;, Google Chrome&trade;, Google Play&trade;, and Android&trade; are trademarks of Google LLC. 123PDFWORLD is independently developed by VIKSHIT BHARAT TECHNOLOGIES and is not affiliated with or endorsed by Google LLC.
+              </p>
+            </div>
+          ) : isAbout ? (
+            <div className="space-y-6 text-sm text-slate-700 leading-relaxed">
+              <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 text-slate-800">
+                <strong>VIKSHIT BHARAT TECHNOLOGIES</strong> is an independent software developer headquartered in Hyderabad, India, founded by <strong>Gunturu Srinivasa Reddy</strong>. We build privacy-first, offline-capable document productivity tools and consumer apps for individuals, students, businesses, and institutions worldwide.
+              </div>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">1. Our Mission</h2>
+                <p>
+                  We believe everyday PDF editing, scanning, signing, OCR, and voice reading should be fast, private, and accessible offline without uploading sensitive files to third-party servers. Our local-first architecture supports English and all 22 official Indian languages directly on users&rsquo; devices.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">2. Products Built by VIKSHIT BHARAT TECHNOLOGIES</h2>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li><strong>123PDFWORLD Web Studio:</strong> Browser-based PDF editor, scanner, organizer, compressor, OCR, and Office converter with optional Google Drive&trade; integration.</li>
+                  <li><strong>123PDFWORLD-READER for Windows:</strong> Offline Windows desktop reader with 500% HiDPI zoom, offline OCR &amp; Read Aloud, 128-bit encryption, and USB DSC hardware token signing.</li>
+                  <li><strong>123PDFWORLD for Google Chrome&trade;:</strong> Offline PDF reader extension for Google Chrome&trade;.</li>
+                  <li><strong>Mobile Apps for Android&trade;:</strong> 123PDFWORLD Android&trade; Reader and JiggyBoard puzzle game.</li>
+                </ul>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">3. Official Developer Contact</h2>
+                <ul className="list-disc pl-5 space-y-1">
+                  <li><strong>Developer / Publisher:</strong> VIKSHIT BHARAT TECHNOLOGIES</li>
+                  <li><strong>Founder:</strong> Gunturu Srinivasa Reddy</li>
+                  <li><strong>Email:</strong> <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">ceo@123pdfworld.com</a></li>
+                  <li><strong>Office Address:</strong> HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad – 500089, Telangana, India</li>
+                </ul>
+              </section>
+
+              <p className="text-xs text-slate-500 pt-2 border-t border-slate-200">
+                Google Drive&trade;, Google Workspace&trade;, Google Workspace Marketplace&trade;, Google Docs&trade;, Google Chrome&trade;, Google Play&trade;, and Android&trade; are trademarks of Google LLC. VIKSHIT BHARAT TECHNOLOGIES and 123PDFWORLD are independent and are not affiliated with or endorsed by Google LLC.
+              </p>
+            </div>
+          ) : isPrivacy ? (
             <div className="space-y-6 text-sm text-slate-700 leading-relaxed">
               <section className="space-y-2">
                 <h2 className="font-display text-lg font-bold text-slate-900">1. Introduction &amp; Scope</h2>
@@ -395,7 +568,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
           )}
 
           <footer className="pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-            <span>123PDFWORLD &middot; 123pdfworld.com</span>
+            <span>123PDFWORLD &middot; VIKSHIT BHARAT TECHNOLOGIES</span>
             <div className="flex flex-wrap items-center gap-4">
               <a
                 href="/"
@@ -406,6 +579,26 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 className="text-slate-700 hover:text-blue-600 font-medium"
               >
                 Home
+              </a>
+              <a
+                href="/about"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('about');
+                }}
+                className="text-slate-700 hover:text-blue-600 font-medium"
+              >
+                About Us
+              </a>
+              <a
+                href="/support"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('support');
+                }}
+                className="text-slate-700 hover:text-blue-600 font-medium"
+              >
+                Support
               </a>
               <a
                 href="/privacy"

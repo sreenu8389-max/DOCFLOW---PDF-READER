@@ -7,11 +7,11 @@ def resolvedVersionName = (project.findProperty('DOCFLOW_VERSION_NAME') ?: '1.2.
 def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '10201').toString().toInteger()
 
 android {
-    namespace 'online.docflowpdf.reader'
+    namespace 'com.pdfworld.reader'
     compileSdk 35
 
     defaultConfig {
-        applicationId "online.docflowpdf.reader"
+        applicationId "com.pdfworld.reader"
         minSdk 24
         targetSdk 35
         versionCode resolvedVersionCode

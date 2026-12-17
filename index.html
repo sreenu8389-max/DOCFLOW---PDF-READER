@@ -46,7 +46,7 @@
     <script type="application/ld+json">
       {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://123pdfworld.com/#organization","name":"123PDFWORLD","url":"https://123pdfworld.com/","logo":"https://123pdfworld.com/logo-123pdfworld.png","email":"ceo@123pdfworld.com"},{"@type":"WebSite","@id":"https://123pdfworld.com/#website","url":"https://123pdfworld.com/","name":"123PDFWORLD","description":"Free privacy-first browser PDF suite to view, edit, sign, scan, merge, split, compress, run OCR, and convert PDFs to Word, Excel, and PowerPoint.","publisher":{"@id":"https://123pdfworld.com/#organization"}},{"@type":"WebPage","@id":"https://123pdfworld.com/#webpage","url":"https://123pdfworld.com/","name":"123PDFWORLD – Free Online PDF Editor, Converter & Merger","isPartOf":{"@id":"https://123pdfworld.com/#website"},"about":{"@id":"https://123pdfworld.com/#organization"},"description":"Edit, merge, split, compress, scan, sign, and convert PDFs to Word, Excel, and PowerPoint online for free with 123PDFWORLD."},{"@type":"FAQPage","@id":"https://123pdfworld.com/#faq","mainEntity":[{"@type":"Question","name":"Is 123PDFWORLD free to use?","acceptedAnswer":{"@type":"Answer","text":"Yes. 123PDFWORLD is free to use in your browser with no account required for viewing, editing, signing, scanning, organizing, OCR, and converting PDF files."}},{"@type":"Question","name":"Are my PDF files uploaded to a third-party server?","acceptedAnswer":{"@type":"Answer","text":"No. PDF viewing, editing, signing, camera scanning, compression, offline OCR, and Office conversions run locally inside your browser. If you sign in with Google, files sync only to your own Google Drive folder."}},{"@type":"Question","name":"Can I use 123PDFWORLD offline on Windows, Linux, Chrome, or mobile?","acceptedAnswer":{"@type":"Answer","text":"Yes. 123PDFWORLD offers an installable Progressive Web App, a standalone Chrome Web Store reader extension, and offline reader apps for Windows, Linux, and Android."}},{"@type":"Question","name":"Which formats can 123PDFWORLD convert PDFs into?","acceptedAnswer":{"@type":"Answer","text":"123PDFWORLD extracts searchable text in English, all 22 Indian languages, and world languages, and converts PDFs into editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and high-resolution JPG, PNG, WebP, or SVG images."}}]}]}
     </script>
-    <meta name="theme-color" content="#2563eb" />
+    <meta name="theme-color" content="#f8fafc" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -60,15 +60,37 @@
     <link
       rel="preload"
       as="style"
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap"
       onload="this.onload=null;this.rel='stylesheet'"
     />
     <noscript>
       <link
-        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap"
         rel="stylesheet"
       />
     </noscript>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('docflow-theme-preference') || 'light';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          if (isDark) {
+            root.classList.add('dark');
+            root.style.colorScheme = 'dark';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0b1120');
+          } else {
+            root.classList.remove('dark');
+            root.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta name="google-adsense-account" content="ca-pub-6143720767085940" />
     <script
       async
@@ -76,7 +98,7 @@
       crossorigin="anonymous"
     ></script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-600 selection:text-white">
+  <body class="bg-[#f8fafc] text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] antialiased selection:bg-blue-600 selection:text-white">
     <div id="root">
       <main class="max-w-4xl mx-auto my-10 p-7 bg-white border border-slate-200 rounded-2xl">
         <header class="border-b border-slate-200 pb-5 mb-6">

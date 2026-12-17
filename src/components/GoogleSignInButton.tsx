@@ -6,6 +6,7 @@ interface GoogleSignInButtonProps {
   disabled?: boolean;
   compact?: boolean;
   icon?: 'google' | 'drive';
+  tone?: 'light' | 'dark' | 'auto';
   className?: string;
 }
 
@@ -55,14 +56,22 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
   disabled = false,
   compact = false,
   icon = 'google',
+  tone = 'auto',
   className = '',
 }) => {
+  const toneClass =
+    tone === 'dark'
+      ? 'bg-white/[0.04] text-[#f8fafc] border border-blue-500/40 hover:bg-white/[0.09] hover:border-blue-400/70'
+      : tone === 'light'
+        ? 'bg-white text-slate-800 border border-slate-300 shadow-xs hover:bg-slate-50 hover:border-blue-400'
+        : 'bg-white text-slate-800 border border-slate-200 shadow-xs hover:bg-slate-50 hover:border-blue-400 dark:bg-white/[0.04] dark:text-[#f8fafc] dark:border-blue-500/40 dark:hover:bg-white/[0.09] dark:hover:border-blue-400/70';
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2 bg-white text-slate-800 border border-slate-300 rounded-xl shadow-xs hover:bg-slate-50 hover:border-blue-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed font-semibold transition-all whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+      className={`inline-flex items-center justify-center gap-2 rounded-[10px] disabled:opacity-50 disabled:cursor-not-allowed font-semibold transition-all whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${toneClass} ${
         compact ? 'px-3.5 py-2 text-xs' : 'px-4 py-2.5 text-sm'
       } ${className}`}
     >

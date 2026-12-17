@@ -1,19 +1,35 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-canvas: #f8fafc;
-  --color-surface: #ffffff;
-  --color-ink: #0f172a;
+  --font-sans: "Plus Jakarta Sans", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Space Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   --color-accent: #2563eb;
 }
 
 :root {
   --bg: #f8fafc;
+  --bg-panel: #ffffff;
+  --bg-panel-light: #f1f5f9;
   --ink: #0f172a;
+  --ink-dim: #475569;
+  --ink-muted: #64748b;
   --accent: #2563eb;
+  --accent-glow: #3b82f6;
+  --border: rgba(15, 23, 42, 0.08);
+}
+
+.dark {
+  --bg: #0b1120;
+  --bg-panel: #111c34;
+  --bg-panel-light: #182849;
+  --ink: #f8fafc;
+  --ink-dim: #94a3b8;
+  --ink-muted: #64748b;
+  --accent: #2563eb;
+  --accent-glow: #3b82f6;
+  --border: rgba(255, 255, 255, 0.08);
 }
 
 @layer base {
@@ -36,6 +52,119 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Tactile 3D pop-up zoom on hover & smooth zoom-out on leave across interactive buttons */
+  button:not(:disabled):not([data-no-3d]),
+  a.btn-3d {
+    transform: perspective(760px) translateZ(0) scale(1);
+    transform-origin: center center;
+    transition:
+      transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease;
+    will-change: transform;
+  }
+
+  button:not(:disabled):not([data-no-3d]):hover,
+  a.btn-3d:hover {
+    transform: perspective(760px) translateY(-2px) translateZ(14px) scale(1.04);
+    box-shadow:
+      0 10px 22px -6px rgba(15, 23, 42, 0.16),
+      0 4px 10px -4px rgba(37, 99, 235, 0.22);
+  }
+
+  .dark button:not(:disabled):not([data-no-3d]):hover,
+  .dark a.btn-3d:hover {
+    box-shadow:
+      0 12px 26px -6px rgba(2, 6, 23, 0.65),
+      0 4px 14px -4px rgba(59, 130, 246, 0.32);
+  }
+
+  button:not(:disabled):not([data-no-3d]):active,
+  a.btn-3d:active {
+    transform: perspective(760px) translateY(0px) translateZ(0px) scale(0.975);
+    transition-duration: 90ms;
+  }
+}
+
+/* Pronounced 3D pop-up utility for primary CTAs & feature tiles */
+.btn-3d-prominent {
+  transform: perspective(800px) translateZ(0) scale(1);
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms ease,
+    border-color 150ms ease !important;
+}
+
+.btn-3d-prominent:not(:disabled):hover {
+  transform: perspective(800px) translateY(-3px) translateZ(20px) scale(1.055) !important;
+  box-shadow:
+    0 16px 30px -8px rgba(37, 99, 235, 0.35),
+    0 6px 14px -4px rgba(15, 23, 42, 0.16) !important;
+}
+
+.dark .btn-3d-prominent:not(:disabled):hover {
+  box-shadow:
+    0 18px 34px -8px rgba(37, 99, 235, 0.5),
+    0 8px 18px -4px rgba(2, 6, 23, 0.72) !important;
+}
+
+.btn-3d-prominent:not(:disabled):active {
+  transform: perspective(800px) translateY(0px) translateZ(0px) scale(0.97) !important;
+}
+
+/* Subtle 3D lift for interactive tool suite cards */
+.card-3d {
+  transform: perspective(1000px) translateZ(0) scale(1);
+  transition:
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms ease;
+}
+
+.card-3d:hover {
+  transform: perspective(1000px) translateY(-3px) translateZ(10px) scale(1.012);
+  box-shadow:
+    0 18px 36px -14px rgba(15, 23, 42, 0.12),
+    0 6px 14px -6px rgba(37, 99, 235, 0.1);
+}
+
+.dark .card-3d:hover {
+  box-shadow:
+    0 20px 40px -14px rgba(2, 6, 23, 0.7),
+    0 6px 18px -6px rgba(37, 99, 235, 0.2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a.btn-3d,
+  .btn-3d-prominent,
+  .card-3d {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* Blueprint grid & radial top accent backdrop — crisp Light default + Variation 6 Dark Navy */
+.docflow-blueprint-bg {
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.1) 0%, transparent 56%),
+    linear-gradient(to right, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 48px 48px, 48px 48px;
+}
+
+.dark .docflow-blueprint-bg {
+  background-color: #0b1120;
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.2) 0%, transparent 58%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 48px 48px, 48px 48px;
 }
 
 ::-webkit-scrollbar {
@@ -48,12 +177,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.16);
+  background: rgba(100, 116, 139, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.3);
+  background: rgba(100, 116, 139, 0.48);
 }
 
 #docflow-print-root {
@@ -100,4 +229,3 @@
     break-after: auto;
   }
 }
-

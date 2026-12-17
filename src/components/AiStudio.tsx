@@ -33,6 +33,12 @@ import {
   useAiScannerEngine,
 } from '../lib/userAiScanner';
 import { AiScannerToggle } from './AiScannerToggle';
+import {
+  completeBackgroundTask,
+  failBackgroundTask,
+  startBackgroundTask,
+  updateBackgroundTask,
+} from '../lib/backgroundTasks';
 
 export type AiStudioMode = 'ocr-office' | 'pdf-to-image';
 
@@ -116,13 +122,17 @@ export const AiStudio: React.FC<AiStudioProps> = ({
 
     setErrorMsg('');
     setOcrLoading(true);
-    setOcrProgress(
-      useGoogleAi
-        ? `Starting Google Account AI scan (${userEmail || 'Google'})...`
-        : isOnline
-          ? 'Starting online AI & multilingual OCR...'
-          : 'Starting free offline Indian OCR...',
-    );
+    const initialMsg = useGoogleAi
+      ? `Starting Google Account AI scan (${userEmail || 'Google'})...`
+      : isOnline
+        ? 'Starting online AI & multilingual OCR...'
+        : 'Starting free offline Indian OCR...';
+    setOcrProgress(initialMsg);
+    const taskId = startBackgroundTask({
+      title: `OCR: ${activeDoc.title}`,
+      detail: initialMsg,
+      section: 'ai-studio',
+    });
     try {
       if (useGoogleAi && token) {
         const result = await runGoogleAccountPdfOcr(
@@ -131,24 +141,34 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           ocrLang,
           activeDoc.title,
           activeDoc.pageCount || 1,
-          (msg) => setOcrProgress(msg),
+          (msg) => {
+            setOcrProgress(msg);
+            updateBackgroundTask(taskId, { detail: msg });
+          },
         );
         setGoogleScanUrl(result.googleDocUrl || null);
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
         setSavedChangeDocId(activeDoc.id);
+        completeBackgroundTask(taskId, `OCR text & summary saved for "${activeDoc.title}".`);
       } else {
         const result = await runFreeLocalOcr(
           activeBytes,
-          (msg) => setOcrProgress(msg),
+          (msg) => {
+            setOcrProgress(msg);
+            updateBackgroundTask(taskId, { detail: msg });
+          },
           50,
           ocrLang,
           { preferOnlineAi: isOnline, title: activeDoc.title },
         );
         await onUpdateOcrAndSummary(activeDoc.id, result.fullText, result.summary);
         setSavedChangeDocId(activeDoc.id);
+        completeBackgroundTask(taskId, `OCR text & summary saved for "${activeDoc.title}".`);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'OCR failed.');
+      const msg = err instanceof Error ? err.message : 'OCR failed.';
+      setErrorMsg(msg);
+      failBackgroundTask(taskId, msg);
     } finally {
       setOcrLoading(false);
       setOcrProgress('');
@@ -237,11 +257,21 @@ export const AiStudio: React.FC<AiStudioProps> = ({
 
     setErrorMsg('');
     setConvertingFormat(format);
-    setConvertProgress(
-      useGoogleAi
-        ? `Preparing Google Account AI conversion (${userEmail || 'Google'})...`
-        : 'Preparing free offline conversion...',
-    );
+    const formatLabel =
+      format === 'docx' ? 'Word (.docx)' : format === 'xlsx' ? 'Excel (.xlsx)' : 'PowerPoint (.pptx)';
+    const initialMsg = useGoogleAi
+      ? `Preparing Google Account AI conversion (${userEmail || 'Google'})...`
+      : 'Preparing free offline conversion...';
+    setConvertProgress(initialMsg);
+    const taskId = startBackgroundTask({
+      title: `PDF to ${formatLabel}: ${activeDoc.title}`,
+      detail: initialMsg,
+      section: 'ai-studio',
+    });
+    const handleProgress = (msg: string) => {
+      setConvertProgress(msg);
+      updateBackgroundTask(taskId, { detail: msg });
+    };
     try {
       // Excel (.xlsx): ALWAYS use our vector-aware styled PDF-to-Excel engine directly on the PDF bytes
       // so exact table gridlines, borders, cell fill colors, fonts, bold/italic/underline, wrapped multi-line
@@ -252,8 +282,9 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           ocrLang,
           preferOnlineAi: isOnline,
           googleAccessToken: useGoogleAi && token ? token : undefined,
-          onProgress: (msg) => setConvertProgress(msg),
+          onProgress: handleProgress,
         });
+        completeBackgroundTask(taskId, `${formatLabel} exported for "${activeDoc.title}".`);
         return;
       }
 
@@ -266,8 +297,9 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           ocrLang,
           preferOnlineAi: isOnline,
           googleAccessToken: useGoogleAi && token ? token : undefined,
-          onProgress: (msg) => setConvertProgress(msg),
+          onProgress: handleProgress,
         });
+        completeBackgroundTask(taskId, `${formatLabel} exported for "${activeDoc.title}".`);
         return;
       }
 
@@ -280,12 +312,15 @@ export const AiStudio: React.FC<AiStudioProps> = ({
           ocrLang,
           preferOnlineAi: isOnline,
           googleAccessToken: useGoogleAi && token ? token : undefined,
-          onProgress: (msg) => setConvertProgress(msg),
+          onProgress: handleProgress,
         });
+        completeBackgroundTask(taskId, `${formatLabel} exported for "${activeDoc.title}".`);
         return;
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Office conversion failed.');
+      const msg = err instanceof Error ? err.message : 'Office conversion failed.';
+      setErrorMsg(msg);
+      failBackgroundTask(taskId, msg);
     } finally {
       setConvertingFormat(null);
       setConvertProgress('');

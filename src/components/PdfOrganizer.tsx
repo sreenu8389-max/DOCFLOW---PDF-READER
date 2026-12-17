@@ -26,6 +26,12 @@ import {
   triggerDownload,
 } from '../lib/pdfEngine';
 import { idbGetPdfBytes } from '../lib/indexedDb';
+import {
+  completeBackgroundTask,
+  failBackgroundTask,
+  startBackgroundTask,
+  updateBackgroundTask,
+} from '../lib/backgroundTasks';
 
 interface PdfOrganizerProps {
   documents: DocFlowDocument[];
@@ -195,6 +201,11 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     setWorking(true);
     setErrorMsg('');
     setStatusMsg('Applying page order & rotations...');
+    const taskId = startBackgroundTask({
+      title: `Organize PDF: ${activeDoc.title}`,
+      detail: 'Applying page order & rotations...',
+      section: 'organizer',
+    });
     try {
       const updated = await organizePdf(
         activeBytes,
@@ -213,11 +224,14 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       setSavedStructurePdf(savedExport);
       setLastSavedPdf(savedExport);
       setStatusMsg('Page changes saved — you can now download the updated PDF.');
+      completeBackgroundTask(taskId, `Updated page layout saved for "${activeDoc.title}".`);
       setTimeout(() => setStatusMsg(''), 3500);
     } catch (err) {
       lastInternalSavedBytesRef.current = null;
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save page changes.');
+      const msg = err instanceof Error ? err.message : 'Failed to save page changes.';
+      setErrorMsg(msg);
       setStatusMsg('');
+      failBackgroundTask(taskId, msg);
     } finally {
       setWorking(false);
     }
@@ -230,6 +244,11 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     setWorking(true);
     setErrorMsg('');
     setStatusMsg('Splitting selected pages into new PDF...');
+    const taskId = startBackgroundTask({
+      title: `Split PDF: ${activeDoc.title}`,
+      detail: `Extracting ${selectedPages.length} selected ${selectedPages.length === 1 ? 'page' : 'pages'}...`,
+      section: 'organizer',
+    });
     try {
       const splitBytes = await splitPdf(activeBytes, selectedPages);
       const base = activeDoc.title.replace(/\.pdf$/i, '');
@@ -243,11 +262,14 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       setSavedStructurePdf(savedExport);
       setLastSavedPdf(savedExport);
       setStatusMsg('Split PDF saved to Library — you can now download it.');
+      completeBackgroundTask(taskId, `Saved "${splitTitle}" to your Library.`);
       setTimeout(() => setStatusMsg(''), 3500);
     } catch (err) {
       lastInternalSavedBytesRef.current = null;
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to split selected pages.');
+      const msg = err instanceof Error ? err.message : 'Failed to split selected pages.';
+      setErrorMsg(msg);
       setStatusMsg('');
+      failBackgroundTask(taskId, msg);
     } finally {
       setWorking(false);
     }
@@ -258,15 +280,26 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     setWorking(true);
     setErrorMsg('');
     setStatusMsg('Merging PDFs...');
+    const cleanTitle = (mergeTitle.trim() || 'Merged PDF').replace(/\.pdf$/i, '');
+    const taskId = startBackgroundTask({
+      title: `Merge ${mergeIds.length} PDFs: ${cleanTitle}`,
+      detail: `Loading ${mergeIds.length} documents to combine...`,
+      section: 'organizer',
+    });
     try {
       const byteArrays: Uint8Array[] = [];
-      for (const id of mergeIds) {
+      for (let idx = 0; idx < mergeIds.length; idx++) {
+        const id = mergeIds[idx];
+        updateBackgroundTask(taskId, {
+          detail: `Reading document ${idx + 1} of ${mergeIds.length}...`,
+          progress: Math.round(((idx + 1) / (mergeIds.length + 1)) * 100),
+        });
         const b = await idbGetPdfBytes(id);
         if (b) byteArrays.push(b);
       }
       if (byteArrays.length >= 2) {
+        updateBackgroundTask(taskId, { detail: 'Merging pages into combined PDF...', progress: 90 });
         const merged = await mergePdfs(byteArrays);
-        const cleanTitle = (mergeTitle.trim() || 'Merged PDF').replace(/\.pdf$/i, '');
         const savedExport: SavedPdfExport = {
           bytes: merged,
           filename: `${cleanTitle}.pdf`,
@@ -277,12 +310,17 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
         setSavedMergedPdf(savedExport);
         setLastSavedPdf(savedExport);
         setStatusMsg('Merged PDF saved to Library — you can now download it.');
+        completeBackgroundTask(taskId, `Merged "${cleanTitle}.pdf" saved to your Library.`);
         setTimeout(() => setStatusMsg(''), 3500);
+      } else {
+        failBackgroundTask(taskId, 'Could not read at least two selected PDFs.');
       }
     } catch (err) {
       lastInternalSavedBytesRef.current = null;
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to merge PDFs.');
+      const msg = err instanceof Error ? err.message : 'Failed to merge PDFs.';
+      setErrorMsg(msg);
       setStatusMsg('');
+      failBackgroundTask(taskId, msg);
     } finally {
       setWorking(false);
     }
@@ -293,6 +331,12 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     setWorking(true);
     setErrorMsg('');
     setStatusMsg(`Compressing (${preset} preset)...`);
+    const docName = activeDoc?.title || 'Document';
+    const taskId = startBackgroundTask({
+      title: `Compress PDF: ${docName}`,
+      detail: `Compressing with ${preset} preset...`,
+      section: 'organizer',
+    });
     try {
       const out = await compressPdf(activeBytes, preset);
       setSavedCompressedPdf(null);
@@ -302,10 +346,16 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
         afterSize: out.byteLength,
       });
       setStatusMsg('Compression complete — save changes to enable Download PDF.');
+      completeBackgroundTask(
+        taskId,
+        `Compressed from ${formatBytes(activeBytes.byteLength)} to ${formatBytes(out.byteLength)}.`,
+      );
       setTimeout(() => setStatusMsg(''), 3500);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Compression failed.');
+      const msg = err instanceof Error ? err.message : 'Compression failed.';
+      setErrorMsg(msg);
       setStatusMsg('');
+      failBackgroundTask(taskId, msg);
     } finally {
       setWorking(false);
     }
@@ -316,8 +366,13 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     setWorking(true);
     setErrorMsg('');
     setStatusMsg('Saving compressed PDF to Library...');
+    const base = (activeDoc?.title || 'Document').replace(/\.pdf$/i, '');
+    const taskId = startBackgroundTask({
+      title: `Save Compressed: ${base}`,
+      detail: 'Saving compressed PDF to Library...',
+      section: 'organizer',
+    });
     try {
-      const base = (activeDoc?.title || 'Document').replace(/\.pdf$/i, '');
       const savedExport: SavedCompressedExport = {
         bytes: compressedResult.bytes,
         filename: `${base}_compressed.pdf`,
@@ -330,11 +385,14 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       setSavedCompressedPdf(savedExport);
       setLastSavedPdf({ bytes: savedExport.bytes, filename: savedExport.filename });
       setStatusMsg('Compressed PDF saved — you can now download it.');
+      completeBackgroundTask(taskId, `"${base} (Compressed)" saved and ready to download.`);
       setTimeout(() => setStatusMsg(''), 3500);
     } catch (err) {
       lastInternalSavedBytesRef.current = null;
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save compressed PDF.');
+      const msg = err instanceof Error ? err.message : 'Failed to save compressed PDF.';
+      setErrorMsg(msg);
       setStatusMsg('');
+      failBackgroundTask(taskId, msg);
     } finally {
       setWorking(false);
     }

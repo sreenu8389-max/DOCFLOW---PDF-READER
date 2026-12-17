@@ -175,7 +175,11 @@ export function recordSiteTrafficHit(pagePath: string): void {
     normalized === '/privacy' ||
     normalized === '/privacy-policy' ||
     normalized === '/terms' ||
-    normalized === '/terms-and-conditions'
+    normalized === '/terms-and-conditions' ||
+    normalized === '/support' ||
+    normalized === '/help' ||
+    normalized === '/about' ||
+    normalized === '/developer'
   ) {
     return;
   }

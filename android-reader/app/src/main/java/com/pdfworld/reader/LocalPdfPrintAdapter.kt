@@ -1,4 +1,4 @@
-package online.docflowpdf.reader
+package com.pdfworld.reader
 
 import android.os.Bundle
 import android.os.CancellationSignal

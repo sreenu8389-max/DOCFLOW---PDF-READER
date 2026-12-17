@@ -64,14 +64,24 @@ export const GoogleAdSlot: React.FC<GoogleAdSlotProps> = ({
     return null;
   }
 
+  const isLibrary = placement === 'library';
+
   // Live Google AdSense unit
   if (canServeUnit) {
     return (
       <aside
         aria-label="Advertisement"
-        className={`w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs ${className}`}
+        className={`w-full rounded-2xl border px-4 py-3 ${
+          isLibrary
+            ? 'border-slate-200 bg-white shadow-xs dark:border-white/[0.08] dark:bg-[#111c34] dark:shadow-[0_8px_24px_rgba(0,0,0,0.28)]'
+            : 'border-slate-200 bg-white shadow-xs'
+        } ${className}`}
       >
-        <div className="font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1">
+        <div
+          className={`font-mono text-[10px] uppercase tracking-wider mb-1 ${
+            isLibrary ? 'text-slate-500 dark:text-[#64748b]' : 'text-slate-500'
+          }`}
+        >
           Advertisement
         </div>
         <ins
@@ -98,14 +108,38 @@ export const GoogleAdSlot: React.FC<GoogleAdSlotProps> = ({
 
   return (
     <div
-      className={`w-full rounded-2xl border border-dashed border-blue-300 bg-blue-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 ${className}`}
+      className={`w-full rounded-2xl border border-dashed px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+        isLibrary
+          ? 'border-blue-300 bg-blue-50/70 text-slate-700 dark:border-blue-500/35 dark:bg-[#111c34]/80 dark:text-[#94a3b8]'
+          : 'border-blue-300 bg-blue-50/70 text-slate-700'
+      } ${className}`}
     >
       <span>
-        <strong className="font-mono text-[11px] text-slate-900">
+        <strong
+          className={`font-mono text-[11px] ${
+            isLibrary ? 'text-slate-900 dark:text-[#f8fafc]' : 'text-slate-900'
+          }`}
+        >
           Google AdSense Slot ({placement}):
         </strong>{' '}
-        Add <code className="font-mono bg-white border border-slate-200 rounded px-1">VITE_ADSENSE_CLIENT_ID</code> and{' '}
-        <code className="font-mono bg-white border border-slate-200 rounded px-1">
+        Add{' '}
+        <code
+          className={`font-mono rounded px-1 border ${
+            isLibrary
+              ? 'bg-white border-slate-200 dark:bg-[#0b1120] dark:border-white/[0.1] dark:text-[#93c5fd]'
+              : 'bg-white border-slate-200'
+          }`}
+        >
+          VITE_ADSENSE_CLIENT_ID
+        </code>{' '}
+        and{' '}
+        <code
+          className={`font-mono rounded px-1 border ${
+            isLibrary
+              ? 'bg-white border-slate-200 dark:bg-[#0b1120] dark:border-white/[0.1] dark:text-[#93c5fd]'
+              : 'bg-white border-slate-200'
+          }`}
+        >
           {placement === 'library' ? 'VITE_ADSENSE_SLOT_LIBRARY' : 'VITE_ADSENSE_SLOT_TOOL'}
         </code>{' '}
         to activate live ads. Only visible to you as owner.
@@ -113,7 +147,9 @@ export const GoogleAdSlot: React.FC<GoogleAdSlotProps> = ({
       <button
         type="button"
         onClick={() => setDismissedNotice(true)}
-        className="text-xs font-semibold text-blue-700 hover:underline"
+        className={`text-xs font-semibold hover:underline ${
+          isLibrary ? 'text-blue-700 dark:text-[#93c5fd]' : 'text-blue-700'
+        }`}
       >
         Hide
       </button>

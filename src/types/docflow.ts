@@ -161,7 +161,8 @@ export type WorkspaceSection =
   | 'viewer'
   | 'scanner'
   | 'organizer'
-  | 'ai-studio';
+  | 'ai-studio'
+  | 'downloads';
 
 export type CompressionPreset = 'extreme' | 'recommended' | 'high';
 export type ScanFilter = 'original' | 'flat' | 'color' | 'bw';

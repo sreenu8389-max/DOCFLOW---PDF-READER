@@ -1,7 +1,7 @@
 # 123PDFWORLD Reader — Google Play Store Publishing Guide (.aab)
 
 ## 1. Create a Permanent Upload Keystore (One-Time Setup)
-Google Play requires every future update of `online.docflowpdf.reader` to be signed with the same upload key. Run this once on your machine or Cloud Shell and back up the `.jks` file safely:
+Google Play requires every future update of `com.pdfworld.reader` to be signed with the same upload key. Run this once on your machine or Cloud Shell and back up the `.jks` file safely:
 
 ```bash
 keytool -genkeypair -v \
@@ -25,7 +25,7 @@ Download the **`123PDFWORLD-Reader-Android-PlayStore-aab`** artifact (`123PDFWOR
 
 ## 3. Upload in Google Play Console
 - **App Name:** `123PDFWORLD – Offline PDF Reader`
-- **Package Name:** `online.docflowpdf.reader`
+- **Package Name:** `com.pdfworld.reader`
 - **Upload File:** `123PDFWORLD-Reader-Android-<version>-PlayStore.aab`
 - **Privacy Policy URL:** `https://123pdfworld.com/privacy`
 - **Support Email:** `ceo@123pdfworld.com`

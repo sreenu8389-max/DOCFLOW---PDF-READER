@@ -1,3 +1,3 @@
--keepclassmembers class online.docflowpdf.reader.DocFlowJsBridge {
+-keepclassmembers class com.pdfworld.reader.DocFlowJsBridge {
     @android.webkit.JavascriptInterface <methods>;
 }

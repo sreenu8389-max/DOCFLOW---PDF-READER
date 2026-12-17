@@ -1,4 +1,4 @@
-package online.docflowpdf.reader
+package com.pdfworld.reader
 
 import android.util.Base64
 import android.webkit.JavascriptInterface

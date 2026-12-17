@@ -46,6 +46,12 @@ import {
 import { AiScannerToggle } from './AiScannerToggle';
 import { HardwareScannerPanel } from './HardwareScannerPanel';
 import type { ScannedHardwarePage } from '../lib/scannerBridge';
+import {
+  completeBackgroundTask,
+  failBackgroundTask,
+  startBackgroundTask,
+  updateBackgroundTask,
+} from '../lib/backgroundTasks';
 
 interface PhotoScannerProps {
   initialFiles?: File[];
@@ -746,13 +752,17 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     }
 
     setRecognizingOcr(true);
-    setStatusMsg(
-      useGoogleAi
-        ? `Running fast AI scan with your Google account (${userEmail || 'Google'})...`
-        : isOnline
-          ? `Running online AI OCR (${getOcrLanguageOption(ocrLang).shortLabel})...`
-          : `Identifying script & extracting text offline (${getOcrLanguageOption(ocrLang).shortLabel})...`,
-    );
+    const initialMsg = useGoogleAi
+      ? `Running fast AI scan with your Google account (${userEmail || 'Google'})...`
+      : isOnline
+        ? `Running online AI OCR (${getOcrLanguageOption(ocrLang).shortLabel})...`
+        : `Identifying script & extracting text offline (${getOcrLanguageOption(ocrLang).shortLabel})...`;
+    setStatusMsg(initialMsg);
+    const taskId = startBackgroundTask({
+      title: `Scan OCR: ${docTitle || 'Scan'} (${activePage.name})`,
+      detail: initialMsg,
+      section: 'scanner',
+    });
     try {
       const imgUrl = activePage.flattenedDataUrl || activePage.rawDataUrl;
       if (useGoogleAi && token) {
@@ -777,17 +787,19 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
           );
           const langs = detectDocumentLanguages(res.text);
           const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'Auto';
-          setStatusMsg(
-            res.text
-              ? `Extracted via your Google Account AI (${langSummary})`
-              : 'No readable text detected in this scan',
-          );
+          const doneMsg = res.text
+            ? `Extracted via your Google Account AI (${langSummary})`
+            : 'No readable text detected in this scan';
+          setStatusMsg(doneMsg);
+          completeBackgroundTask(taskId, doneMsg);
           setTimeout(() => setStatusMsg(''), 3500);
         } catch (googleErr) {
           if (googleErr instanceof Error && googleErr.name === 'DriveAuthError') {
             throw googleErr;
           }
-          setStatusMsg('Google Drive OCR returned a temporary error; falling back to local OCR...');
+          const fallbackMsg = 'Google Drive OCR returned a temporary error; falling back to local OCR...';
+          setStatusMsg(fallbackMsg);
+          updateBackgroundTask(taskId, { detail: fallbackMsg });
           const fallbackText = await ocrImageDataUrl(imgUrl, ocrLang, {
             preferOnlineAi: isOnline,
             title: `${docTitle || 'Scan'} - ${activePage.name}`,
@@ -797,11 +809,11 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
           );
           const langs = detectDocumentLanguages(fallbackText);
           const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'None detected';
-          setStatusMsg(
-            fallbackText
-              ? `Text extracted via fallback OCR (${langSummary})`
-              : 'No readable text detected in this scan',
-          );
+          const doneMsg = fallbackText
+            ? `Text extracted via fallback OCR (${langSummary})`
+            : 'No readable text detected in this scan';
+          setStatusMsg(doneMsg);
+          completeBackgroundTask(taskId, doneMsg);
           setTimeout(() => setStatusMsg(''), 3500);
         }
       } else {
@@ -814,15 +826,17 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
         );
         const langs = detectDocumentLanguages(text);
         const langSummary = langs.length > 0 ? langs.map((l) => l.nativeLabel).join(', ') : 'None detected';
-        setStatusMsg(
-          text
-            ? `Text extracted (${langSummary})`
-            : 'No readable text detected in this scan',
-        );
+        const doneMsg = text
+          ? `Text extracted (${langSummary})`
+          : 'No readable text detected in this scan';
+        setStatusMsg(doneMsg);
+        completeBackgroundTask(taskId, doneMsg);
         setTimeout(() => setStatusMsg(''), 3000);
       }
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Scan OCR failed.');
+      const msg = err instanceof Error ? err.message : 'Scan OCR failed.';
+      setStatusMsg(msg);
+      failBackgroundTask(taskId, msg);
     } finally {
       setRecognizingOcr(false);
     }
@@ -832,19 +846,30 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     if (pages.length === 0) return;
     setProcessing(true);
     setStatusMsg('Assembling multi-page A4 PDF...');
+    const cleanTitle = docTitle.trim() || 'Scanned Document';
+    const taskId = startBackgroundTask({
+      title: `Build Scanned PDF: ${cleanTitle}`,
+      detail: `Assembling ${pages.length} scanned ${pages.length === 1 ? 'page' : 'pages'} into A4 PDF...`,
+      section: 'scanner',
+    });
     try {
       const pdfBytes = await createPdfFromScannedCanvases(
         pages.map((p) => p.flattenedDataUrl || p.rawDataUrl),
       );
-      const cleanTitle = docTitle.trim() || 'Scanned Document';
       if (downloadOnly) {
         triggerDownload(pdfBytes, `${cleanTitle}.pdf`);
+        completeBackgroundTask(taskId, `Downloaded "${cleanTitle}.pdf" (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}).`);
       } else {
         stopCamera();
         await onSaveScannedPdf(pdfBytes, cleanTitle);
         setStatusMsg('Saved to Library');
+        completeBackgroundTask(taskId, `Saved "${cleanTitle}" (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}) to Library.`);
         setTimeout(() => setStatusMsg(''), 2500);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build scanned PDF.';
+      setStatusMsg(msg);
+      failBackgroundTask(taskId, msg);
     } finally {
       setProcessing(false);
     }

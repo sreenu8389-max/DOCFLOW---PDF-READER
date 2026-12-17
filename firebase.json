@@ -124,6 +124,22 @@
         "destination": "/terms-and-conditions.html"
       },
       {
+        "source": "/support",
+        "destination": "/support.html"
+      },
+      {
+        "source": "/help",
+        "destination": "/support.html"
+      },
+      {
+        "source": "/about",
+        "destination": "/about.html"
+      },
+      {
+        "source": "/developer",
+        "destination": "/about.html"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }
