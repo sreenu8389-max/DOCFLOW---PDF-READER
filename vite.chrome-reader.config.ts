@@ -97,8 +97,11 @@ export default defineConfig(() => {
                 /<script\s+type="module"/i,
                 '<script src="./chrome-bridge.js"></script>\n    <script type="module"',
               )
-              // Strip static web SEO fallback inside #root
-              .replace(/<div id="root">[\s\S]*?<\/div>/i, '<div id="root"></div>');
+              // Strip entire static web SEO fallback inside #root (including nested FAQ divs & footer)
+              .replace(
+                /<div id="root">[\s\S]*<\/div>(?=\s*(?:<script|<\/body>))/i,
+                '<div id="root"></div>',
+              );
           },
         },
       },
@@ -133,6 +136,7 @@ export default defineConfig(() => {
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',
+            'appx',
             'docflow-app.ico',
             'favicon.ico',
             'apple-touch-icon.png',

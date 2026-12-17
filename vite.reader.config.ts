@@ -83,8 +83,11 @@ export default defineConfig(() => {
               /<script[^>]*googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[\s\S]*?<\/script>/gi,
               '',
             )
-            // Remove static web SEO fallback inside #root so the native window launches cleanly
-            .replace(/<div id="root">[\s\S]*?<\/div>/i, '<div id="root"></div>');
+            // Remove entire static web SEO fallback inside #root (including nested FAQ divs & footer)
+            .replace(
+              /<div id="root">[\s\S]*<\/div>(?=\s*(?:<script|<\/body>))/i,
+              '<div id="root"></div>',
+            );
         },
       },
       {

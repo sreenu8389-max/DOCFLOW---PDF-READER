@@ -24,7 +24,7 @@ const GITHUB_RELEASES_API =
 const GITHUB_RELEASES_PAGE =
   'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/latest';
 const APP_WEBSITE = 'https://123pdfworld.com';
-const FALLBACK_VERSION = '1.2.4';
+const FALLBACK_VERSION = '1.2.5';
 
 interface MobileReaderAppMenuProps {
   activeDocTitle?: string;
