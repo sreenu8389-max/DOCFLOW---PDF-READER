@@ -649,6 +649,199 @@ async function listWindowsUsbTokens() {
   }
 }
 
+const WINDOWS_SIGN_CMS_PS = `
+param(
+  [Parameter(Mandatory=$true)][string]$MetaPath,
+  [Parameter(Mandatory=$true)][string]$DataPath,
+  [Parameter(Mandatory=$true)][string]$OutPath
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+function Write-Result($obj) {
+  $obj | ConvertTo-Json -Compress
+}
+
+try {
+  Add-Type -AssemblyName System.Security
+  $meta = ([System.IO.File]::ReadAllText($MetaPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+  $thumbprint = ([string]$meta.thumbprint) -replace '\\s+', ''
+  $pin = if ($meta.pin) { [string]$meta.pin } else { '' }
+  $dataBytes = [System.IO.File]::ReadAllBytes($DataPath)
+
+  $cert = $null
+  $openedStore = $null
+  foreach ($locName in @('CurrentUser', 'LocalMachine')) {
+    $st = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', $locName)
+    $st.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $found = $st.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $thumbprint, $false)
+    if ($found.Count -gt 0) {
+      $cert = $found[0]
+      $openedStore = $st
+      break
+    }
+    $st.Close()
+  }
+
+  if ($null -eq $cert) {
+    Write-Result @{ ok = $false; error = 'Selected USB token certificate not found in Windows Certificate Store. Reinsert the USB token and refresh.' }
+    exit 0
+  }
+
+  try {
+    if ($pin) {
+      try {
+        $rsaTmp = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+        if ($rsaTmp -is [System.Security.Cryptography.RSACng]) {
+          $pinBytes = [System.Text.Encoding]::Unicode.GetBytes($pin + [char]0)
+          $prop = New-Object System.Security.Cryptography.CngProperty('SmartCardPin', $pinBytes, [System.Security.Cryptography.CngPropertyOptions]::None)
+          $rsaTmp.Key.SetProperty($prop)
+        }
+        if ($rsaTmp) { try { $rsaTmp.Dispose() } catch {} }
+      } catch {}
+    }
+
+    $cmsDer = $null
+    $lastErr = ''
+    foreach ($incOpt in @(
+      [System.Security.Cryptography.X509Certificates.X509IncludeOption]::ExcludeRoot,
+      [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    )) {
+      try {
+        $contentInfo = New-Object System.Security.Cryptography.Pkcs.ContentInfo (,$dataBytes)
+        $signedCms = New-Object System.Security.Cryptography.Pkcs.SignedCms ($contentInfo, $true)
+        $signer = New-Object System.Security.Cryptography.Pkcs.CmsSigner ($cert)
+        $signer.DigestAlgorithm = New-Object System.Security.Cryptography.Oid('2.16.840.1.101.3.4.2.1')
+        $signer.IncludeOption = $incOpt
+        $signer.SignedAttributes.Add((New-Object System.Security.Cryptography.Pkcs.Pkcs9SigningTime))
+        $signedCms.ComputeSignature($signer, $false)
+        $cmsDer = $signedCms.Encode()
+        break
+      } catch {
+        $ex = $_.Exception
+        while ($ex.InnerException) { $ex = $ex.InnerException }
+        $hrHex = ('0x{0:X8}' -f ($ex.HResult -band 0xFFFFFFFF))
+        $lastErr = "$($ex.Message) ($hrHex)"
+        if ($hrHex -match '8010006E|80090036|800704C7') {
+          Write-Result @{ ok = $false; error = 'USB Token signing was cancelled by the user.'; pinOrCancel = $true }
+          exit 0
+        }
+        if ($hrHex -match '8010006B') {
+          Write-Result @{ ok = $false; error = 'Incorrect USB Token PIN. Please verify your token PIN and try again.'; pinOrCancel = $true }
+          exit 0
+        }
+        if ($hrHex -match '8010006C') {
+          Write-Result @{ ok = $false; error = 'USB Token PIN is locked/blocked. Unlock it using your USB token manager utility.'; pinOrCancel = $true }
+          exit 0
+        }
+      }
+    }
+
+    if ($null -eq $cmsDer -or $cmsDer.Length -eq 0) {
+      Write-Result @{ ok = $false; error = $(if ($lastErr) { $lastErr } else { 'USB token failed to produce a PKCS#7 signature.' }) }
+      exit 0
+    }
+
+    try {
+      $verifyInfo = New-Object System.Security.Cryptography.Pkcs.ContentInfo (,$dataBytes)
+      $verifyCms = New-Object System.Security.Cryptography.Pkcs.SignedCms ($verifyInfo, $true)
+      $verifyCms.Decode($cmsDer)
+      $verifyCms.CheckSignature($true)
+    } catch {
+      Write-Result @{ ok = $false; error = "Token signature verification failed: $($_.Exception.Message)" }
+      exit 0
+    }
+
+    [System.IO.File]::WriteAllBytes($OutPath, $cmsDer)
+    Write-Result @{ ok = $true; bytesLen = $cmsDer.Length }
+  } finally {
+    if ($openedStore) { try { $openedStore.Close() } catch {} }
+  }
+} catch {
+  $ex = $_.Exception
+  while ($ex.InnerException) { $ex = $ex.InnerException }
+  Write-Result @{ ok = $false; error = $ex.Message }
+  exit 0
+}
+`;
+
+async function signCmsDetachedWindows(thumbprint, dataBytes, pin = '') {
+  const cleanThumb = String(thumbprint || '').replace(/\s+/g, '');
+  if (!/^[a-fA-F0-9]{20,128}$/.test(cleanThumb)) {
+    throw new Error('Invalid certificate thumbprint format.');
+  }
+  const suffix = crypto.randomBytes(6).toString('hex');
+  const tmpScript = path.join(os.tmpdir(), `docflow-cms-${suffix}.ps1`);
+  const tmpMeta = path.join(os.tmpdir(), `docflow-cms-${suffix}.json`);
+  const tmpData = path.join(os.tmpdir(), `docflow-cms-${suffix}.bin`);
+  const tmpOut = path.join(os.tmpdir(), `docflow-cms-${suffix}.p7s`);
+
+  try {
+    fs.writeFileSync(tmpScript, WINDOWS_SIGN_CMS_PS, 'utf8');
+    fs.writeFileSync(
+      tmpMeta,
+      JSON.stringify({ thumbprint: cleanThumb, pin: String(pin || '') }),
+      { encoding: 'utf8', mode: 0o600 },
+    );
+    fs.writeFileSync(tmpData, Buffer.from(dataBytes));
+
+    const psCandidates = getWindowsPowerShellCandidates();
+    let lastError = 'Windows USB token PKCS#7 signing failed.';
+
+    for (let i = 0; i < psCandidates.length; i += 1) {
+      const psExe = psCandidates[i];
+      const res = await runExecFile(
+        psExe,
+        [
+          '-STA',
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          tmpScript,
+          '-MetaPath',
+          tmpMeta,
+          '-DataPath',
+          tmpData,
+          '-OutPath',
+          tmpOut,
+        ],
+        { timeout: 120000, allowNonZero: true, windowsHide: false },
+      );
+
+      const parsed = parseLastJsonObject(res.stdout);
+      if (parsed && parsed.ok && fs.existsSync(tmpOut)) {
+        const cmsBuf = fs.readFileSync(tmpOut);
+        if (cmsBuf.length > 0) {
+          return cmsBuf.toString('base64');
+        }
+      }
+
+      if (parsed && parsed.error) {
+        lastError = String(parsed.error);
+        if (parsed.pinOrCancel) {
+          throw new Error(lastError);
+        }
+      } else {
+        const stderrClean = (res.stderr || '').trim();
+        const stdoutClean = (res.stdout || '').trim();
+        lastError =
+          stderrClean ||
+          stdoutClean ||
+          `Windows USB token signing exited with code ${res.code}. Ensure your USB token driver is installed and the token is plugged in.`;
+      }
+    }
+
+    throw new Error(lastError);
+  } finally {
+    for (const f of [tmpScript, tmpMeta, tmpData, tmpOut]) {
+      try { fs.unlinkSync(f); } catch {}
+    }
+  }
+}
+
 async function signWindowsUsbToken(thumbprint, attrsDerB64, pin = '') {
   const cleanThumb = String(thumbprint || '').replace(/\s+/g, '');
   if (!/^[a-fA-F0-9]{20,128}$/.test(cleanThumb)) {
@@ -673,8 +866,19 @@ async function signWindowsUsbToken(thumbprint, attrsDerB64, pin = '') {
       const psExe = psCandidates[i];
       const res = await runExecFile(
         psExe,
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', tmpScript, '-PayloadPath', tmpPayload],
-        { timeout: 120000, allowNonZero: true },
+        [
+          '-STA',
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          tmpScript,
+          '-PayloadPath',
+          tmpPayload,
+        ],
+        { timeout: 120000, allowNonZero: true, windowsHide: false },
       );
 
       const parsed = parseLastJsonObject(res.stdout);
@@ -985,7 +1189,22 @@ async function signAttrsWithUsbToken(payload) {
   throw new Error(`Native USB token signing is not supported on platform: ${process.platform}`);
 }
 
+async function signCmsDetachedWithUsbToken(payload) {
+  if (process.platform !== 'win32') {
+    throw new Error('UNSUPPORTED_CMS_PLATFORM');
+  }
+  if (!payload || !payload.dataBytes || !payload.dataBytes.length) {
+    throw new Error('Missing PDF ByteRange payload for CMS signing.');
+  }
+  return signCmsDetachedWindows(
+    String(payload.thumbprint || ''),
+    payload.dataBytes,
+    String(payload.pin || ''),
+  );
+}
+
 module.exports = {
   listUsbTokenCertificates,
   signAttrsWithUsbToken,
+  signCmsDetachedWithUsbToken,
 };

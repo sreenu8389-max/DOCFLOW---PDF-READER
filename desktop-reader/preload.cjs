@@ -2,10 +2,17 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+let resolvedVersion = '1.2.3';
+try {
+  resolvedVersion = require('./package.json').version || '1.2.3';
+} catch {
+  // fallback
+}
+
 contextBridge.exposeInMainWorld('docflowNative', {
   isNativeDesktop: true,
   platform: process.platform,
-  appVersion: '1.1.2',
+  appVersion: resolvedVersion,
 
   /** Retrieve any .pdf files passed via OS double-click / command line at startup */
   getPendingPdfs: () => ipcRenderer.invoke('docflow:getPendingPdfs'),
@@ -54,6 +61,45 @@ contextBridge.exposeInMainWorld('docflowNative', {
   /** Open external URL (e.g. https://123pdfworld.com/) in the user's system browser */
   openExternal: (url) => ipcRenderer.invoke('docflow:openExternal', url),
 
+  /** Invoke native OS Share Sheet (Windows 10/11 WinRT Share UI) for sharing a PDF file */
+  sharePdf: (fileName, bytes) =>
+    ipcRenderer.invoke('docflow:sharePdf', {
+      fileName: typeof fileName === 'string' ? fileName : 'Document.pdf',
+      bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+    }),
+
+  /** Invoke native OS Share Sheet (Windows 10/11 WinRT Share UI) for sharing text / app link */
+  shareText: (title, text, url) =>
+    ipcRenderer.invoke('docflow:shareText', {
+      title: typeof title === 'string' ? title : '123PDFWORLD PDF Reader',
+      text: typeof text === 'string' ? text : '',
+      url: typeof url === 'string' ? url : 'https://123pdfworld.com',
+    }),
+
+  /** Highlight a staged or saved PDF in Windows Explorer / Linux file manager */
+  revealInFolder: (payload) =>
+    ipcRenderer.invoke('docflow:revealInFolder', {
+      filePath: payload?.filePath || '',
+      fileName: payload?.fileName || 'Document.pdf',
+      bytes: payload?.bytes
+        ? payload.bytes instanceof Uint8Array
+          ? payload.bytes
+          : new Uint8Array(payload.bytes)
+        : null,
+    }),
+
+  /** Launch Windows Bluetooth File Transfer wizard (fsquirt.exe) for a PDF */
+  sendBluetooth: (payload) =>
+    ipcRenderer.invoke('docflow:sendBluetooth', {
+      filePath: payload?.filePath || '',
+      fileName: payload?.fileName || 'Document.pdf',
+      bytes: payload?.bytes
+        ? payload.bytes instanceof Uint8Array
+          ? payload.bytes
+          : new Uint8Array(payload.bytes)
+        : null,
+    }),
+
   /** Stage current PDF bytes on loopback and open https://123pdfworld.com directly in the web editor */
   handoffPdfToWeb: (bytes, title) =>
     ipcRenderer.invoke('docflow:handoffPdfToWeb', {
@@ -87,6 +133,15 @@ contextBridge.exposeInMainWorld('docflowNative', {
   usbTokens: {
     listCertificates: () => ipcRenderer.invoke('docflow:usbList'),
     signAttrs: (payload) => ipcRenderer.invoke('docflow:usbSign', payload),
+    signCms: (payload) =>
+      ipcRenderer.invoke('docflow:usbSignCms', {
+        thumbprint: payload?.thumbprint || '',
+        dataBytes:
+          payload?.dataBytes instanceof Uint8Array
+            ? payload.dataBytes
+            : new Uint8Array(payload?.dataBytes || []),
+        pin: payload?.pin || '',
+      }),
   },
 
   /** Native USB, Network (LAN), and Wi-Fi (eSCL/AirScan) physical scanner & MFP bridge */

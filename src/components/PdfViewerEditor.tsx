@@ -186,6 +186,7 @@ import {
 } from '../lib/pdfCertSign';
 import {
   signAttrsWithUsbTokenBridge,
+  signCmsDetachedWithUsbTokenBridge,
   useUsbTokenAutoDetect,
 } from '../lib/usbTokenBridge';
 import { AiScannerToggle } from './AiScannerToggle';
@@ -5595,14 +5596,23 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       };
       if (requestWithPage.usbTokenMeta) {
         const meta = requestWithPage.usbTokenMeta;
-        result = await signPdfWithCertificate(result, requestWithPage, (signedAttrsDer) =>
-          signAttrsWithUsbTokenBridge({
-            thumbprint: meta.thumbprint,
-            dataToSign: signedAttrsDer,
-            pin: meta.pin,
-            slotId: meta.slotId,
-            keyId: meta.keyId,
-          }),
+        result = await signPdfWithCertificate(
+          result,
+          requestWithPage,
+          (signedAttrsDer) =>
+            signAttrsWithUsbTokenBridge({
+              thumbprint: meta.thumbprint,
+              dataToSign: signedAttrsDer,
+              pin: meta.pin,
+              slotId: meta.slotId,
+              keyId: meta.keyId,
+            }),
+          (signedBytes) =>
+            signCmsDetachedWithUsbTokenBridge({
+              thumbprint: meta.thumbprint,
+              signedBytes,
+              pin: meta.pin,
+            }),
         );
       } else {
         result = await signPdfWithCertificate(result, requestWithPage);
@@ -5726,7 +5736,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setSavingStatus('Downloaded PDF');
       setTimeout(() => setSavingStatus(''), 2500);
     } catch (err) {
-      setSavingStatus(err instanceof Error ? err.message : 'Unable to save PDF.');
+      const msg = err instanceof Error ? err.message : 'Unable to save PDF.';
+      setSavingStatus('');
+      setSavingError(msg);
     }
   }, [
     docItem,

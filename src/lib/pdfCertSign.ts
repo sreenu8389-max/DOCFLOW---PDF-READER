@@ -919,6 +919,7 @@ export async function signPdfWithCertificate(
   pdfBytes: Uint8Array,
   req: CertificateSigningRequest,
   externalSignAttrsFn?: (signedAttrsDer: Uint8Array) => Promise<Uint8Array>,
+  externalSignCmsDetachedFn?: (signedBytes: Uint8Array) => Promise<Uint8Array | null>,
 ): Promise<Uint8Array> {
   const certDer = fromBase64(req.identity.certDerB64);
   const signDate = req.signedAtIso ? new Date(req.signedAtIso) : new Date();
@@ -939,7 +940,8 @@ export async function signPdfWithCertificate(
   const pageIdx = Math.max(0, Math.min(pages.length - 1, (req.pageNumber || 1) - 1));
   const targetPage = pages[pageIdx];
 
-  const PLACEHOLDER_HEX_LEN = 16384;
+  // 32768 hex chars = 16384 bytes binary: safely fits full X.509 certificate chains (e.g., Indian CCA/eMudhra DSCs)
+  const PLACEHOLDER_HEX_LEN = 32768;
   const BYTE_RANGE_PLACEHOLDER_VAL = 999999999;
 
   const byteRangeArray = PDFArray.withContext(context);
@@ -955,7 +957,7 @@ export async function signPdfWithCertificate(
     ByteRange: byteRangeArray,
     Contents: PDFHexString.of('0'.repeat(PLACEHOLDER_HEX_LEN)),
     Name: PDFString.of(req.identity.commonName),
-    Reason: PDFString.of(req.reason || 'Digitally signed with DocFlow Offline Reader'),
+    Reason: PDFString.of(req.reason || 'Digitally signed with 123PDFWORLD Reader'),
     Location: PDFString.of(req.location || 'Local Device'),
     M: PDFString.of(formatPdfDate(signDate)),
   });
@@ -1016,6 +1018,15 @@ export async function signPdfWithCertificate(
     brLen = brAltNeedle.length;
   }
   if (brPos < 0) {
+    const latinText = new TextDecoder('latin1').decode(signedPdf);
+    const rx = /\[\s*0\s+999999999\s+999999999\s+999999999\s*\]/;
+    const m = rx.exec(latinText);
+    if (m && typeof m.index === 'number') {
+      brPos = m.index;
+      brLen = m[0].length;
+    }
+  }
+  if (brPos < 0) {
     throw new Error('Could not locate PDF signature ByteRange placeholder.');
   }
 
@@ -1054,9 +1065,16 @@ export async function signPdfWithCertificate(
     signedPdf.subarray(r1Start, r1Start + r1Len),
     signedPdf.subarray(r2Start, r2Start + r2Len),
   );
-  const byteRangeDigest = await sha256(signedBytes);
 
-  const cmsDer = await buildCmsPkcs7Detached(byteRangeDigest, certDer, signDate, signAttrsFn);
+  let cmsDer: Uint8Array | null = null;
+  if (externalSignCmsDetachedFn) {
+    cmsDer = await externalSignCmsDetachedFn(signedBytes);
+  }
+  if (!cmsDer || cmsDer.length === 0) {
+    const byteRangeDigest = await sha256(signedBytes);
+    cmsDer = await buildCmsPkcs7Detached(byteRangeDigest, certDer, signDate, signAttrsFn);
+  }
+
   const cmsHex = toHex(cmsDer);
   if (cmsHex.length > PLACEHOLDER_HEX_LEN) {
     throw new Error('Digital certificate signature exceeds PDF placeholder capacity.');

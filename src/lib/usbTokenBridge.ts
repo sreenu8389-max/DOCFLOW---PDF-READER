@@ -377,6 +377,76 @@ export async function signAttrsWithUsbTokenBridge(params: {
 }
 
 /**
+ * Produces a complete detached RFC 5652 PKCS#7 / CMS signature directly via Windows native
+ * CryptoAPI/CNG `SignedCms` (embeds full X.509 certificate chain and works with all Indian
+ * USB DSC CSP/KSP tokens such as ePass2003, ProxKey, Watchdata, mToken, and SafeNet).
+ * Returns null on non-Windows platforms so the caller falls back to `signAttrsWithUsbTokenBridge`.
+ */
+export async function signCmsDetachedWithUsbTokenBridge(params: {
+  thumbprint: string;
+  signedBytes: Uint8Array;
+  pin?: string;
+}): Promise<Uint8Array | null> {
+  const native = getDocFlowNative();
+  if (native?.usbTokens?.signCms) {
+    if (native.platform !== 'win32') return null;
+    const res = await native.usbTokens.signCms({
+      thumbprint: params.thumbprint,
+      dataBytes: params.signedBytes,
+      pin: params.pin || '',
+    });
+    if (res?.ok && res.cmsDerB64) {
+      return base64ToUint8(res.cmsDerB64);
+    }
+    const errMsg = res?.error || '';
+    if (errMsg.includes('UNSUPPORTED_CMS_PLATFORM')) return null;
+    if (/cancelled|Incorrect USB Token PIN|locked\/blocked/i.test(errMsg)) {
+      throw new Error(errMsg);
+    }
+    throw new Error(
+      errMsg ||
+        'USB Token PKCS#7 signing failed. Ensure your USB DSC token is plugged in and your token PIN is correct.',
+    );
+  }
+
+  // Local HTTP USB Token Bridge (Windows browser mode): try /sign-cms if available
+  try {
+    const resp = await fetch(`${DOCFLOW_USB_BRIDGE_URL}/sign-cms`, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        thumbprint: params.thumbprint,
+        dataB64: uint8ToBase64(params.signedBytes),
+        pin: params.pin || '',
+      }),
+    });
+    if (resp.status === 404) {
+      // Older local bridge without /sign-cms -> fall back to /sign-raw
+      return null;
+    }
+    const json = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      cmsDerB64?: string;
+      error?: string;
+    } | null;
+    if (resp.ok && json?.ok && json.cmsDerB64) {
+      return base64ToUint8(json.cmsDerB64);
+    }
+    const errMsg = json?.error || '';
+    if (errMsg.includes('UNSUPPORTED_CMS_PLATFORM')) return null;
+    if (errMsg) throw new Error(errMsg);
+    return null;
+  } catch (err) {
+    if (err instanceof Error && !/Failed to fetch|NetworkError|Load failed/i.test(err.message)) {
+      throw err;
+    }
+    return null;
+  }
+}
+
+/**
  * Converts a live UsbTokenCertificate into the StoredDigitalIdentity view shape
  * used by DocFlow's certificate stamp preview and PKCS#7 PDF embedder.
  */

@@ -130,7 +130,7 @@ export default defineConfig(() => {
           const nshPath = path.join(desktopBuildDir, 'installer.nsh');
           fs.writeFileSync(
             nshPath,
-            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "VIKASHIT BHARAT TECHNOLOGIES"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://123pdfworld.com"\n!macroend\n',
+            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "VIKSHIT BHARAT TECHNOLOGIES"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://123pdfworld.com"\n!macroend\n',
           );
 
           // Keep all 16 offline Indian OCR traineddata models (ocr/) and offline Indic TTS WASM (tts/)

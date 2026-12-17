@@ -8,8 +8,18 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { listUsbTokenCertificates, signAttrsWithUsbToken } = require('./usbTokenNative.cjs');
+const {
+  listUsbTokenCertificates,
+  signAttrsWithUsbToken,
+  signCmsDetachedWithUsbToken,
+} = require('./usbTokenNative.cjs');
 const { listPhysicalScanners, probeEsclScanner, scanFromPhysicalDevice } = require('./scannerNative.cjs');
+const {
+  sharePdfNative,
+  shareTextNative,
+  stagePdfForSharing,
+  launchWindowsBluetoothWizard,
+} = require('./shareNative.cjs');
 
 let autoUpdater = null;
 try {
@@ -262,6 +272,28 @@ function startUsbBridgeLoopbackServer() {
           keyId: String(payload.keyId || ''),
         });
         writeJson(200, { ok: true, signatureB64 });
+        return;
+      }
+
+      if (req.method === 'POST' && reqUrl.pathname === '/sign-cms') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 128 * 1024 * 1024) {
+            writeJson(413, { ok: false, error: 'PDF payload too large.' });
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const rawBytes = Buffer.from(String(payload.dataB64 || ''), 'base64');
+        const cmsDerB64 = await signCmsDetachedWithUsbToken({
+          thumbprint: String(payload.thumbprint || ''),
+          dataBytes: rawBytes,
+          pin: String(payload.pin || ''),
+        });
+        writeJson(200, { ok: true, cmsDerB64 });
         return;
       }
 
@@ -1287,6 +1319,84 @@ function registerIpcHandlers() {
         ok: false,
         error: err instanceof Error ? err.message : 'USB token signing failed.',
       };
+    }
+  });
+
+  ipcMain.handle('docflow:usbSignCms', async (_event, payload) => {
+    try {
+      const rawBytes = payload?.dataBytes ? Buffer.from(payload.dataBytes) : Buffer.alloc(0);
+      const cmsDerB64 = await signCmsDetachedWithUsbToken({
+        thumbprint: String(payload?.thumbprint || ''),
+        dataBytes: rawBytes,
+        pin: String(payload?.pin || ''),
+      });
+      return { ok: true, cmsDerB64 };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'USB token PKCS#7 signing failed.',
+      };
+    }
+  });
+
+  ipcMain.handle('docflow:sharePdf', async (_event, payload) => {
+    try {
+      const fileName = String(payload?.fileName || 'Document.pdf');
+      const rawBytes = payload?.bytes ? Buffer.from(payload.bytes) : Buffer.alloc(0);
+      if (!rawBytes.length) {
+        return { shared: false, fallback: true, error: 'Empty PDF document.' };
+      }
+      return await sharePdfNative(fileName, rawBytes);
+    } catch (err) {
+      return {
+        shared: false,
+        fallback: true,
+        error: err instanceof Error ? err.message : 'Unable to share PDF.',
+      };
+    }
+  });
+
+  ipcMain.handle('docflow:shareText', async (_event, payload) => {
+    try {
+      const title = String(payload?.title || '123PDFWORLD PDF Reader');
+      const text = String(payload?.text || '');
+      const url = String(payload?.url || 'https://123pdfworld.com');
+      return await shareTextNative(title, text, url);
+    } catch (err) {
+      return {
+        shared: false,
+        fallback: true,
+        error: err instanceof Error ? err.message : 'Unable to share app.',
+      };
+    }
+  });
+
+  ipcMain.handle('docflow:revealInFolder', async (_event, payload) => {
+    try {
+      let targetPath = typeof payload?.filePath === 'string' ? payload.filePath : '';
+      if (!targetPath && payload?.bytes) {
+        targetPath = stagePdfForSharing(String(payload?.fileName || 'Document.pdf'), payload.bytes);
+      }
+      if (targetPath && fs.existsSync(targetPath)) {
+        shell.showItemInFolder(targetPath);
+        return { ok: true, filePath: targetPath };
+      }
+      return { ok: false, error: 'File not found on disk.' };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Unable to open folder.' };
+    }
+  });
+
+  ipcMain.handle('docflow:sendBluetooth', async (_event, payload) => {
+    try {
+      let targetPath = typeof payload?.filePath === 'string' ? payload.filePath : '';
+      if (!targetPath && payload?.bytes) {
+        targetPath = stagePdfForSharing(String(payload?.fileName || 'Document.pdf'), payload.bytes);
+      }
+      const launched = launchWindowsBluetoothWizard(targetPath);
+      return { ok: launched, filePath: targetPath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Unable to launch Bluetooth transfer.' };
     }
   });
 

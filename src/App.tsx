@@ -1476,21 +1476,43 @@ function DocFlowShell() {
   const handleShareDoc = async (
     docItem: DocFlowDocument,
   ): Promise<'shared' | 'modal'> => {
+    const native = getDocFlowNative();
+    const fileName = docItem.title.toLowerCase().endsWith('.pdf')
+      ? docItem.title
+      : `${docItem.title}.pdf`;
+
+    const loadDocBytes = async (): Promise<Uint8Array | null> => {
+      let bytes = await idbGetPdfBytes(docItem.id);
+      const token = getDriveAccessToken();
+      if (!bytes && token && isOnline && docItem.driveFileId) {
+        const downloaded = await downloadDocumentBlobFromDrive(token, docItem);
+        if (downloaded) {
+          bytes = downloaded.bytes;
+        }
+      }
+      return bytes;
+    };
+
+    if (native?.sharePdf) {
+      try {
+        const bytes = await loadDocBytes();
+        if (bytes && bytes.length > 0) {
+          const res = await native.sharePdf(fileName, bytes);
+          if (res?.shared) {
+            showToast(`Opened share options for "${docItem.title}"`);
+            return 'shared';
+          }
+        }
+      } catch {
+        // fall through to modal fallback
+      }
+    }
+
     const nav = typeof navigator !== 'undefined' ? navigator : null;
     if (nav && typeof nav.share === 'function') {
       try {
-        let bytes = await idbGetPdfBytes(docItem.id);
-        const token = getDriveAccessToken();
-        if (!bytes && token && isOnline && docItem.driveFileId) {
-          const downloaded = await downloadDocumentBlobFromDrive(token, docItem);
-          if (downloaded) {
-            bytes = downloaded.bytes;
-          }
-        }
+        const bytes = await loadDocBytes();
         if (bytes) {
-          const fileName = docItem.title.toLowerCase().endsWith('.pdf')
-            ? docItem.title
-            : `${docItem.title}.pdf`;
           const pdfBlob = new Blob([bytes.slice()], { type: 'application/pdf' });
           const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
           if (typeof nav.canShare === 'function' && nav.canShare({ files: [pdfFile] })) {

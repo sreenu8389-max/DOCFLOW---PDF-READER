@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bluetooth,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FolderOpen,
   Info,
   Loader2,
+  Mail,
+  MessageCircle,
   MoreVertical,
   RefreshCw,
   Share2,
@@ -20,7 +24,7 @@ const GITHUB_RELEASES_API =
 const GITHUB_RELEASES_PAGE =
   'https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/latest';
 const APP_WEBSITE = 'https://123pdfworld.com';
-const FALLBACK_VERSION = '1.2.1';
+const FALLBACK_VERSION = '1.2.3';
 
 interface MobileReaderAppMenuProps {
   activeDocTitle?: string;
@@ -72,6 +76,14 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
   const [showAbout, setShowAbout] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
+  const [shareModal, setShareModal] = useState<{
+    mode: 'pdf' | 'app';
+    title: string;
+    text: string;
+    url: string;
+    filePath?: string;
+    fileName?: string;
+  } | null>(null);
   const [localNotice, setLocalNotice] = useState<string>('');
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -139,13 +151,22 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
     const cleanName = activeDocTitle.toLowerCase().endsWith('.pdf')
       ? activeDocTitle
       : `${activeDocTitle}.pdf`;
+    const shareMsg = `Sharing "${cleanName}" via 123PDFWORLD Reader (${APP_WEBSITE})`;
     setShareBusy(true);
     try {
       if (native?.sharePdf) {
         const res = await native.sharePdf(cleanName, activePdfBytes);
-        if (!res.shared && res.error) {
-          notify(res.error);
+        if (res?.shared) {
+          return;
         }
+        setShareModal({
+          mode: 'pdf',
+          title: cleanName,
+          text: shareMsg,
+          url: APP_WEBSITE,
+          filePath: res?.filePath,
+          fileName: cleanName,
+        });
         return;
       }
       const copy = new Uint8Array(activePdfBytes.byteLength);
@@ -157,61 +178,58 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
       if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
         await nav.share({
           title: cleanName,
-          text: `Shared via 123PDFWORLD Reader (${APP_WEBSITE})`,
+          text: shareMsg,
           files: [file],
         });
         return;
       }
-      if (native?.shareText) {
-        await native.shareText(
-          cleanName,
-          `Opened "${cleanName}" with 123PDFWORLD Reader — ${APP_WEBSITE}`,
-        );
-        return;
-      }
-      if (typeof nav.share === 'function') {
-        await nav.share({
-          title: cleanName,
-          text: `Read PDFs offline with 123PDFWORLD Reader`,
-          url: APP_WEBSITE,
-        });
-        return;
-      }
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(APP_WEBSITE);
-        notify('Link copied to clipboard');
-      }
+      setShareModal({
+        mode: 'pdf',
+        title: cleanName,
+        text: shareMsg,
+        url: APP_WEBSITE,
+        fileName: cleanName,
+      });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      notify('Unable to open share sheet on this device.');
+      setShareModal({
+        mode: 'pdf',
+        title: cleanName,
+        text: shareMsg,
+        url: APP_WEBSITE,
+        fileName: cleanName,
+      });
     } finally {
       setShareBusy(false);
     }
-  }, [activeDocTitle, activePdfBytes, native, notify]);
+  }, [activeDocTitle, activePdfBytes, native]);
 
   const handleShareApp = useCallback(async () => {
     setMenuOpen(false);
     const title = '123PDFWORLD PDF Reader';
     const text =
       'Read, select text, run offline OCR & Read Aloud in English and all 22 Indian languages with 123PDFWORLD Reader (ISO 32000-2 PDF 2.0): https://123pdfworld.com';
+    setShareBusy(true);
     try {
       if (native?.shareText) {
-        await native.shareText(title, text);
+        const res = await native.shareText(title, text, APP_WEBSITE);
+        const wasShared = typeof res === 'boolean' ? res : Boolean(res?.shared);
+        if (wasShared) return;
+        setShareModal({ mode: 'app', title, text, url: APP_WEBSITE });
         return;
       }
       if (typeof navigator.share === 'function') {
         await navigator.share({ title, text, url: APP_WEBSITE });
         return;
       }
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(`${title} — ${APP_WEBSITE}`);
-        notify('App link copied to clipboard');
-      }
+      setShareModal({ mode: 'app', title, text, url: APP_WEBSITE });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      notify('Could not open share options.');
+      setShareModal({ mode: 'app', title, text, url: APP_WEBSITE });
+    } finally {
+      setShareBusy(false);
     }
-  }, [native, notify]);
+  }, [native]);
 
   const runUpdateCheck = useCallback(async () => {
     setUpdateState({
@@ -629,6 +647,135 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Desktop Share Apps Modal (Fallback when OS Share Sheet is unavailable) */}
+      {shareModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShareModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full overflow-hidden text-slate-800"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2 min-w-0">
+                <Share2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  {shareModal.mode === 'pdf' ? 'Share Current PDF' : 'Share 123PDFWORLD Reader'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareModal(null)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2.5">
+              <p className="text-[11px] text-slate-500 truncate">{shareModal.title}</p>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const waUrl = `https://wa.me/?text=${encodeURIComponent(shareModal.text)}`;
+                    openExternalLink(waUrl);
+                    setShareModal(null);
+                  }}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>WhatsApp</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(shareModal.title)}&body=${encodeURIComponent(shareModal.text)}`;
+                    openExternalLink(gmailUrl);
+                    setShareModal(null);
+                  }}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-semibold transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>Gmail</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const mailtoUrl = `mailto:?subject=${encodeURIComponent(shareModal.title)}&body=${encodeURIComponent(shareModal.text)}`;
+                    openExternalLink(mailtoUrl);
+                    setShareModal(null);
+                  }}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-semibold transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Email App</span>
+                </button>
+
+                {shareModal.mode === 'pdf' && native?.sendBluetooth && platform === 'win32' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void native.sendBluetooth?.({
+                        filePath: shareModal.filePath,
+                        fileName: shareModal.fileName,
+                        bytes: activePdfBytes || undefined,
+                      });
+                      setShareModal(null);
+                    }}
+                    className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-semibold transition-colors"
+                  >
+                    <Bluetooth className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>Bluetooth</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(shareModal.text);
+                        notify('Copied to clipboard');
+                      } catch {
+                        notify('Unable to copy');
+                      }
+                      setShareModal(null);
+                    }}
+                    className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold transition-colors"
+                  >
+                    <Copy className="w-4 h-4 text-slate-600 shrink-0" />
+                    <span>Copy Link</span>
+                  </button>
+                )}
+              </div>
+
+              {shareModal.mode === 'pdf' && native?.revealInFolder && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await native.revealInFolder?.({
+                      filePath: shareModal.filePath,
+                      fileName: shareModal.fileName,
+                      bytes: activePdfBytes || undefined,
+                    });
+                    if (res?.ok) {
+                      notify('Opened PDF in File Explorer — right-click Share or drag to attach');
+                    }
+                    setShareModal(null);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
+                >
+                  <FolderOpen className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Show PDF in Folder (Attach / Drag to Any App)</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

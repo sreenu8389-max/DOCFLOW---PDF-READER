@@ -33,11 +33,25 @@ export interface DocFlowNativeBridge {
     bytes: Uint8Array,
   ) => Promise<{ saved: boolean; filePath?: string }>;
   openExternal: (url: string) => Promise<boolean>;
-  shareText?: (title: string, text: string) => Promise<boolean>;
+  shareText?: (
+    title: string,
+    text: string,
+    url?: string,
+  ) => Promise<boolean | { shared: boolean; fallback?: boolean; error?: string }>;
   sharePdf?: (
     fileName: string,
     bytes: Uint8Array,
-  ) => Promise<{ shared: boolean; error?: string }>;
+  ) => Promise<{ shared: boolean; fallback?: boolean; filePath?: string; error?: string }>;
+  revealInFolder?: (payload: {
+    filePath?: string;
+    fileName?: string;
+    bytes?: Uint8Array;
+  }) => Promise<{ ok: boolean; filePath?: string; error?: string }>;
+  sendBluetooth?: (payload: {
+    filePath?: string;
+    fileName?: string;
+    bytes?: Uint8Array;
+  }) => Promise<{ ok: boolean; filePath?: string; error?: string }>;
   handoffPdfToWeb?: (
     bytes: Uint8Array,
     title: string,
@@ -69,6 +83,11 @@ export interface DocFlowNativeBridge {
       keyId?: string;
       slotId?: string;
     }) => Promise<{ ok: boolean; signatureB64?: string; error?: string }>;
+    signCms?: (payload: {
+      thumbprint: string;
+      dataBytes: Uint8Array;
+      pin?: string;
+    }) => Promise<{ ok: boolean; cmsDerB64?: string; error?: string }>;
   };
   scanners?: {
     list: () => Promise<{

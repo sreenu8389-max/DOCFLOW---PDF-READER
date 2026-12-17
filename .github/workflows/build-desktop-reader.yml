@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.2). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.3). Leave empty for artifacts only.'
         required: false
-        default: '1.2.2'
+        default: '1.2.3'
         type: string
       msix_identity_name:
         description: 'Microsoft Store Package/Identity/Name (leave default unless Partner Center assigns a prefix)'
@@ -21,7 +21,7 @@ on:
       msix_publisher_display_name:
         description: 'Microsoft Store Package/Properties/PublisherDisplayName'
         required: false
-        default: 'VIKASHIT BHARAT TECHNOLOGIES'
+        default: 'VIKSHIT BHARAT TECHNOLOGIES'
         type: string
   push:
     tags:
