@@ -1,12 +1,27 @@
-name: Build Native 123PDFWORLD Reader (.exe, .AppImage, .deb, .apk)
+name: Build Native 123PDFWORLD Reader (.exe, .appx, .AppImage, .deb, .apk, .aab)
 
 on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.1). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.2). Leave empty for artifacts only.'
         required: false
-        default: '1.2.1'
+        default: '1.2.2'
+        type: string
+      msix_identity_name:
+        description: 'Microsoft Store Package/Identity/Name (leave default unless Partner Center assigns a prefix)'
+        required: false
+        default: '123PDFWORLD-READER'
+        type: string
+      msix_publisher:
+        description: 'Microsoft Store Package/Identity/Publisher (e.g. CN=GUID or CN=GUNTURU SRINIVASA REDDY)'
+        required: false
+        default: 'CN=GUNTURU SRINIVASA REDDY'
+        type: string
+      msix_publisher_display_name:
+        description: 'Microsoft Store Package/Properties/PublisherDisplayName'
+        required: false
+        default: 'VIKASHIT BHARAT TECHNOLOGIES'
         type: string
   push:
     tags:
@@ -17,7 +32,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Windows Installer (.exe Setup)
+    name: Windows Installers (.exe Setup & Microsoft Store .appx)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -44,12 +59,22 @@ jobs:
             const ver = process.argv[1];
             const owner = process.argv[2];
             const repo = process.argv[3];
+            const idName = (process.argv[4] || '').trim();
+            let pub = (process.argv[5] || '').trim();
+            const pubDisplay = (process.argv[6] || '').trim();
             if (ver) pkg.version = ver;
             pkg.build = pkg.build || {};
             pkg.build.publish = [{ provider: 'github', owner, repo }];
+            pkg.build.appx = pkg.build.appx || {};
+            if (idName) pkg.build.appx.identityName = idName;
+            if (pub) {
+              if (!/^CN=/i.test(pub)) pub = 'CN=' + pub;
+              pkg.build.appx.publisher = pub;
+            }
+            if (pubDisplay) pkg.build.appx.publisherDisplayName = pubDisplay;
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
             fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({ owner, repo }, null, 2) + '\n');
-          " "$ver" "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
+          " "$ver" "${{ github.repository_owner }}" "${{ github.event.repository.name }}" "${{ inputs.msix_identity_name }}" "${{ inputs.msix_publisher }}" "${{ inputs.msix_publisher_display_name }}"
 
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
@@ -85,11 +110,11 @@ jobs:
         working-directory: desktop-reader
         run: npm install --no-audit --no-fund
 
-      - name: Build Windows NSIS .exe Installer + OTA Update Manifest
+      - name: Build Windows NSIS .exe Installer & Microsoft Store .appx Package
         working-directory: desktop-reader
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win nsis --x64 --publish never
+        run: npx electron-builder --win nsis appx --x64 --publish never
 
       - name: Upload Windows .exe installer & latest.yml
         uses: actions/upload-artifact@v4
@@ -99,6 +124,12 @@ jobs:
             desktop-reader/release/*.exe
             desktop-reader/release/*.blockmap
             desktop-reader/release/latest.yml
+
+      - name: Upload Microsoft Store .appx package
+        uses: actions/upload-artifact@v4
+        with:
+          name: 123PDFWORLD-Reader-MicrosoftStore-appx
+          path: desktop-reader/release/*.appx
 
   build-linux:
     name: Linux Packages (.AppImage & .deb)
@@ -333,7 +364,7 @@ jobs:
             zip -9 "123PDFWORLD-Reader-Windows-Setup.zip" "$EXE_FILE"
           fi
 
-      - name: Publish Release with .exe, .zip, .AppImage, .deb, .apk, .aab, and OTA update manifests
+      - name: Publish Release with .exe, .appx, .zip, .AppImage, .deb, .apk, .aab, and OTA update manifests
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
@@ -341,6 +372,7 @@ jobs:
           generate_release_notes: true
           files: |
             release-artifacts/*.exe
+            release-artifacts/*.appx
             release-artifacts/*.zip
             release-artifacts/*.blockmap
             release-artifacts/*.AppImage

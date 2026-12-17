@@ -104,16 +104,22 @@ export default defineConfig(() => {
             fs.copyFileSync(legacyWorkerSrc, path.join(outDir, 'pdf.worker.min.mjs'));
           }
 
-          // Always ensure desktop-reader/build/ and build/icons/ contain required Windows & Linux installer icons
+          // Always ensure desktop-reader/build/, build/icons/, and build/appx/ contain required Windows/Store/Linux installer icons
           const desktopBuildDir = path.resolve(rootDir, 'desktop-reader/build');
           const desktopIconsDir = path.join(desktopBuildDir, 'icons');
+          const desktopAppxDir = path.join(desktopBuildDir, 'appx');
           fs.mkdirSync(desktopIconsDir, { recursive: true });
+          fs.mkdirSync(desktopAppxDir, { recursive: true });
           const iconCopies: Array<[string, string]> = [
             ['public/docflow-app.ico', 'icon.ico'],
             ['public/pdf-file-icon.ico', 'pdf-file-icon.ico'],
             ['public/pwa-512x512.png', 'icon.png'],
             ['public/pwa-512x512.png', 'icons/512x512.png'],
             ['public/pwa-192x192.png', 'icons/192x192.png'],
+            ['public/appx/StoreLogo.png', 'appx/StoreLogo.png'],
+            ['public/appx/Square44x44Logo.png', 'appx/Square44x44Logo.png'],
+            ['public/appx/Square150x150Logo.png', 'appx/Square150x150Logo.png'],
+            ['public/appx/Wide310x150Logo.png', 'appx/Wide310x150Logo.png'],
           ];
           for (const [srcRel, destName] of iconCopies) {
             const srcAbs = path.resolve(rootDir, srcRel);
@@ -124,12 +130,12 @@ export default defineConfig(() => {
           const nshPath = path.join(desktopBuildDir, 'installer.nsh');
           fs.writeFileSync(
             nshPath,
-            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "123pdfworld.com"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://123pdfworld.com"\n!macroend\n',
+            '!macro customInstall\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "Publisher" "VIKASHIT BHARAT TECHNOLOGIES"\n  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "URLInfoAbout" "https://123pdfworld.com"\n!macroend\n',
           );
 
           // Keep all 16 offline Indian OCR traineddata models (ocr/) and offline Indic TTS WASM (tts/)
           // so standalone desktop & Android readers support English + all 22 Indian languages 100% offline.
-          // Only prune web-only SEO/ads assets.
+          // Only prune web-only SEO/ads and build-only Store tile assets.
           for (const rel of [
             'og-card.jpg',
             'ads.txt',
@@ -138,6 +144,7 @@ export default defineConfig(() => {
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',
+            'appx',
           ]) {
             const target = path.join(outDir, rel);
             if (fs.existsSync(target)) {

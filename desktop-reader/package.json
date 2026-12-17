@@ -1,7 +1,7 @@
 {
   "name": "docflow-pdf-reader-desktop",
   "productName": "123PDFWORLD Reader",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Standalone offline PDF reader with crisp HiDPI zoom (up to 500%), offline OCR & Read Aloud for English and all 22 Indian languages, highlights, 128-bit password lock, eSign, X.509 & USB DSC token signing, and handoff to 123pdfworld.com.",
   "author": "123pdfworld.com <ceo@123pdfworld.com>",
   "homepage": "https://123pdfworld.com",
@@ -11,6 +11,7 @@
     "build:renderer": "npm --prefix .. run build:reader",
     "start": "electron .",
     "dist:win": "npm run build:renderer && electron-builder --win nsis --x64",
+    "dist:win:store": "npm run build:renderer && electron-builder --win appx --x64",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage deb --x64",
     "dist:all": "npm run build:renderer && electron-builder -wl"
   },
@@ -85,6 +86,15 @@
       "uninstallerIcon": "build/icon.ico",
       "include": "build/installer.nsh",
       "artifactName": "123PDFWORLD-Reader-Setup-${version}-x64.${ext}"
+    },
+    "appx": {
+      "applicationId": "DocFlowPDFWorldReader",
+      "displayName": "123PDFWORLD Reader",
+      "identityName": "123PDFWORLD-READER",
+      "publisher": "CN=GUNTURU SRINIVASA REDDY",
+      "publisherDisplayName": "VIKASHIT BHARAT TECHNOLOGIES",
+      "backgroundColor": "#ffffff",
+      "artifactName": "123PDFWORLD-Reader-Store-${version}-x64.${ext}"
     },
     "linux": {
       "target": [

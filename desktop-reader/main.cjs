@@ -856,6 +856,18 @@ function initAutoUpdater() {
 }
 
 async function checkForDesktopUpdates(isManual = false) {
+  if (process.windowsStore) {
+    if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Microsoft Store Managed Updates',
+        message: `123PDFWORLD Reader v${app.getVersion()}`,
+        detail: 'Updates are managed and delivered automatically through the Microsoft Store.',
+      });
+    }
+    return;
+  }
+
   if (!app.isPackaged) {
     if (isManual && mainWindow && !mainWindow.isDestroyed()) {
       void dialog.showMessageBox(mainWindow, {
@@ -1267,8 +1279,15 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('docflow:usbSign', async (_event, payload) => {
-    const signatureB64 = await signAttrsWithUsbToken(payload);
-    return { ok: true, signatureB64 };
+    try {
+      const signatureB64 = await signAttrsWithUsbToken(payload);
+      return { ok: true, signatureB64 };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'USB token signing failed.',
+      };
+    }
   });
 
   ipcMain.handle('docflow:speakText', async (_event, payload) => {

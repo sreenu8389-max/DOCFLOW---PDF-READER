@@ -30,14 +30,27 @@ function runExecFile(cmd, args, options = {}) {
         ...options,
       },
       (err, stdout, stderr) => {
+        const outStr = (stdout || '').toString();
+        const errStr = (stderr || '').toString();
         if (err) {
-          const message = (stderr || err.message || 'Command failed').toString().trim();
+          if (options.allowNonZero) {
+            resolve({
+              code: typeof err.code === 'number' ? err.code : 1,
+              stdout: outStr,
+              stderr: errStr,
+              err,
+            });
+            return;
+          }
+          const message = (errStr || outStr || err.message || 'Command failed').toString().trim();
           reject(new Error(message));
           return;
         }
         resolve({
-          stdout: (stdout || '').toString(),
-          stderr: (stderr || '').toString(),
+          code: 0,
+          stdout: outStr,
+          stderr: errStr,
+          err: null,
         });
       },
     );
@@ -50,6 +63,7 @@ function runExecFile(cmd, args, options = {}) {
 
 const WINDOWS_LIST_PS = `
 $ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Security
 
 $readers = @()
@@ -64,103 +78,541 @@ try {
 } catch {}
 
 $certs = @()
-$store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My','CurrentUser')
-$store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
-try {
-  foreach ($c in $store.Certificates) {
-    if (-not $c.HasPrivateKey) { continue }
-    $provName = ''
-    $isHw = $false
-    try {
-      $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($c)
-      if ($rsa -ne $null) {
-        if ($rsa -is [System.Security.Cryptography.RSACng]) {
-          $provName = [string]$rsa.Key.Provider.Provider
-          if ($provName -match 'Smart Card|Token|ePass|ProxKey|Watchdata|SafeNet|eToken|YubiKey|Hardware|PKCS|CSP|KSP') { $isHw = $true }
-        } elseif ($rsa -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
-          $provName = [string]$rsa.CspKeyContainerInfo.ProviderName
-          if ($rsa.CspKeyContainerInfo.HardwareDevice -or $rsa.CspKeyContainerInfo.Removable -or $provName -match 'Smart Card|Token|ePass|ProxKey|Watchdata|SafeNet|eToken|YubiKey|Feitian|Aladdin|Gemalto|TrustKey') {
-            $isHw = $true
+$seen = @{}
+foreach ($locName in @('CurrentUser', 'LocalMachine')) {
+  $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', $locName)
+  try {
+    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    foreach ($c in $store.Certificates) {
+      if (-not $c.HasPrivateKey) { continue }
+      $tp = [string]$c.Thumbprint
+      if (-not $tp -or $seen.ContainsKey($tp)) { continue }
+      $seen[$tp] = $true
+
+      $provName = ''
+      $isHw = $false
+      try {
+        $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($c)
+        if ($rsa -ne $null) {
+          if ($rsa -is [System.Security.Cryptography.RSACng]) {
+            $provName = [string]$rsa.Key.Provider.Provider
+            if ($provName -match 'Smart Card|Token|ePass|ProxKey|Watchdata|SafeNet|eToken|YubiKey|Hardware|PKCS|CSP|KSP|Feitian|mToken|TrustKey|HyperPKI') { $isHw = $true }
+          } elseif ($rsa -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
+            $provName = [string]$rsa.CspKeyContainerInfo.ProviderName
+            if ($rsa.CspKeyContainerInfo.HardwareDevice -or $rsa.CspKeyContainerInfo.Removable -or $provName -match 'Smart Card|Token|ePass|ProxKey|Watchdata|SafeNet|eToken|YubiKey|Feitian|Aladdin|Gemalto|TrustKey|mToken|HyperPKI') {
+              $isHw = $true
+            }
           }
+          try { $rsa.Dispose() } catch {}
         }
+      } catch {}
+
+      $cn = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+      $email = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::EmailName, $false)
+      $issuer = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $true)
+      $org = ''
+      if ($c.Subject -match 'O=([^,]+)') { $org = $Matches[1].Trim('"') }
+      $country = ''
+      if ($c.Subject -match 'C=([^,]+)') { $country = $Matches[1].Trim('"') }
+      $raw = $c.RawData
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      $fpBytes = $sha.ComputeHash($raw)
+      $fp = ([BitConverter]::ToString($fpBytes) -replace '-', ':')
+
+      $certs += @{
+        thumbprint = $tp
+        commonName = [string]$cn
+        email = [string]$email
+        organization = [string]$org
+        country = [string]$country
+        issuerName = [string]$issuer
+        serialHex = [string]$c.SerialNumber
+        fingerprintSha256 = $fp
+        validFromIso = $c.NotBefore.ToUniversalTime().ToString('o')
+        validToIso = $c.NotAfter.ToUniversalTime().ToString('o')
+        tokenLabel = $(if ($provName) { $provName } else { 'Windows Certificate Store' })
+        providerName = [string]$provName
+        isHardwareToken = [bool]$isHw
+        certDerB64 = [Convert]::ToBase64String($raw)
       }
-    } catch {}
-
-    $cn = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-    $email = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::EmailName, $false)
-    $issuer = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $true)
-    $org = ''
-    if ($c.Subject -match 'O=([^,]+)') { $org = $Matches[1].Trim('"') }
-    $country = ''
-    if ($c.Subject -match 'C=([^,]+)') { $country = $Matches[1].Trim('"') }
-    $raw = $c.RawData
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $fpBytes = $sha.ComputeHash($raw)
-    $fp = ([BitConverter]::ToString($fpBytes) -replace '-', ':')
-
-    $certs += @{
-      thumbprint = [string]$c.Thumbprint
-      commonName = [string]$cn
-      email = [string]$email
-      organization = [string]$org
-      country = [string]$country
-      issuerName = [string]$issuer
-      serialHex = [string]$c.SerialNumber
-      fingerprintSha256 = $fp
-      validFromIso = $c.NotBefore.ToUniversalTime().ToString('o')
-      validToIso = $c.NotAfter.ToUniversalTime().ToString('o')
-      tokenLabel = $(if ($provName) { $provName } else { 'Windows Certificate Store' })
-      providerName = [string]$provName
-      isHardwareToken = [bool]$isHw
-      certDerB64 = [Convert]::ToBase64String($raw)
     }
+  } catch {} finally {
+    try { $store.Close() } catch {}
   }
-} finally {
-  $store.Close()
 }
 
 $certs = @($certs | Sort-Object -Property @{Expression='isHardwareToken';Descending=$true}, @{Expression='commonName';Ascending=$true})
 @{ ok = $true; certificates = $certs; usbReaders = $readers } | ConvertTo-Json -Depth 6 -Compress
 `;
 
-const WINDOWS_SIGN_PS = `
-param(
-  [Parameter(Mandatory=$true)][string]$Thumbprint,
-  [Parameter(Mandatory=$true)][string]$AttrsB64,
-  [Parameter(Mandatory=$false)][string]$Pin = ''
-)
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
+const WINDOWS_SIGN_CSHARP = `
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
-$store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My','CurrentUser')
-$store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
-try {
-  $found = $store.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $Thumbprint, $false)
-  if ($found.Count -eq 0) {
-    throw 'Selected USB token certificate not found. Please verify the USB token is plugged in.'
-  }
-  $cert = $found[0]
-  $data = [Convert]::FromBase64String($AttrsB64)
-  $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-  if ($rsa -eq $null -and $cert.PrivateKey -ne $null) {
-    $rsa = $cert.PrivateKey
-  }
-  if ($rsa -eq $null) {
-    throw 'RSA private key is unavailable on this USB token.'
-  }
-  if ($Pin -and ($rsa -is [System.Security.Cryptography.RSACng])) {
-    try {
-      $pinBytes = [System.Text.Encoding]::Unicode.GetBytes($Pin + [char]0)
-      $prop = New-Object System.Security.Cryptography.CngProperty('SmartCardPin', $pinBytes, [System.Security.Cryptography.CngPropertyOptions]::None)
-      $rsa.Key.SetProperty($prop)
-    } catch {}
-  }
-  $sig = $rsa.SignData($data, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
-  @{ ok = $true; signatureB64 = [Convert]::ToBase64String($sig) } | ConvertTo-Json -Compress
-} finally {
-  $store.Close()
+public static class DocFlowUsbSigner
+{
+    private const uint CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG = 0x00010000u;
+    private const uint CRYPT_ACQUIRE_PREFER_NCRYPT_KEY_FLAG = 0x00020000u;
+    private const uint CERT_NCRYPT_KEY_SPEC = 0xFFFFFFFFu;
+    private const uint AT_KEYEXCHANGE = 1u;
+    private const uint AT_SIGNATURE = 2u;
+    private const uint PP_KEYEXCHANGE_PIN = 32u;
+    private const uint PP_SIGNATURE_PIN = 33u;
+    private const uint CALG_SHA_256 = 0x0000800Cu;
+    private const uint HP_HASHVAL = 0x0002u;
+    private const uint BCRYPT_PAD_PKCS1 = 0x00000002u;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BCRYPT_PKCS1_PADDING_INFO
+    {
+        [MarshalAs(UnmanagedType.LPWStr)]
+        public string pszAlgId;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    private static extern bool CryptAcquireCertificatePrivateKey(
+        IntPtr pCert,
+        uint dwFlags,
+        IntPtr pvParameters,
+        out IntPtr phCryptProvOrNCryptKey,
+        out uint pdwKeySpec,
+        out bool pfCallerFreeProvOrNCryptKey);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptReleaseContext(IntPtr hProv, uint dwFlags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptSetProvParam(IntPtr hProv, uint dwParam, byte[] pbData, uint dwFlags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptCreateHash(IntPtr hProv, uint Algid, IntPtr hKey, uint dwFlags, out IntPtr phHash);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptHashData(IntPtr hHash, byte[] pbData, uint dwDataLen, uint dwFlags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptSetHashParam(IntPtr hHash, uint dwParam, byte[] pbData, uint dwFlags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptSignHash(
+        IntPtr hHash,
+        uint dwKeySpec,
+        string sDescription,
+        uint dwFlags,
+        byte[] pbSignature,
+        ref uint pdwSigLen);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptDestroyHash(IntPtr hHash);
+
+    [DllImport("ncrypt.dll", CharSet = CharSet.Unicode)]
+    private static extern int NCryptFreeObject(IntPtr hObject);
+
+    [DllImport("ncrypt.dll", CharSet = CharSet.Unicode)]
+    private static extern int NCryptSetProperty(
+        IntPtr hObject,
+        string pszProperty,
+        byte[] pbInput,
+        int cbInput,
+        uint dwFlags);
+
+    [DllImport("ncrypt.dll", CharSet = CharSet.Unicode)]
+    private static extern int NCryptSignHash(
+        IntPtr hKey,
+        ref BCRYPT_PKCS1_PADDING_INFO pPaddingInfo,
+        byte[] pbHashValue,
+        int cbHashValue,
+        byte[] pbSignature,
+        int cbSignature,
+        out int pcbResult,
+        uint dwFlags);
+
+    public static bool IsPinOrCancelCode(int code)
+    {
+        uint u = unchecked((uint)code);
+        return u == 0x8010006Eu || u == 0x8010006Bu || u == 0x8010006Cu || u == 0x80090036u || u == 0x800704C7u || u == 1223u;
+    }
+
+    public static string DescribeWin32Code(int code)
+    {
+        uint u = unchecked((uint)code);
+        if (u == 0x8010006Eu || u == 0x80090036u || u == 0x800704C7u || u == 1223u)
+            return "USB Token signing was cancelled by the user.";
+        if (u == 0x8010006Bu)
+            return "Incorrect USB Token PIN. Please verify your token PIN and try again.";
+        if (u == 0x8010006Cu)
+            return "USB Token PIN is locked/blocked. Please unlock it using your USB token manager utility.";
+        if (u == 0x80100069u || u == 0x8010000Cu)
+            return "USB Token was removed or is not responding. Reinsert the token and retry.";
+        if (u == 0x80090016u || u == 0x80090014u || u == 0x8009000Du)
+            return "Unable to access the private key on this USB token (0x" + u.ToString("X8") + "). Ensure your USB token driver (ePass2003 / ProxKey / SafeNet) is installed and the token is plugged in.";
+        return "Windows CryptoAPI/CNG error 0x" + u.ToString("X8");
+    }
+
+    private static bool VerifyRsaSha256(X509Certificate2 cert, byte[] data, byte[] sig)
+    {
+        try
+        {
+            using (RSA pub = RSACertificateExtensions.GetRSAPublicKey(cert))
+            {
+                if (pub != null)
+                {
+                    return pub.VerifyData(data, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static byte[] NormalizeSignatureEndianness(X509Certificate2 cert, byte[] data, byte[] rawSig, bool cryptoApiLittleEndian)
+    {
+        byte[] primary = (byte[])rawSig.Clone();
+        if (cryptoApiLittleEndian) Array.Reverse(primary);
+        if (VerifyRsaSha256(cert, data, primary)) return primary;
+
+        byte[] alt = (byte[])rawSig.Clone();
+        if (!cryptoApiLittleEndian) Array.Reverse(alt);
+        if (VerifyRsaSha256(cert, data, alt)) return alt;
+
+        return primary;
+    }
+
+    private static byte[] TrySignWithFlags(X509Certificate2 cert, byte[] data, byte[] sha256Hash, string pin, uint acquireFlags, out int lastErr)
+    {
+        lastErr = 0;
+        IntPtr handle = IntPtr.Zero;
+        uint keySpec = 0;
+        bool callerFree = false;
+
+        if (!CryptAcquireCertificatePrivateKey(cert.Handle, acquireFlags, IntPtr.Zero, out handle, out keySpec, out callerFree))
+        {
+            lastErr = Marshal.GetLastWin32Error();
+            return null;
+        }
+
+        try
+        {
+            if (keySpec == CERT_NCRYPT_KEY_SPEC)
+            {
+                if (!string.IsNullOrEmpty(pin))
+                {
+                    byte[] pinBytes = Encoding.Unicode.GetBytes(pin + "\\0");
+                    NCryptSetProperty(handle, "SmartCardPin", pinBytes, pinBytes.Length, 0);
+                }
+                var pad = new BCRYPT_PKCS1_PADDING_INFO { pszAlgId = "SHA256" };
+                int sigLen = 0;
+                int status = NCryptSignHash(handle, ref pad, sha256Hash, sha256Hash.Length, null, 0, out sigLen, BCRYPT_PAD_PKCS1);
+                if (status != 0 || sigLen <= 0)
+                {
+                    lastErr = status != 0 ? status : -1;
+                    return null;
+                }
+                byte[] sig = new byte[sigLen];
+                int actualLen = 0;
+                status = NCryptSignHash(handle, ref pad, sha256Hash, sha256Hash.Length, sig, sig.Length, out actualLen, BCRYPT_PAD_PKCS1);
+                if (status != 0 || actualLen <= 0)
+                {
+                    lastErr = status != 0 ? status : -1;
+                    return null;
+                }
+                if (actualLen != sig.Length) Array.Resize(ref sig, actualLen);
+                return NormalizeSignatureEndianness(cert, data, sig, false);
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(pin))
+                {
+                    byte[] pinAscii = Encoding.ASCII.GetBytes(pin + "\\0");
+                    uint firstPinParam = (keySpec == AT_SIGNATURE) ? PP_SIGNATURE_PIN : PP_KEYEXCHANGE_PIN;
+                    if (!CryptSetProvParam(handle, firstPinParam, pinAscii, 0))
+                    {
+                        uint altPinParam = (firstPinParam == PP_SIGNATURE_PIN) ? PP_KEYEXCHANGE_PIN : PP_SIGNATURE_PIN;
+                        CryptSetProvParam(handle, altPinParam, pinAscii, 0);
+                    }
+                }
+
+                IntPtr hHash = IntPtr.Zero;
+                if (!CryptCreateHash(handle, CALG_SHA_256, IntPtr.Zero, 0, out hHash))
+                {
+                    lastErr = Marshal.GetLastWin32Error();
+                    return null;
+                }
+
+                try
+                {
+                    if (!CryptHashData(hHash, data, (uint)data.Length, 0))
+                    {
+                        if (!CryptSetHashParam(hHash, HP_HASHVAL, sha256Hash, 0))
+                        {
+                            lastErr = Marshal.GetLastWin32Error();
+                            return null;
+                        }
+                    }
+
+                    uint usedSpec = (keySpec == AT_SIGNATURE || keySpec == AT_KEYEXCHANGE) ? keySpec : AT_SIGNATURE;
+                    uint sigLen = 0;
+                    if (!CryptSignHash(hHash, usedSpec, null, 0, null, ref sigLen))
+                    {
+                        int e1 = Marshal.GetLastWin32Error();
+                        if (IsPinOrCancelCode(e1))
+                        {
+                            lastErr = e1;
+                            return null;
+                        }
+                        uint altSpec = (usedSpec == AT_SIGNATURE) ? AT_KEYEXCHANGE : AT_SIGNATURE;
+                        sigLen = 0;
+                        if (!CryptSignHash(hHash, altSpec, null, 0, null, ref sigLen))
+                        {
+                            lastErr = Marshal.GetLastWin32Error();
+                            return null;
+                        }
+                        usedSpec = altSpec;
+                    }
+
+                    byte[] sig = new byte[sigLen];
+                    if (!CryptSignHash(hHash, usedSpec, null, 0, sig, ref sigLen))
+                    {
+                        lastErr = Marshal.GetLastWin32Error();
+                        return null;
+                    }
+                    if (sigLen != (uint)sig.Length) Array.Resize(ref sig, (int)sigLen);
+                    return NormalizeSignatureEndianness(cert, data, sig, true);
+                }
+                finally
+                {
+                    if (hHash != IntPtr.Zero) CryptDestroyHash(hHash);
+                }
+            }
+        }
+        finally
+        {
+            if (callerFree && handle != IntPtr.Zero)
+            {
+                if (keySpec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(handle);
+                else CryptReleaseContext(handle, 0);
+            }
+        }
+    }
+
+    public static byte[] SignSha256Pkcs1(X509Certificate2 cert, byte[] data, string pin)
+    {
+        byte[] sha256Hash;
+        using (var sha = SHA256.Create())
+        {
+            sha256Hash = sha.ComputeHash(data);
+        }
+
+        int err1 = 0;
+        byte[] sig = TrySignWithFlags(
+            cert,
+            data,
+            sha256Hash,
+            pin,
+            CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_PREFER_NCRYPT_KEY_FLAG,
+            out err1);
+        if (sig != null && sig.Length > 0) return sig;
+        if (IsPinOrCancelCode(err1))
+        {
+            throw new CryptographicException(DescribeWin32Code(err1), new ExternalException(DescribeWin32Code(err1), err1));
+        }
+
+        int err2 = 0;
+        sig = TrySignWithFlags(cert, data, sha256Hash, pin, 0u, out err2);
+        if (sig != null && sig.Length > 0) return sig;
+        if (IsPinOrCancelCode(err2))
+        {
+            throw new CryptographicException(DescribeWin32Code(err2), new ExternalException(DescribeWin32Code(err2), err2));
+        }
+
+        int finalCode = err2 != 0 ? err2 : err1;
+        throw new CryptographicException(DescribeWin32Code(finalCode), new ExternalException(DescribeWin32Code(finalCode), finalCode));
+    }
 }
 `;
+
+const WINDOWS_SIGN_PS = `
+param(
+  [Parameter(Mandatory=$true)][string]$PayloadPath
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+function Write-Result($obj) {
+  $obj | ConvertTo-Json -Compress
+}
+
+function Invoke-DotNetFallbackSign([System.Security.Cryptography.X509Certificates.X509Certificate2]$cert, [byte[]]$data, [string]$pin) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $hash = $sha.ComputeHash($data)
+  $rsa = $null
+  try { $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert) } catch {}
+  if ($null -eq $rsa) {
+    try { $rsa = $cert.PrivateKey } catch {}
+  }
+  if ($null -eq $rsa) {
+    throw 'RSA private key is unavailable on this USB token.'
+  }
+  if ($rsa -is [System.Security.Cryptography.RSACng]) {
+    if ($pin) {
+      try {
+        $pinBytes = [System.Text.Encoding]::Unicode.GetBytes($pin + [char]0)
+        $prop = New-Object System.Security.Cryptography.CngProperty('SmartCardPin', $pinBytes, [System.Security.Cryptography.CngPropertyOptions]::None)
+        $rsa.Key.SetProperty($prop)
+      } catch {}
+    }
+    return $rsa.SignData($data, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+  }
+  if ($rsa -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
+    try {
+      return $rsa.SignHash($hash, [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'))
+    } catch {
+      $info = $rsa.CspKeyContainerInfo
+      $csp = New-Object System.Security.Cryptography.CspParameters(24, $info.ProviderName, $info.KeyContainerName)
+      $csp.KeyNumber = [int]$info.KeyNumber
+      $csp.Flags = [System.Security.Cryptography.CspProviderFlags]::UseExistingKey
+      if ($info.MachineKeyStore) {
+        $csp.Flags = $csp.Flags -bor [System.Security.Cryptography.CspProviderFlags]::UseMachineKeyStore
+      }
+      if ($pin) {
+        $secPin = New-Object System.Security.SecureString
+        foreach ($ch in $pin.ToCharArray()) { $secPin.AppendChar($ch) }
+        $secPin.MakeReadOnly()
+        $csp.KeyPassword = $secPin
+      }
+      $aesRsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider($csp)
+      try {
+        return $aesRsa.SignHash($hash, [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'))
+      } finally {
+        $aesRsa.Dispose()
+      }
+    }
+  }
+  return $rsa.SignData($data, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+}
+
+try {
+  Add-Type -AssemblyName System.Security
+  $rawJson = [System.IO.File]::ReadAllText($PayloadPath, [System.Text.Encoding]::UTF8)
+  $payload = $rawJson | ConvertFrom-Json
+  $thumbprint = [string]$payload.thumbprint
+  $attrsB64 = [string]$payload.attrsDerB64
+  $pin = if ($payload.pin) { [string]$payload.pin } else { '' }
+  $data = [Convert]::FromBase64String($attrsB64)
+
+  $cert = $null
+  $openedStore = $null
+  foreach ($locName in @('CurrentUser', 'LocalMachine')) {
+    $st = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', $locName)
+    $st.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $found = $st.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $thumbprint, $false)
+    if ($found.Count -gt 0) {
+      $cert = $found[0]
+      $openedStore = $st
+      break
+    }
+    $st.Close()
+  }
+
+  if ($null -eq $cert) {
+    Write-Result @{ ok = $false; error = 'Selected USB token certificate not found. Please verify the USB token is plugged in.' }
+    exit 0
+  }
+
+  try {
+    $sig = $null
+    $nativeErr = $null
+
+    if (-not ('DocFlowUsbSigner' -as [type])) {
+      try {
+        $csCode = @'
+${WINDOWS_SIGN_CSHARP}
+'@
+        Add-Type -TypeDefinition $csCode -ReferencedAssemblies System.Core, System.Security -ErrorAction Stop
+      } catch {
+        $nativeErr = $_.Exception.Message
+      }
+    }
+
+    if ('DocFlowUsbSigner' -as [type]) {
+      try {
+        $sig = [DocFlowUsbSigner]::SignSha256Pkcs1($cert, $data, $pin)
+      } catch {
+        $ex = $_.Exception
+        if ($ex.InnerException) { $ex = $ex.InnerException }
+        $nativeErr = $ex.Message
+        $isPinCancel = $false
+        if ($ex.InnerException -and $ex.InnerException.ErrorCode) {
+          $isPinCancel = [DocFlowUsbSigner]::IsPinOrCancelCode([int]$ex.InnerException.ErrorCode)
+        }
+        if ($isPinCancel -or ($nativeErr -match 'cancelled|Incorrect USB Token PIN|locked/blocked')) {
+          Write-Result @{ ok = $false; error = $nativeErr; pinOrCancel = $true }
+          exit 0
+        }
+      }
+    }
+
+    if ($null -eq $sig -or $sig.Length -eq 0) {
+      try {
+        $sig = Invoke-DotNetFallbackSign $cert $data $pin
+      } catch {
+        $fbMsg = $_.Exception.Message
+        $combined = if ($nativeErr) { "$nativeErr ($fbMsg)" } else { $fbMsg }
+        Write-Result @{ ok = $false; error = $combined }
+        exit 0
+      }
+    }
+
+    Write-Result @{ ok = $true; signatureB64 = [Convert]::ToBase64String($sig) }
+  } finally {
+    if ($openedStore) { try { $openedStore.Close() } catch {} }
+  }
+} catch {
+  $msg = $_.Exception.Message
+  if ($_.Exception.InnerException -and $_.Exception.InnerException.Message) {
+    $msg = "$msg ($($_.Exception.InnerException.Message))"
+  }
+  Write-Result @{ ok = $false; error = $msg }
+  exit 0
+}
+`;
+
+function parseLastJsonObject(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const lines = trimmed.split(/\r?\n/).reverse();
+    for (const line of lines) {
+      const s = line.trim();
+      if (s.startsWith('{') && s.endsWith('}')) {
+        try {
+          return JSON.parse(s);
+        } catch {
+          // continue scanning
+        }
+      }
+    }
+    return null;
+  }
+}
+
+function getWindowsPowerShellCandidates() {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const ps64 = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const ps32 = path.join(sysRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const list = [];
+  if (fs.existsSync(ps64)) list.push(ps64);
+  else list.push('powershell.exe');
+  if (fs.existsSync(ps32) && ps32.toLowerCase() !== list[0].toLowerCase()) {
+    list.push(ps32);
+  }
+  return list;
+}
 
 async function listWindowsUsbTokens() {
   try {
@@ -172,11 +624,10 @@ async function listWindowsUsbTokens() {
       '-Command',
       WINDOWS_LIST_PS,
     ]);
-    const trimmed = stdout.trim();
-    if (!trimmed) {
+    const parsed = parseLastJsonObject(stdout);
+    if (!parsed) {
       return { ok: true, certificates: [], usbReaders: [] };
     }
-    const parsed = JSON.parse(trimmed);
     const certs = Array.isArray(parsed.certificates)
       ? parsed.certificates
       : parsed.certificates
@@ -199,35 +650,62 @@ async function listWindowsUsbTokens() {
 }
 
 async function signWindowsUsbToken(thumbprint, attrsDerB64, pin = '') {
-  if (!/^[a-fA-F0-9]{20,128}$/.test(thumbprint)) {
+  const cleanThumb = String(thumbprint || '').replace(/\s+/g, '');
+  if (!/^[a-fA-F0-9]{20,128}$/.test(cleanThumb)) {
     throw new Error('Invalid certificate thumbprint format.');
   }
-  const tmpScript = path.join(os.tmpdir(), `docflow-sign-${crypto.randomBytes(6).toString('hex')}.ps1`);
+  const suffix = crypto.randomBytes(6).toString('hex');
+  const tmpScript = path.join(os.tmpdir(), `docflow-sign-${suffix}.ps1`);
+  const tmpPayload = path.join(os.tmpdir(), `docflow-sign-${suffix}.json`);
+
   try {
     fs.writeFileSync(tmpScript, WINDOWS_SIGN_PS, 'utf8');
-    const args = [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      tmpScript,
-      '-Thumbprint',
-      thumbprint,
-      '-AttrsB64',
-      attrsDerB64,
-    ];
-    if (pin) {
-      args.push('-Pin', pin);
+    fs.writeFileSync(
+      tmpPayload,
+      JSON.stringify({ thumbprint: cleanThumb, attrsDerB64, pin: String(pin || '') }),
+      { encoding: 'utf8', mode: 0o600 },
+    );
+
+    const psCandidates = getWindowsPowerShellCandidates();
+    let lastError = 'USB token signing failed.';
+
+    for (let i = 0; i < psCandidates.length; i += 1) {
+      const psExe = psCandidates[i];
+      const res = await runExecFile(
+        psExe,
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', tmpScript, '-PayloadPath', tmpPayload],
+        { timeout: 120000, allowNonZero: true },
+      );
+
+      const parsed = parseLastJsonObject(res.stdout);
+      if (parsed && parsed.ok && parsed.signatureB64) {
+        return parsed.signatureB64;
+      }
+
+      if (parsed && parsed.error) {
+        lastError = String(parsed.error);
+        if (parsed.pinOrCancel) {
+          throw new Error(lastError);
+        }
+      } else {
+        const stderrClean = (res.stderr || '').trim();
+        const stdoutClean = (res.stdout || '').trim();
+        lastError =
+          stderrClean ||
+          stdoutClean ||
+          `Windows USB token signing helper exited with code ${res.code}. Please ensure your USB token driver is installed and the token is connected.`;
+      }
     }
-    const { stdout } = await runExecFile('powershell.exe', args, { timeout: 120000 });
-    const parsed = JSON.parse(stdout.trim());
-    if (!parsed.ok || !parsed.signatureB64) {
-      throw new Error(parsed.error || 'USB token signing failed.');
-    }
-    return parsed.signatureB64;
+
+    throw new Error(lastError);
   } finally {
     try {
       fs.unlinkSync(tmpScript);
+    } catch {
+      // ignore cleanup errors
+    }
+    try {
+      fs.unlinkSync(tmpPayload);
     } catch {
       // ignore cleanup errors
     }

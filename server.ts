@@ -473,18 +473,21 @@ async function startServer() {
     });
   });
 
-  // Direct download for individual allowlisted store graphic PNGs (48x48, 96x96, 32x32, 128x128, 220x140, etc.)
+  // Direct download for individual allowlisted store graphic PNGs & Partner Center listing CSV
   const ALLOWED_STORE_ASSETS = new Set([
     'workspace-icon-32x32.png',
     'workspace-icon-48x48.png',
     'workspace-icon-96x96.png',
     'store-icon-128x128.png',
+    'ms-store-logo-300x300.png',
+    'ms-store-logo-1080x1080.png',
     'workspace-card-banner-220x140.png',
     'small-promo-tile-440x280.png',
     'marquee-promo-tile-1400x560.png',
     'screenshot-1-workspace-1280x800.png',
     'screenshot-2-editor-esign-1280x800.png',
     'screenshot-3-organize-compress-1280x800.png',
+    'Store_listing_123PDFWORLD-READER_filled.csv',
   ]);
   app.get('/api/store-asset/:filename', (req: Request, res: Response) => {
     const filename = String(req.params.filename || '').trim();
@@ -494,7 +497,10 @@ async function startServer() {
     }
     const assetPath = path.resolve(__dirname, 'store-assets', filename);
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', 'image/png');
+    res.setHeader(
+      'Content-Type',
+      filename.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'image/png',
+    );
     res.download(assetPath, filename, (err) => {
       if (err && !res.headersSent) {
         res.status(404).json({ error: 'Store asset not found.' });
