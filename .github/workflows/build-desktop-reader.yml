@@ -4,24 +4,29 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.3). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.4). Leave empty for artifacts only.'
         required: false
-        default: '1.2.3'
+        default: '1.2.4'
         type: string
       msix_identity_name:
-        description: 'Microsoft Store Package/Identity/Name (leave default unless Partner Center assigns a prefix)'
+        description: 'Microsoft Store Package/Identity/Name'
         required: false
-        default: '123PDFWORLD-READER'
+        default: 'VIKSHITBHARATTECHNOLOGIES.123PDFWORLD-READER'
         type: string
       msix_publisher:
-        description: 'Microsoft Store Package/Identity/Publisher (e.g. CN=GUID or CN=GUNTURU SRINIVASA REDDY)'
+        description: 'Microsoft Store Package/Identity/Publisher'
         required: false
-        default: 'CN=GUNTURU SRINIVASA REDDY'
+        default: 'CN=72780677-353E-4837-AF93-11C5957CBADF'
         type: string
       msix_publisher_display_name:
         description: 'Microsoft Store Package/Properties/PublisherDisplayName'
         required: false
         default: 'VIKSHIT BHARAT TECHNOLOGIES'
+        type: string
+      msix_display_name:
+        description: 'Microsoft Store reserved Package/Properties/DisplayName'
+        required: false
+        default: '123PDFWORLD-READER'
         type: string
   push:
     tags:
@@ -62,6 +67,7 @@ jobs:
             const idName = (process.argv[4] || '').trim();
             let pub = (process.argv[5] || '').trim();
             const pubDisplay = (process.argv[6] || '').trim();
+            const dispName = (process.argv[7] || '').trim();
             if (ver) pkg.version = ver;
             pkg.build = pkg.build || {};
             pkg.build.publish = [{ provider: 'github', owner, repo }];
@@ -72,9 +78,10 @@ jobs:
               pkg.build.appx.publisher = pub;
             }
             if (pubDisplay) pkg.build.appx.publisherDisplayName = pubDisplay;
+            if (dispName) pkg.build.appx.displayName = dispName;
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
             fs.writeFileSync('desktop-reader/update-config.json', JSON.stringify({ owner, repo }, null, 2) + '\n');
-          " "$ver" "${{ github.repository_owner }}" "${{ github.event.repository.name }}" "${{ inputs.msix_identity_name }}" "${{ inputs.msix_publisher }}" "${{ inputs.msix_publisher_display_name }}"
+          " "$ver" "${{ github.repository_owner }}" "${{ github.event.repository.name }}" "${{ inputs.msix_identity_name }}" "${{ inputs.msix_publisher }}" "${{ inputs.msix_publisher_display_name }}" "${{ inputs.msix_display_name }}"
 
       - name: Install root build dependencies
         run: npm install --no-audit --no-fund
