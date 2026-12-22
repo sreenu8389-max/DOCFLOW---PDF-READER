@@ -642,38 +642,50 @@ export function buildWorldCssFontStack(
   fallbackName?: string,
 ): string {
   const parts: string[] = [];
-  if (loadedName && /^[a-zA-Z0-9 _-]+$/.test(loadedName)) {
-    parts.push(`"${loadedName}"`);
-  }
-  if (
-    fallbackName &&
-    fallbackName !== 'sans-serif' &&
-    fallbackName !== 'serif' &&
-    fallbackName !== 'monospace'
-  ) {
-    parts.push(fallbackName);
+  // CRITICAL: PDF.js embedded subset fonts (e.g. "g_d0_f3") strip OpenType GSUB/GPOS shaping tables
+  // because PDFs store pre-shaped glyph IDs. Placing a PDF subset font first for Indic/Arabic/SE-Asian
+  // scripts causes vowels (matras) and subscript consonants (ottu/vattu) to separate with dotted circles
+  // during live editing! Always put real OpenType shaping fonts FIRST for complex scripts.
+  const isComplexScript =
+    Boolean(textSample) &&
+    /[\u0900-\u0DFF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF]/.test(
+      textSample,
+    );
+
+  if (!isComplexScript) {
+    if (loadedName && /^[a-zA-Z0-9 _-]+$/.test(loadedName)) {
+      parts.push(`"${loadedName}"`);
+    }
+    if (
+      fallbackName &&
+      fallbackName !== 'sans-serif' &&
+      fallbackName !== 'serif' &&
+      fallbackName !== 'monospace'
+    ) {
+      parts.push(fallbackName);
+    }
   }
 
-  // Prioritize script-specific font faces matching the detected Serif/Sans/Mono family
+  // Prioritize script-specific OpenType shaping font faces matching the detected Serif/Sans/Mono family
   if (textSample) {
     if (/[\u0900-\u097F]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Devanagari", "Kokila", "Nirmala UI"' : '"Noto Sans Devanagari", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Devanagari", "Noto Sans Devanagari", "Kokila", "Nirmala UI", "Kohinoor Devanagari"' : '"Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", "Mangal"');
     } else if (/[\u0C00-\u0C7F]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Telugu", "Vani", "Nirmala UI"' : '"Noto Sans Telugu", "Kohinoor Telugu", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Telugu", "Noto Sans Telugu", "Vani", "Gautami", "Nirmala UI"' : '"Noto Sans Telugu", "Kohinoor Telugu", "Gautami", "Vani", "Nirmala UI"');
     } else if (/[\u0B80-\u0BFF]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Tamil", "Nirmala UI"' : '"Noto Sans Tamil", "Tamil Sangam MN", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Tamil", "Noto Sans Tamil", "Latha", "Nirmala UI"' : '"Noto Sans Tamil", "Tamil Sangam MN", "Latha", "Nirmala UI"');
     } else if (/[\u0C80-\u0CFF]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Kannada", "Nirmala UI"' : '"Noto Sans Kannada", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Kannada", "Noto Sans Kannada", "Tunga", "Nirmala UI"' : '"Noto Sans Kannada", "Tunga", "Nirmala UI"');
     } else if (/[\u0D00-\u0D7F]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Malayalam", "Nirmala UI"' : '"Noto Sans Malayalam", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Malayalam", "Noto Sans Malayalam", "Kartika", "Nirmala UI"' : '"Noto Sans Malayalam", "Malayalam Sangam MN", "Kartika", "Nirmala UI"');
     } else if (/[\u0980-\u09FF]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Bengali", "Shonar Bangla", "Nirmala UI"' : '"Noto Sans Bengali", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Bengali", "Noto Sans Bengali", "Shonar Bangla", "Nirmala UI"' : '"Noto Sans Bengali", "Vrinda", "Nirmala UI"');
     } else if (/[\u0A80-\u0AFF]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Gujarati", "Nirmala UI"' : '"Noto Sans Gujarati", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Gujarati", "Noto Sans Gujarati", "Shruti", "Nirmala UI"' : '"Noto Sans Gujarati", "Shruti", "Nirmala UI"');
     } else if (/[\u0A00-\u0A7F]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Gurmukhi", "Nirmala UI"' : '"Noto Sans Gurmukhi", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Gurmukhi", "Noto Sans Gurmukhi", "Raavi", "Nirmala UI"' : '"Noto Sans Gurmukhi", "Raavi", "Nirmala UI"');
     } else if (/[\u0B00-\u0B7F]/.test(textSample)) {
-      parts.push(fontFamily === 'Times' ? '"Noto Serif Oriya", "Nirmala UI"' : '"Noto Sans Oriya", "Nirmala UI"');
+      parts.push(fontFamily === 'Times' ? '"Noto Serif Oriya", "Noto Sans Oriya", "Kalinga", "Nirmala UI"' : '"Noto Sans Oriya", "Kalinga", "Nirmala UI"');
     } else if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(textSample)) {
       parts.push(
         fontFamily === 'Times'

@@ -13,6 +13,7 @@ import {
   CloudUpload,
   Columns2,
   Copy,
+  Crop,
   Download,
   Edit3,
   Eraser,
@@ -21,7 +22,10 @@ import {
   EyeOff,
   FileSpreadsheet,
   FileText,
+  FlipHorizontal2,
+  FlipVertical2,
   FolderOpen,
+  Headphones,
   Highlighter,
   ImagePlus,
   Info,
@@ -33,8 +37,10 @@ import {
   Menu,
   MessageSquarePlus,
   Minus,
+  Moon,
   MousePointer,
   Move,
+  Music,
   PanelLeftClose,
   PanelLeftOpen,
   Pause,
@@ -43,6 +49,7 @@ import {
   Plus,
   Printer,
   Redo2,
+  Repeat,
   RotateCcw,
   RotateCw,
   Save,
@@ -79,8 +86,10 @@ import { getDocFlowNative } from '../types/docflowNative';
 import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 import {
   computeDifferentialEdit,
+  cropImageDataUrl,
   cropRegionFromCanvas,
   destroyPdfProxy,
+  detectVisualPhotoRegionsFromCanvas,
   extractEmbeddedDocFlowEdits,
   extractPageImageRegions,
   extractPageSelectableTextAndLinks,
@@ -88,10 +97,12 @@ import {
   flattenAnnotationsToPdf,
   loadPdfJsDocument,
   makeRegionEditId,
+  mergeDetectedImageRegions,
   mergeEmbeddedEditsIntoRegions,
   renderPdfPageToDataUrl,
   sampleImageRegionsBgFromCanvas,
   sampleRegionColorsFromCanvas,
+  transformImageDataUrl,
   triggerDownload,
   type EmbeddedDocFlowEdit,
   type PdfPageLink,
@@ -113,25 +124,42 @@ import {
 } from '../lib/ocrLanguages';
 import { callOnlineGeminiDetectRegions } from '../lib/onlineAiClient';
 import {
+  BOOK_AMBIENCE_OPTIONS,
   DocFlowSpeechController,
+  SING_STYLE_OPTIONS,
   SPEECH_SPEED_OPTIONS,
+  SPEECH_VOICE_PERSONAS,
   buildSpeechChunksFromPositionedLines,
   getLangDisplayName,
   getSavedAiVoiceEnabled,
+  getSavedBookAmbience,
+  getSavedContinuousBookMode,
+  getSavedReadingMode,
+  getSavedSingStyle,
   getSavedSpeechLang,
   getSavedSpeechRate,
+  getSavedVoicePersona,
   getSpeechLangOption,
   getVisibleSpeechLanguages,
   loadSpeechVoices,
   saveAiVoiceEnabled,
+  saveBookAmbience,
+  saveContinuousBookMode,
+  saveReadingMode,
+  saveSingStyle,
   saveSpeechLang,
   saveSpeechRate,
+  saveVoicePersona,
   textNeedsIndicOcr,
   voiceMatchesLang,
+  type BookAmbienceType,
+  type SingMusicStyle,
   type SpeechChunkItem,
   type SpeechHighlightRect,
   type SpeechLangCode,
   type SpeechProgressState,
+  type SpeechReadingMode,
+  type SpeechVoicePersona,
 } from '../lib/speechReader';
 import { getDriveAccessToken } from '../lib/firebase';
 import {
@@ -142,7 +170,9 @@ import {
 import { enrichOcrRegionStylesFromCanvas } from '../lib/rasterLayoutDetector';
 import {
   analyzeLegacyPrintPressText,
+  hasComplexShapingScript,
   hasCorruptedPdfUnicode,
+  normalizeIndicText,
   stripCorruptPuaChars,
 } from '../lib/indicTextNormalize';
 import {
@@ -194,6 +224,7 @@ import { SignatureModal, type SigMode } from './SignatureModal';
 import { LockPdfModal } from './LockPdfModal';
 
 type ResizeHandle = 'nw' | 'sw' | 'se' | 'e' | 's';
+type BoxHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 interface OutlineItemFlat {
   id: string;
@@ -376,6 +407,7 @@ interface PageCanvasProps {
   onSelectAnn: (id: string | null) => void;
   onStartEditAnn: (id: string | null) => void;
   onCreateAnnotation: (ann: PdfAnnotation) => void;
+  onCreateAnnotationsBatch: (anns: PdfAnnotation[]) => void;
   onUpdateAnnotation: (id: string, patch: Partial<PdfAnnotation>, commitHistory?: boolean) => void;
   onDeleteAnnotation: (id: string) => void;
   onFinishEditAnn: (ann: PdfAnnotation) => void;
@@ -458,6 +490,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   onSelectAnn,
   onStartEditAnn,
   onCreateAnnotation,
+  onCreateAnnotationsBatch,
   onUpdateAnnotation,
   onDeleteAnnotation,
   onFinishEditAnn,
@@ -513,9 +546,11 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     const usable =
       containerWidth > 0
         ? twoPageSpread
-          ? Math.max(300, (containerWidth - 72) / 2)
-          : Math.max(280, containerWidth - 32)
-        : 760;
+          ? Math.max(280, (containerWidth - 88) / 2)
+          : Math.max(240, containerWidth - (containerWidth >= 640 ? 64 : 28))
+        : typeof window !== 'undefined'
+          ? Math.max(240, Math.min(760, window.innerWidth - 32))
+          : 760;
     const baseScale = Math.min(1.45, usable / 595.28) * (zoomPct / 100);
     return { w: Math.round(595.28 * baseScale), h: Math.round(841.89 * baseScale) };
   });
@@ -551,8 +586,41 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   const [pageLinks, setPageLinks] = useState<PdfPageLink[]>([]);
   const [detectedImages, setDetectedImages] = useState<DetectedImageRegion[]>([]);
   const [selectedDetectedImgId, setSelectedDetectedImgId] = useState<string | null>(null);
+  const resizingDetectedImgRef = useRef<{
+    id: string;
+    handle: BoxHandle;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    resized: boolean;
+  } | null>(null);
+  const [croppingAnnId, setCroppingAnnId] = useState<string | null>(null);
+  const [cropDraft, setCropDraft] = useState<{ x: number; y: number; width: number; height: number }>({
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+  });
+  const croppingHandleRef = useRef<{
+    annId: string;
+    handle: BoxHandle;
+    startX: number;
+    startY: number;
+    origCrop: { x: number; y: number; width: number; height: number };
+    annBox: { x: number; y: number; width: number; height: number };
+  } | null>(null);
   const replaceImgInputRef = useRef<HTMLInputElement | null>(null);
   const replacingImgRef = useRef<DetectedImageRegion | null>(null);
+  const replacingAnnIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (croppingAnnId && selectedAnnId !== croppingAnnId) {
+      setCroppingAnnId(null);
+    }
+  }, [croppingAnnId, selectedAnnId]);
 
   // Lazy-activate pages only when scrolled within 600px of the viewport
   useEffect(() => {
@@ -623,9 +691,11 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     const usableWidth =
       containerWidth > 0
         ? twoPageSpread
-          ? Math.max(300, (containerWidth - 72) / 2)
-          : Math.max(280, containerWidth - 32)
-        : 760;
+          ? Math.max(280, (containerWidth - 88) / 2)
+          : Math.max(240, containerWidth - (containerWidth >= 640 ? 64 : 28))
+        : typeof window !== 'undefined'
+          ? Math.max(240, Math.min(760, window.innerWidth - 32))
+          : 760;
     const baseFitScale = Math.min(1.45, usableWidth / Math.max(1, pdfPageSizePt.w));
     const scale = baseFitScale * (zoomPct / 100);
     setPageSize({
@@ -653,9 +723,11 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         const usableWidth =
           containerWidth > 0
             ? twoPageSpread
-              ? Math.max(300, (containerWidth - 72) / 2)
-              : Math.max(280, containerWidth - 32)
-            : 760;
+              ? Math.max(280, (containerWidth - 88) / 2)
+              : Math.max(240, containerWidth - (containerWidth >= 640 ? 64 : 28))
+            : typeof window !== 'undefined'
+              ? Math.max(240, Math.min(760, window.innerWidth - 32))
+              : 760;
         const baseFitScale = Math.min(1.45, usableWidth / Math.max(1, vp1.width));
         const scale = baseFitScale * (zoomPct / 100);
         const vp = page.getViewport({ scale, rotation: effectiveRot });
@@ -735,10 +807,25 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             );
             setSelectableSpans(selectableLegacy.isLegacyPrintPress ? [] : spans);
             setPageLinks(links);
+            const textExclusionBoxes =
+              pageRegionsRef.current.length > 0
+                ? pageRegionsRef.current
+                : spans.map((s) => ({
+                    x: s.leftNorm,
+                    y: s.topNorm,
+                    width: s.widthNorm,
+                    height: s.heightNorm,
+                  }));
+            const visualImages = detectVisualPhotoRegionsFromCanvas(
+              buffer,
+              pageNumber,
+              textExclusionBoxes,
+            );
+            const candidateImages = mergeDetectedImageRegions(rawImages, visualImages);
             const sampledImgs =
-              rawImages.length > 0
-                ? sampleImageRegionsBgFromCanvas(buffer, rawImages)
-                : rawImages;
+              candidateImages.length > 0
+                ? sampleImageRegionsBgFromCanvas(buffer, candidateImages)
+                : candidateImages;
             setDetectedImages(sampledImgs);
           }
         }
@@ -890,6 +977,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     }
 
     const editId = reg.id;
+    const normalizedRegText = normalizeIndicText(reg.text);
+    const usesComplexShaping = hasComplexShapingScript(normalizedRegText);
     onCreateAnnotation({
       id: editId,
       docId,
@@ -906,16 +995,17 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       baselineY: reg.baselineY,
       maxWidth: reg.maxWidth,
       charEnds: reg.charEnds,
-      cssFont: reg.cssFont,
+      // Never lock complex-shaping Indic/Arabic text to a stripped PDF subset font!
+      cssFont: usesComplexShaping ? undefined : reg.cssFont,
       sourceRegionId: reg.id,
-      origText: reg.text,
+      origText: normalizedRegText,
       origFontFamily: reg.fontFamily,
       origFontSize: reg.fontSizePt,
       origBold: reg.bold,
       origItalic: reg.italic,
       origUnderline: Boolean(reg.underline),
       origColor: reg.colorHex,
-      text: reg.text,
+      text: normalizedRegText,
       fontFamily: reg.fontFamily,
       fontSize: reg.fontSizePt,
       bold: reg.bold,
@@ -1063,7 +1153,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       activeTool === 'redact' ||
       activeTool === 'highlight' ||
       activeTool === 'shape' ||
-      activeTool === 'translate'
+      activeTool === 'translate' ||
+      (activeTool === 'image' && !pendingImageUrl)
     ) {
       overlayRef.current?.setPointerCapture(e.pointerId);
       dragStartRef.current = pt;
@@ -1072,6 +1163,61 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   };
 
   const handleOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (resizingDetectedImgRef.current) {
+      const r = resizingDetectedImgRef.current;
+      const pt = toNorm(e.clientX, e.clientY);
+      const dx = pt.x - r.startX;
+      const dy = pt.y - r.startY;
+      const minW = 0.02;
+      const minH = 0.015;
+      let left = r.origX;
+      let top = r.origY;
+      let right = r.origX + r.origW;
+      let bottom = r.origY + r.origH;
+
+      if (r.handle.includes('w')) left = Math.max(0, Math.min(right - minW, r.origX + dx));
+      if (r.handle.includes('e')) right = Math.min(1, Math.max(left + minW, r.origX + r.origW + dx));
+      if (r.handle.includes('n')) top = Math.max(0, Math.min(bottom - minH, r.origY + dy));
+      if (r.handle.includes('s')) bottom = Math.min(1, Math.max(top + minH, r.origY + r.origH + dy));
+
+      r.resized = true;
+      const nx = left;
+      const ny = top;
+      const nw = Math.max(minW, right - left);
+      const nh = Math.max(minH, bottom - top);
+      setDetectedImages((prev) =>
+        prev.map((item) =>
+          item.id === r.id ? { ...item, x: nx, y: ny, width: nw, height: nh } : item,
+        ),
+      );
+      return;
+    }
+
+    if (croppingHandleRef.current) {
+      const c = croppingHandleRef.current;
+      const pt = toNorm(e.clientX, e.clientY);
+      const dx = (pt.x - c.startX) / Math.max(0.001, c.annBox.width);
+      const dy = (pt.y - c.startY) / Math.max(0.001, c.annBox.height);
+      const minCrop = 0.08;
+      let left = c.origCrop.x;
+      let top = c.origCrop.y;
+      let right = c.origCrop.x + c.origCrop.width;
+      let bottom = c.origCrop.y + c.origCrop.height;
+
+      if (c.handle.includes('w')) left = Math.max(0, Math.min(right - minCrop, c.origCrop.x + dx));
+      if (c.handle.includes('e')) right = Math.min(1, Math.max(left + minCrop, c.origCrop.x + c.origCrop.width + dx));
+      if (c.handle.includes('n')) top = Math.max(0, Math.min(bottom - minCrop, c.origCrop.y + dy));
+      if (c.handle.includes('s')) bottom = Math.min(1, Math.max(top + minCrop, c.origCrop.y + c.origCrop.height + dy));
+
+      setCropDraft({
+        x: left,
+        y: top,
+        width: Math.max(minCrop, right - left),
+        height: Math.max(minCrop, bottom - top),
+      });
+      return;
+    }
+
     if (resizingRef.current) {
       const r = resizingRef.current;
       const pt = toNorm(e.clientX, e.clientY);
@@ -1186,6 +1332,37 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     if (overlayRef.current) {
       overlayRef.current.style.pointerEvents = '';
     }
+    if (resizingDetectedImgRef.current) {
+      const { id, resized } = resizingDetectedImgRef.current;
+      resizingDetectedImgRef.current = null;
+      if (resized) {
+        justMovedRef.current = true;
+        setTimeout(() => {
+          justMovedRef.current = false;
+        }, 120);
+        const canvas = canvasRef.current;
+        if (canvas) {
+          setDetectedImages((prev) =>
+            prev.map((item) =>
+              item.id === id
+                ? sampleImageRegionsBgFromCanvas(canvas, [item])[0] || item
+                : item,
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    if (croppingHandleRef.current) {
+      croppingHandleRef.current = null;
+      justMovedRef.current = true;
+      setTimeout(() => {
+        justMovedRef.current = false;
+      }, 120);
+      return;
+    }
+
     if (resizingRef.current) {
       const { id, resized } = resizingRef.current;
       resizingRef.current = null;
@@ -1293,6 +1470,42 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             width: w,
             height: h,
           });
+        } else if (activeTool === 'image' && !pendingImageUrl) {
+          const canvas = canvasRef.current;
+          if (canvas && w >= 0.025 && h >= 0.02) {
+            const regionId = `manual_img_p${pageNumber}_${Date.now()}`;
+            const rawReg: DetectedImageRegion = {
+              id: regionId,
+              pageNumber,
+              x: dragBox.x,
+              y: dragBox.y,
+              width: w,
+              height: h,
+              bgHex: '#FFFFFF',
+            };
+            const sampled = sampleImageRegionsBgFromCanvas(canvas, [rawReg])[0] || rawReg;
+            const cropped = cropRegionFromCanvas(canvas, sampled);
+            if (cropped) {
+              const now = Date.now();
+              const maskAnn = makeImageMaskAnn(sampled, now);
+              const liftedId = makeId();
+              const liftedAnn: PdfAnnotation = {
+                id: liftedId,
+                docId,
+                pageNumber,
+                kind: 'image',
+                sourceRegionId: regionId,
+                x: sampled.x,
+                y: sampled.y,
+                width: sampled.width,
+                height: sampled.height,
+                imageDataUrl: cropped,
+                updatedAtMs: now + 1,
+              };
+              onCreateAnnotationsBatch([maskAnn, liftedAnn]);
+              onSelectAnn(liftedId);
+            }
+          }
         }
       }
       dragStartRef.current = null;
@@ -1321,35 +1534,45 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     [pageRegions, pageAnns],
   );
 
-  // Embedded PDF images not yet replaced, moved, or deleted by a user annotation
+  // Embedded PDF images & signatures not yet replaced, moved, or deleted by a user annotation
   const uneditedImages = useMemo(
     () =>
       detectedImages.filter(
         (img) =>
           !pageAnns.some(
             (a) =>
-              (a.kind === 'whiteout' || a.kind === 'image') &&
+              (a.kind === 'whiteout' || a.kind === 'image' || a.kind === 'signature') &&
               (a.sourceRegionId === img.id || boxesOverlapStrongly(a, img)),
           ),
       ),
     [detectedImages, pageAnns],
   );
 
-  const handleDeleteDetectedImage = (img: DetectedImageRegion) => {
-    const maskId = makeId();
-    onCreateAnnotation({
-      id: maskId,
+  // Create a slightly bleed-padded erasure mask so anti-aliased edge pixels NEVER ghost after Move/Delete/Replace
+  const makeImageMaskAnn = (img: DetectedImageRegion, now: number): PdfAnnotation => {
+    const padX = 0.003;
+    const padY = 0.0025;
+    const x = Math.max(0, img.x - padX);
+    const y = Math.max(0, img.y - padY);
+    const right = Math.min(1, img.x + img.width + padX);
+    const bottom = Math.min(1, img.y + img.height + padY);
+    return {
+      id: makeId(),
       docId,
       pageNumber,
       kind: 'whiteout',
       sourceRegionId: img.id,
-      x: img.x,
-      y: img.y,
-      width: img.width,
-      height: img.height,
+      x,
+      y,
+      width: Math.max(0.01, right - x),
+      height: Math.max(0.01, bottom - y),
       bgColor: img.bgHex || '#FFFFFF',
-      updatedAtMs: Date.now(),
-    });
+      updatedAtMs: now,
+    };
+  };
+
+  const handleDeleteDetectedImage = (img: DetectedImageRegion) => {
+    onCreateAnnotation(makeImageMaskAnn(img, Date.now()));
     setSelectedDetectedImgId(null);
   };
 
@@ -1358,25 +1581,13 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     const cropped = canvas ? cropRegionFromCanvas(canvas, img) : null;
     if (!cropped) return;
     const now = Date.now();
-    onCreateAnnotation({
-      id: makeId(),
-      docId,
-      pageNumber,
-      kind: 'whiteout',
-      sourceRegionId: img.id,
-      x: img.x,
-      y: img.y,
-      width: img.width,
-      height: img.height,
-      bgColor: img.bgHex || '#FFFFFF',
-      updatedAtMs: now,
-    });
+    const maskAnn = makeImageMaskAnn(img, now);
     const newImgId = makeId();
-    onCreateAnnotation({
+    const liftedAnn: PdfAnnotation = {
       id: newImgId,
       docId,
       pageNumber,
-      kind: 'image',
+      kind: img.kind === 'signature' ? 'signature' : 'image',
       sourceRegionId: img.id,
       x: img.x,
       y: img.y,
@@ -1384,39 +1595,160 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
       height: img.height,
       imageDataUrl: cropped,
       updatedAtMs: now + 1,
-    });
+    };
+    onCreateAnnotationsBatch([maskAnn, liftedAnn]);
     setSelectedDetectedImgId(null);
     onSelectAnn(newImgId);
   };
 
+  const handleRotateDetectedImage = async (img: DetectedImageRegion) => {
+    const canvas = canvasRef.current;
+    const cropped = canvas ? cropRegionFromCanvas(canvas, img) : null;
+    if (!cropped) return;
+    const { dataUrl: rotatedUrl } = await transformImageDataUrl(cropped, 'rotate90');
+    const now = Date.now();
+    const maskAnn = makeImageMaskAnn(img, now);
+    const pageAspect = pageSize.w / Math.max(1, pageSize.h);
+    const pxW = img.width * Math.max(1, pageSize.w);
+    const pxH = img.height * Math.max(1, pageSize.h);
+    const swappedW = Math.min(0.95, Math.max(0.03, pxH / Math.max(1, pageSize.w)));
+    const swappedH = Math.min(0.95, Math.max(0.03, pxW / Math.max(1, pageSize.h)));
+    const cx = img.x + img.width / 2;
+    const cy = img.y + img.height / 2;
+    const nx = Math.max(0, Math.min(1 - swappedW, cx - swappedW / 2));
+    const ny = Math.max(0, Math.min(1 - swappedH, cy - swappedH / 2));
+    const newImgId = makeId();
+    const rotatedAnn: PdfAnnotation = {
+      id: newImgId,
+      docId,
+      pageNumber,
+      kind: img.kind === 'signature' ? 'signature' : 'image',
+      sourceRegionId: img.id,
+      x: Number.isFinite(pageAspect) ? nx : img.x,
+      y: Number.isFinite(pageAspect) ? ny : img.y,
+      width: Number.isFinite(pageAspect) ? swappedW : img.width,
+      height: Number.isFinite(pageAspect) ? swappedH : img.height,
+      imageDataUrl: rotatedUrl,
+      updatedAtMs: now + 1,
+    };
+    onCreateAnnotationsBatch([maskAnn, rotatedAnn]);
+    setSelectedDetectedImgId(null);
+    onSelectAnn(newImgId);
+  };
+
+  const handleFlipDetectedImage = async (img: DetectedImageRegion, op: 'flipH' | 'flipV') => {
+    const canvas = canvasRef.current;
+    const cropped = canvas ? cropRegionFromCanvas(canvas, img) : null;
+    if (!cropped) return;
+    const { dataUrl: flippedUrl } = await transformImageDataUrl(cropped, op);
+    const now = Date.now();
+    const maskAnn = makeImageMaskAnn(img, now);
+    const newImgId = makeId();
+    const flippedAnn: PdfAnnotation = {
+      id: newImgId,
+      docId,
+      pageNumber,
+      kind: img.kind === 'signature' ? 'signature' : 'image',
+      sourceRegionId: img.id,
+      x: img.x,
+      y: img.y,
+      width: img.width,
+      height: img.height,
+      imageDataUrl: flippedUrl,
+      updatedAtMs: now + 1,
+    };
+    onCreateAnnotationsBatch([maskAnn, flippedAnn]);
+    setSelectedDetectedImgId(null);
+    onSelectAnn(newImgId);
+  };
+
+  const handleTransformImageAnnotation = async (
+    ann: PdfAnnotation,
+    op: 'rotate90' | 'flipH' | 'flipV',
+  ) => {
+    if (!ann.imageDataUrl) return;
+    const { dataUrl: nextUrl } = await transformImageDataUrl(ann.imageDataUrl, op);
+    if (op === 'rotate90' && pageSize.w > 0 && pageSize.h > 0) {
+      const pxW = ann.width * pageSize.w;
+      const pxH = ann.height * pageSize.h;
+      const swappedW = Math.min(0.95, Math.max(0.03, pxH / pageSize.w));
+      const swappedH = Math.min(0.95, Math.max(0.03, pxW / pageSize.h));
+      const cx = ann.x + ann.width / 2;
+      const cy = ann.y + ann.height / 2;
+      onUpdateAnnotation(
+        ann.id,
+        {
+          imageDataUrl: nextUrl,
+          x: Math.max(0, Math.min(1 - swappedW, cx - swappedW / 2)),
+          y: Math.max(0, Math.min(1 - swappedH, cy - swappedH / 2)),
+          width: swappedW,
+          height: swappedH,
+        },
+        true,
+      );
+      return;
+    }
+    onUpdateAnnotation(ann.id, { imageDataUrl: nextUrl }, true);
+  };
+
+  const handleApplyCropAnnotation = async (ann: PdfAnnotation) => {
+    if (!ann.imageDataUrl) return;
+    const croppedUrl = await cropImageDataUrl(ann.imageDataUrl, cropDraft);
+    const nextX = Math.max(0, Math.min(0.98, ann.x + cropDraft.x * ann.width));
+    const nextY = Math.max(0, Math.min(0.98, ann.y + cropDraft.y * ann.height));
+    const nextW = Math.max(0.02, Math.min(1 - nextX, cropDraft.width * ann.width));
+    const nextH = Math.max(0.015, Math.min(1 - nextY, cropDraft.height * ann.height));
+    onUpdateAnnotation(
+      ann.id,
+      {
+        imageDataUrl: croppedUrl,
+        x: nextX,
+        y: nextY,
+        width: nextW,
+        height: nextH,
+      },
+      true,
+    );
+    setCroppingAnnId(null);
+  };
+
+  const handleDuplicateImageAnnotation = (ann: PdfAnnotation) => {
+    const cloneId = makeId();
+    onCreateAnnotation({
+      ...ann,
+      id: cloneId,
+      sourceRegionId: undefined,
+      x: Math.min(1 - ann.width, ann.x + 0.025),
+      y: Math.min(1 - ann.height, ann.y + 0.025),
+      updatedAtMs: Date.now(),
+    });
+    onSelectAnn(cloneId);
+  };
+
   const handleReplaceDetectedImageFile = (file: File) => {
+    const annIdToReplace = replacingAnnIdRef.current;
     const img = replacingImgRef.current;
+    replacingAnnIdRef.current = null;
     replacingImgRef.current = null;
-    if (!img) return;
+    if (!img && !annIdToReplace) return;
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
       if (!dataUrl) return;
+      if (annIdToReplace) {
+        onUpdateAnnotation(annIdToReplace, { imageDataUrl: dataUrl }, true);
+        onSelectAnn(annIdToReplace);
+        return;
+      }
+      if (!img) return;
       const now = Date.now();
-      onCreateAnnotation({
-        id: makeId(),
-        docId,
-        pageNumber,
-        kind: 'whiteout',
-        sourceRegionId: img.id,
-        x: img.x,
-        y: img.y,
-        width: img.width,
-        height: img.height,
-        bgColor: img.bgHex || '#FFFFFF',
-        updatedAtMs: now,
-      });
+      const maskAnn = makeImageMaskAnn(img, now);
       const newImgId = makeId();
-      onCreateAnnotation({
+      const replacedAnn: PdfAnnotation = {
         id: newImgId,
         docId,
         pageNumber,
-        kind: 'image',
+        kind: img.kind === 'signature' ? 'signature' : 'image',
         sourceRegionId: img.id,
         x: img.x,
         y: img.y,
@@ -1424,7 +1756,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         height: img.height,
         imageDataUrl: dataUrl,
         updatedAtMs: now + 1,
-      });
+      };
+      onCreateAnnotationsBatch([maskAnn, replacedAnn]);
       setSelectedDetectedImgId(null);
       onSelectAnn(newImgId);
     };
@@ -1437,7 +1770,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     activeTool === 'redact' ||
     activeTool === 'highlight' ||
     activeTool === 'shape' ||
-    activeTool === 'translate'
+    activeTool === 'translate' ||
+    (activeTool === 'image' && !pendingImageUrl)
       ? 'touch-none'
       : 'touch-auto';
 
@@ -1577,7 +1911,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         onPointerMove={handleOverlayPointerMove}
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
-        className={`absolute inset-0 z-15 ${touchActionClass} ${
+        className={`absolute inset-0 z-[15] ${touchActionClass} ${
           activeTool === 'select'
             ? 'pointer-events-none cursor-default'
             : activeTool === 'addText' || activeTool === 'editText'
@@ -1585,7 +1919,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               : 'cursor-crosshair'
         }`}
       >
-        {/* Hidden image picker for replacing an embedded PDF image in place */}
+        {/* Hidden image picker for replacing an embedded PDF image or image annotation in place */}
         <input
           ref={replaceImgInputRef}
           type="file"
@@ -1599,26 +1933,59 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
           className="hidden"
         />
 
-        {/* Adobe / Sejda-Style Embedded PDF Image Recognition (Replace, Move/Resize, Delete) */}
-        {activeTool === 'editText' &&
+        {/* Adobe / Sejda-Style Embedded PDF Image & Signature Recognition (Expand/Crop Bounds, Move/Resize, Rotate, Flip, Replace, Delete) */}
+        {(activeTool === 'editText' || activeTool === 'image' || activeTool === 'signature') &&
           uneditedImages.map((img) => {
             const isImgSelected = selectedDetectedImgId === img.id;
+            const isSig = img.kind === 'signature';
             const showBarInside = img.y < 0.08;
+            const startResizeDetected = (e: React.PointerEvent, handle: BoxHandle) => {
+              e.stopPropagation();
+              e.preventDefault();
+              const pt = toNorm(e.clientX, e.clientY);
+              resizingDetectedImgRef.current = {
+                id: img.id,
+                handle,
+                startX: pt.x,
+                startY: pt.y,
+                origX: img.x,
+                origY: img.y,
+                origW: img.width,
+                origH: img.height,
+                resized: false,
+              };
+              if (overlayRef.current) overlayRef.current.style.pointerEvents = 'auto';
+              overlayRef.current?.setPointerCapture(e.pointerId);
+            };
+            const handleColorBorder = isSig ? 'border-emerald-600' : 'border-indigo-600';
             return (
               <div
                 key={img.id}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (justMovedRef.current) return;
                   onSelectAnn(null);
                   onStartEditAnn(null);
                   setSelectedDetectedImgId((curr) => (curr === img.id ? null : img.id));
                 }}
-                title="Detected PDF image — click to Replace, Move/Resize, or Delete"
-                className={`absolute pointer-events-auto rounded-[3px] transition-colors cursor-pointer ${
+                title={
+                  isSig
+                    ? 'Detected signature — click to expand/crop area, Move, Rotate, Flip, Replace, or Delete'
+                    : 'Detected PDF image — click to expand/crop area, Move, Rotate, Flip, Replace, or Delete'
+                }
+                className={`absolute pointer-events-auto rounded-[3px] transition-colors cursor-pointer group/img ${
                   isImgSelected
-                    ? 'z-30 border-2 border-indigo-600 bg-indigo-500/10 ring-2 ring-indigo-500/30'
-                    : 'z-14 border border-dashed border-indigo-400/50 hover:border-indigo-600 hover:bg-indigo-500/10'
+                    ? isSig
+                      ? 'z-[35] border-2 border-emerald-600 bg-emerald-500/10 ring-2 ring-emerald-500/30'
+                      : 'z-[35] border-2 border-indigo-600 bg-indigo-500/10 ring-2 ring-indigo-500/30'
+                    : activeTool === 'image' || activeTool === 'signature'
+                      ? isSig
+                        ? 'z-[22] border-2 border-dashed border-emerald-500/80 bg-emerald-500/5 hover:border-emerald-700 hover:bg-emerald-500/15'
+                        : 'z-[22] border-2 border-dashed border-indigo-500/75 bg-indigo-500/5 hover:border-indigo-700 hover:bg-indigo-500/15'
+                      : isSig
+                        ? 'z-[18] border border-dashed border-emerald-500/70 hover:border-emerald-600 hover:bg-emerald-500/12'
+                        : 'z-[18] border border-dashed border-indigo-400/65 hover:border-indigo-600 hover:bg-indigo-500/12'
                 }`}
                 style={{
                   left: `${img.x * 100}%`,
@@ -1627,53 +1994,153 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                   height: `${img.height * 100}%`,
                 }}
               >
-                {isImgSelected && (
-                  <div
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => e.stopPropagation()}
-                    className={`absolute left-0 ${
-                      showBarInside ? 'top-1.5' : '-top-9'
-                    } z-40 inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium shadow-xl border border-slate-700 whitespace-nowrap`}
+                {!isImgSelected && (
+                  <span
+                    className={`absolute top-1 left-1 px-1.5 py-0.5 rounded ${
+                      isSig ? 'bg-emerald-600/90' : 'bg-indigo-600/90'
+                    } text-white text-[9px] font-semibold tracking-wide pointer-events-none transition-opacity ${
+                      activeTool === 'image' || activeTool === 'signature'
+                        ? 'opacity-90'
+                        : 'opacity-0 group-hover/img:opacity-95'
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        replacingImgRef.current = img;
-                        replaceImgInputRef.current?.click();
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white"
-                      title="Replace with a new image from your device"
+                    {isSig ? 'Signature' : 'Image'}
+                  </span>
+                )}
+                {isImgSelected && (
+                  <>
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`absolute left-0 ${
+                        showBarInside ? 'top-1.5' : '-top-9'
+                      } z-[45] inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium shadow-xl border border-slate-700 whitespace-nowrap`}
                     >
-                      <ImagePlus className="w-3 h-3" />
-                      Replace
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDetachDetectedImage(img)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100"
-                      title="Detach to move or resize this image freely"
-                    >
-                      <Move className="w-3 h-3" />
-                      Move
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteDetectedImage(img)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white"
-                      title="Remove this image cleanly"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      Delete
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDetectedImgId(null)}
-                      className="p-0.5 rounded hover:bg-slate-700 text-slate-300"
-                      title="Close image menu"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDetachDetectedImage(img)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white"
+                        title="Detach selected area to move, resize, crop or edit freely"
+                      >
+                        <Move className="w-3 h-3" />
+                        Move / Resize
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          replacingAnnIdRef.current = null;
+                          replacingImgRef.current = img;
+                          replaceImgInputRef.current?.click();
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white"
+                        title="Replace with a new image or signature from your device"
+                      >
+                        <ImagePlus className="w-3 h-3" />
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRotateDetectedImage(img)}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100"
+                        title="Rotate 90° clockwise"
+                      >
+                        <RotateCw className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleFlipDetectedImage(img, 'flipH')}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100"
+                        title="Flip horizontally"
+                      >
+                        <FlipHorizontal2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleFlipDetectedImage(img, 'flipV')}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100"
+                        title="Flip vertically"
+                      >
+                        <FlipVertical2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDetectedImage(img)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white"
+                        title="Remove cleanly from page"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDetectedImgId(null)}
+                        className="p-0.5 rounded hover:bg-slate-700 text-slate-300"
+                        title="Close menu"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-slate-900/90 text-slate-100 text-[9px] font-medium whitespace-nowrap pointer-events-none shadow">
+                      Drag corners or edges to expand / crop area
+                    </span>
+                    {/* 8 interactive handles to expand or shrink the detected image/signature area */}
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'nw')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink top-left"
+                      className={`absolute -top-1.5 -left-1.5 z-[40] w-3.5 h-3.5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-nwse-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'n')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink top edge"
+                      className={`absolute -top-1.5 left-1/2 -translate-x-1/2 z-[40] w-5 h-2.5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-ns-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'ne')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink top-right"
+                      className={`absolute -top-1.5 -right-1.5 z-[40] w-3.5 h-3.5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-nesw-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'e')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink right edge"
+                      className={`absolute top-1/2 -right-1.5 -translate-y-1/2 z-[40] w-2.5 h-5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-ew-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'se')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink bottom-right"
+                      className={`absolute -bottom-1.5 -right-1.5 z-[40] w-3.5 h-3.5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-nwse-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 's')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink bottom edge"
+                      className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-[40] w-5 h-2.5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-ns-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'sw')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink bottom-left"
+                      className={`absolute -bottom-1.5 -left-1.5 z-[40] w-3.5 h-3.5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-nesw-resize touch-none`}
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startResizeDetected(e, 'w')}
+                      onClick={(e) => e.stopPropagation()}
+                      title="Drag to expand or shrink left edge"
+                      className={`absolute top-1/2 -left-1.5 -translate-y-1/2 z-[40] w-2.5 h-5 rounded-full bg-white border-2 ${handleColorBorder} shadow cursor-ew-resize touch-none`}
+                    />
+                  </>
                 )}
               </div>
             );
@@ -1691,7 +2158,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 handleClickExistingRegion(reg);
               }}
               title="Click or tap to edit this text in place (preserves font, color & table lines)"
-              className="absolute z-16 border border-blue-400/30 hover:border-blue-600 hover:bg-blue-500/12 active:bg-blue-500/20 transition-colors rounded-[2px] text-left cursor-text"
+              className="absolute z-[16] border border-blue-400/30 hover:border-blue-600 hover:bg-blue-500/12 active:bg-blue-500/20 transition-colors rounded-[2px] text-left cursor-text"
               style={{
                 left: `${reg.x * 100}%`,
                 top: `${reg.y * 100}%`,
@@ -1716,7 +2183,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 onRequestLegacyConvert?.(pageNumber, hint);
               }}
               title="Legacy print-press font detected — click to convert this page to clean editable Unicode text with AI"
-              className="absolute z-16 border border-dashed border-amber-500/40 hover:border-amber-600 hover:bg-amber-400/15 active:bg-amber-400/25 transition-colors rounded-[2px] text-left cursor-pointer"
+              className="absolute z-[16] border border-dashed border-amber-500/40 hover:border-amber-600 hover:bg-amber-400/15 active:bg-amber-400/25 transition-colors rounded-[2px] text-left cursor-pointer"
               style={{
                 left: `${hint.x * 100}%`,
                 top: `${hint.y * 100}%`,
@@ -1832,13 +2299,25 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               ann.origY !== undefined ? (ann.y - ann.origY) * pageSize.h : 0;
 
             const annTextStr = ann.text || '';
+            const isComplexShaping = hasComplexShapingScript(annTextStr);
             const hasNonLatinText = hasNonLatinScript(annTextStr);
-            const hasWorldWebFont = Boolean(ann.cssFont && /Noto\s+(?:Sans|Serif)/i.test(ann.cssFont));
+            // Only honor ann.cssFont for non-Latin if it starts with a full OpenType webfont (never a stripped PDF subset font like "g_d0_f3")
+            const hasWorldWebFont = Boolean(ann.cssFont && /^"?Noto\s+(?:Sans|Serif)/i.test(ann.cssFont.trim()));
             const resolvedFontStack =
+              isComplexShaping ||
               (ann.origFontFamily && ann.fontFamily !== ann.origFontFamily) ||
               (hasNonLatinText && !hasWorldWebFont)
                 ? cssFontFamily(ann.fontFamily, annTextStr)
                 : ann.cssFont || cssFontFamily(ann.fontFamily, annTextStr);
+            const complexShapingStyle: React.CSSProperties = isComplexShaping
+              ? {
+                  fontFeatureSettings:
+                    '"liga" 1, "clig" 1, "ccmp" 1, "abvs" 1, "blws" 1, "psts" 1, "haln" 1, "akhn" 1',
+                  fontVariantLigatures: 'common-ligatures contextual',
+                  letterSpacing: '0px',
+                  textRendering: 'optimizeLegibility',
+                }
+              : {};
 
             // Guarantee readable foreground/background contrast during inline editing
             const rawEditBg = ann.bgColor || '#FFFFFF';
@@ -2019,7 +2498,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                             fontSize={displayFontPx}
                             fontWeight={ann.bold ? 700 : 400}
                             fontStyle={ann.italic ? 'italic' : 'normal'}
-                            style={{ whiteSpace: 'pre' }}
+                            style={{ whiteSpace: 'pre', ...complexShapingStyle }}
                           >
                             {line}
                           </text>
@@ -2083,6 +2562,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                           fontWeight: ann.bold ? 700 : 400,
                           fontStyle: ann.italic ? 'italic' : 'normal',
                           textDecoration: ann.underline ? 'underline' : 'none',
+                          ...complexShapingStyle,
                         }}
                       />
                     ) : (
@@ -2127,6 +2607,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                           fontWeight: ann.bold ? 700 : 400,
                           fontStyle: ann.italic ? 'italic' : 'normal',
                           textDecoration: ann.underline ? 'underline' : 'none',
+                          ...complexShapingStyle,
                         }}
                       />
                     )}
@@ -2313,10 +2794,10 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     title="Click to edit text directly on document"
                     className={`absolute pointer-events-auto rounded-[2px] transition-colors cursor-text ${
                       isSelected
-                        ? 'z-20 ring-1 ring-blue-600 bg-blue-500/5'
+                        ? 'z-[20] ring-1 ring-blue-600 bg-blue-500/5'
                         : activeTool === 'editText'
-                          ? 'z-18 hover:ring-1 hover:ring-blue-500/80 hover:bg-blue-500/8'
-                          : 'z-18 hover:ring-1 hover:ring-blue-400/60'
+                          ? 'z-[18] hover:ring-1 hover:ring-blue-500/80 hover:bg-blue-500/8'
+                          : 'z-[18] hover:ring-1 hover:ring-blue-400/60'
                     }`}
                     style={{
                       left: hitLeftPx,
@@ -2408,11 +2889,37 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
           };
 
           const isTextOrNote = ann.kind === 'text' || ann.kind === 'note';
+          const isImageLike = ann.kind === 'image' || ann.kind === 'signature';
+          const isCroppingThis = isImageLike && croppingAnnId === ann.id;
+          // Auto-generated erasure masks behind moved/deleted images stay locked underneath so original pixels NEVER show through!
+          const isLockedImageMask =
+            ann.kind === 'whiteout' && Boolean(ann.sourceRegionId) && activeTool !== 'whiteout';
+
+          const startCropDrag = (e: React.PointerEvent, handle: BoxHandle) => {
+            e.stopPropagation();
+            e.preventDefault();
+            const pt = toNorm(e.clientX, e.clientY);
+            croppingHandleRef.current = {
+              annId: ann.id,
+              handle,
+              startX: pt.x,
+              startY: pt.y,
+              origCrop: { ...cropDraft },
+              annBox: { x: ann.x, y: ann.y, width: ann.width, height: ann.height },
+            };
+            if (overlayRef.current) overlayRef.current.style.pointerEvents = 'auto';
+            overlayRef.current?.setPointerCapture(e.pointerId);
+          };
 
           return (
             <div
               key={`${ann.id}_${annIdx}`}
               onPointerDown={(e) => {
+                if (isLockedImageMask) return;
+                if (isCroppingThis) {
+                  e.stopPropagation();
+                  return;
+                }
                 if (isTextOrNote) {
                   e.stopPropagation();
                   onSelectAnn(ann.id);
@@ -2425,6 +2932,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 startDragFreeform(e);
               }}
               onClick={(e) => {
+                if (isLockedImageMask) return;
                 e.stopPropagation();
                 if (justMovedRef.current) return;
                 if (isTextOrNote && !isEditing) {
@@ -2433,15 +2941,24 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 }
               }}
               onDoubleClick={(e) => {
+                if (isLockedImageMask) return;
                 e.stopPropagation();
                 if (isTextOrNote) {
                   onSelectAnn(ann.id);
                   onStartEditAnn(ann.id);
                 }
               }}
-              className={`absolute pointer-events-auto group ${isTextOrNote ? '' : 'touch-none'} ${
-                isSelected ? 'ring-2 ring-blue-600 ring-offset-1 z-25' : 'z-15'
-              } ${isTextOrNote ? 'cursor-text' : 'cursor-move'}`}
+              className={`absolute ${
+                isLockedImageMask
+                  ? 'pointer-events-none z-[13]'
+                  : `pointer-events-auto group ${isTextOrNote ? '' : 'touch-none'} ${
+                      isSelected
+                        ? 'ring-2 ring-blue-600 ring-offset-1 z-[25]'
+                        : ann.kind === 'whiteout'
+                          ? 'z-[15]'
+                          : 'z-[19]'
+                    } ${isTextOrNote ? 'cursor-text' : isCroppingThis ? 'cursor-default' : 'cursor-move'}`
+              }`}
               style={{
                 left: `${ann.x * 100}%`,
                 top: `${ann.y * 100}%`,
@@ -2457,36 +2974,134 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                         : 'transparent',
               }}
             >
-              {isSelected && (
-                <div className="absolute -top-6 left-0 inline-flex items-center gap-1 z-30">
-                  <button
-                    type="button"
-                    onPointerDown={startDragFreeform}
-                    onClick={(e) => e.stopPropagation()}
-                    title="Drag to move"
-                    aria-label="Move block"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
-                  >
-                    <Move className="w-3 h-3" />
-                    Move
-                  </button>
-                  {isTextOrNote && isEditing && (
-                    <button
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onFinishEditAnn(ann);
-                      }}
-                      title="Finish typing (Esc)"
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold shadow cursor-pointer whitespace-nowrap"
-                    >
-                      <Check className="w-3 h-3" />
-                      Done
-                    </button>
+              {isSelected && !isLockedImageMask && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  className={`absolute ${ann.y < 0.08 ? 'top-1.5' : '-top-9'} left-0 inline-flex items-center gap-1 z-[42] ${
+                    isImageLike
+                      ? 'px-1.5 py-1 rounded-lg bg-slate-900/95 border border-slate-700 shadow-xl'
+                      : ''
+                  }`}
+                >
+                  {isCroppingThis ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleApplyCropAnnotation(ann)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold whitespace-nowrap cursor-pointer"
+                        title="Apply crop to this image or signature"
+                      >
+                        <Check className="w-3 h-3" />
+                        Apply Crop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCroppingAnnId(null)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-100 text-[10px] font-semibold whitespace-nowrap cursor-pointer"
+                        title="Cancel cropping"
+                      >
+                        <X className="w-3 h-3" />
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onPointerDown={startDragFreeform}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Drag to move"
+                        aria-label="Move block"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold shadow cursor-move touch-none whitespace-nowrap"
+                      >
+                        <Move className="w-3 h-3" />
+                        Move
+                      </button>
+                      {isImageLike && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCropDraft({ x: 0.05, y: 0.05, width: 0.9, height: 0.9 });
+                              setCroppingAnnId(ann.id);
+                            }}
+                            title="Crop this image or signature"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-semibold whitespace-nowrap cursor-pointer"
+                          >
+                            <Crop className="w-3 h-3" />
+                            Crop
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              replacingImgRef.current = null;
+                              replacingAnnIdRef.current = ann.id;
+                              replaceImgInputRef.current?.click();
+                            }}
+                            title="Replace with another image or signature file"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-semibold whitespace-nowrap cursor-pointer"
+                          >
+                            <ImagePlus className="w-3 h-3" />
+                            Replace
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleTransformImageAnnotation(ann, 'rotate90')}
+                            title="Rotate 90° clockwise"
+                            aria-label="Rotate 90 degrees"
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                          >
+                            <RotateCw className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleTransformImageAnnotation(ann, 'flipH')}
+                            title="Flip horizontally"
+                            aria-label="Flip horizontally"
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                          >
+                            <FlipHorizontal2 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleTransformImageAnnotation(ann, 'flipV')}
+                            title="Flip vertically"
+                            aria-label="Flip vertically"
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                          >
+                            <FlipVertical2 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateImageAnnotation(ann)}
+                            title="Duplicate"
+                            aria-label="Duplicate"
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+                      {isTextOrNote && isEditing && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onFinishEditAnn(ann);
+                          }}
+                          title="Finish typing (Esc)"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold shadow cursor-pointer whitespace-nowrap"
+                        >
+                          <Check className="w-3 h-3" />
+                          Done
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -2530,9 +3145,31 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                       }}
                       placeholder="Write note..."
                       className="flex-1 w-full bg-amber-50/95 text-amber-950 resize-none outline-none p-1 text-[11px] leading-snug select-text cursor-text"
+                      style={{
+                        fontFamily: cssFontFamily('Helvetica', ann.text || ''),
+                        ...(hasComplexShapingScript(ann.text || '')
+                          ? {
+                              fontFeatureSettings:
+                                '"liga" 1, "clig" 1, "ccmp" 1, "abvs" 1, "blws" 1, "psts" 1, "haln" 1, "akhn" 1',
+                              letterSpacing: '0px',
+                            }
+                          : {}),
+                      }}
                     />
                   ) : (
-                    <div className="flex-1 w-full p-1 text-[11px] leading-snug text-amber-950 whitespace-pre-wrap break-words overflow-hidden cursor-text">
+                    <div
+                      className="flex-1 w-full p-1 text-[11px] leading-snug text-amber-950 whitespace-pre-wrap break-words overflow-hidden cursor-text"
+                      style={{
+                        fontFamily: cssFontFamily('Helvetica', ann.text || ''),
+                        ...(hasComplexShapingScript(ann.text || '')
+                          ? {
+                              fontFeatureSettings:
+                                '"liga" 1, "clig" 1, "ccmp" 1, "abvs" 1, "blws" 1, "psts" 1, "haln" 1, "akhn" 1',
+                              letterSpacing: '0px',
+                            }
+                          : {}),
+                      }}
+                    >
                       {ann.text || 'Click to write note...'}
                     </div>
                   )}
@@ -2570,10 +3207,19 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
-                      fontFamily: cssFontFamily(ann.fontFamily),
+                      fontFamily: cssFontFamily(ann.fontFamily, ann.text || ''),
                       fontWeight: ann.bold ? 700 : 400,
                       fontStyle: ann.italic ? 'italic' : 'normal',
                       textDecoration: ann.underline ? 'underline' : 'none',
+                      ...(hasComplexShapingScript(ann.text || '')
+                        ? {
+                            fontFeatureSettings:
+                              '"liga" 1, "clig" 1, "ccmp" 1, "abvs" 1, "blws" 1, "psts" 1, "haln" 1, "akhn" 1',
+                            fontVariantLigatures: 'common-ligatures contextual',
+                            letterSpacing: '0px',
+                            lineHeight: 1.42,
+                          }
+                        : {}),
                     }}
                   />
                 ) : (
@@ -2584,10 +3230,19 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
-                      fontFamily: cssFontFamily(ann.fontFamily),
+                      fontFamily: cssFontFamily(ann.fontFamily, ann.text || ''),
                       fontWeight: ann.bold ? 700 : 400,
                       fontStyle: ann.italic ? 'italic' : 'normal',
                       textDecoration: ann.underline ? 'underline' : 'none',
+                      ...(hasComplexShapingScript(ann.text || '')
+                        ? {
+                            fontFeatureSettings:
+                              '"liga" 1, "clig" 1, "ccmp" 1, "abvs" 1, "blws" 1, "psts" 1, "haln" 1, "akhn" 1',
+                            fontVariantLigatures: 'common-ligatures contextual',
+                            letterSpacing: '0px',
+                            lineHeight: 1.42,
+                          }
+                        : {}),
                     }}
                   >
                     {ann.text || 'Click to type text...'}
@@ -2657,8 +3312,90 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                 />
               )}
 
+              {/* Interactive Inline Crop Box for Floating Images & Signatures */}
+              {isCroppingThis && (
+                <div className="absolute inset-0 z-[36] pointer-events-none">
+                  {/* Dimmed areas outside the crop selection */}
+                  <div
+                    className="absolute left-0 right-0 top-0 bg-slate-950/55"
+                    style={{ height: `${cropDraft.y * 100}%` }}
+                  />
+                  <div
+                    className="absolute left-0 right-0 bottom-0 bg-slate-950/55"
+                    style={{ height: `${Math.max(0, (1 - cropDraft.y - cropDraft.height) * 100)}%` }}
+                  />
+                  <div
+                    className="absolute left-0 bg-slate-950/55"
+                    style={{
+                      top: `${cropDraft.y * 100}%`,
+                      height: `${cropDraft.height * 100}%`,
+                      width: `${cropDraft.x * 100}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute right-0 bg-slate-950/55"
+                    style={{
+                      top: `${cropDraft.y * 100}%`,
+                      height: `${cropDraft.height * 100}%`,
+                      width: `${Math.max(0, (1 - cropDraft.x - cropDraft.width) * 100)}%`,
+                    }}
+                  />
+                  {/* Active inner crop frame with 8 draggable handles */}
+                  <div
+                    className="absolute border-2 border-amber-400 shadow-[0_0_0_1px_rgba(15,23,42,0.85)] pointer-events-none"
+                    style={{
+                      left: `${cropDraft.x * 100}%`,
+                      top: `${cropDraft.y * 100}%`,
+                      width: `${cropDraft.width * 100}%`,
+                      height: `${cropDraft.height * 100}%`,
+                    }}
+                  >
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'nw')}
+                      className="absolute -top-1.5 -left-1.5 pointer-events-auto w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-nwse-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'n')}
+                      className="absolute -top-1.5 left-1/2 -translate-x-1/2 pointer-events-auto w-5 h-2.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-ns-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'ne')}
+                      className="absolute -top-1.5 -right-1.5 pointer-events-auto w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-nesw-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'e')}
+                      className="absolute top-1/2 -right-1.5 -translate-y-1/2 pointer-events-auto w-2.5 h-5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-ew-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'se')}
+                      className="absolute -bottom-1.5 -right-1.5 pointer-events-auto w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-nwse-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 's')}
+                      className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 pointer-events-auto w-5 h-2.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-ns-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'sw')}
+                      className="absolute -bottom-1.5 -left-1.5 pointer-events-auto w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-nesw-resize touch-none"
+                    />
+                    <div
+                      role="presentation"
+                      onPointerDown={(e) => startCropDrag(e, 'w')}
+                      className="absolute top-1/2 -left-1.5 -translate-y-1/2 pointer-events-auto w-2.5 h-5 rounded-full bg-amber-400 border-2 border-slate-900 shadow cursor-ew-resize touch-none"
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* Working Corner Delete Button (stops pointerDown so parent drag capture never blocks click) */}
-              {isSelected && (
+              {isSelected && !isLockedImageMask && !isCroppingThis && (
                 <button
                   type="button"
                   onPointerDown={(e) => {
@@ -2679,42 +3416,42 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
               )}
 
               {/* Drag-to-Resize Handles (corners lock aspect ratio on images/signatures/certificates; edges resize freely) */}
-              {isSelected && (
+              {isSelected && !isLockedImageMask && !isCroppingThis && (
                 <>
                   <div
                     role="presentation"
                     onPointerDown={(e) => startResizeFreeform(e, 'nw')}
                     onClick={(e) => e.stopPropagation()}
                     title="Drag corner to resize"
-                    className="absolute -top-1.5 -left-1.5 z-35 w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize touch-none"
+                    className="absolute -top-1.5 -left-1.5 z-[35] w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize touch-none"
                   />
                   <div
                     role="presentation"
                     onPointerDown={(e) => startResizeFreeform(e, 'sw')}
                     onClick={(e) => e.stopPropagation()}
                     title="Drag corner to resize"
-                    className="absolute -bottom-1.5 -left-1.5 z-35 w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-nesw-resize touch-none"
+                    className="absolute -bottom-1.5 -left-1.5 z-[35] w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-nesw-resize touch-none"
                   />
                   <div
                     role="presentation"
                     onPointerDown={(e) => startResizeFreeform(e, 'se')}
                     onClick={(e) => e.stopPropagation()}
                     title="Drag corner to resize (hold Shift for free resize)"
-                    className="absolute -bottom-2 -right-2 z-35 w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md cursor-nwse-resize touch-none"
+                    className="absolute -bottom-2 -right-2 z-[35] w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md cursor-nwse-resize touch-none"
                   />
                   <div
                     role="presentation"
                     onPointerDown={(e) => startResizeFreeform(e, 'e')}
                     onClick={(e) => e.stopPropagation()}
                     title="Drag edge to adjust width"
-                    className="absolute top-1/2 -right-1.5 -translate-y-1/2 z-35 w-2.5 h-5 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize touch-none"
+                    className="absolute top-1/2 -right-1.5 -translate-y-1/2 z-[35] w-2.5 h-5 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize touch-none"
                   />
                   <div
                     role="presentation"
                     onPointerDown={(e) => startResizeFreeform(e, 's')}
                     onClick={(e) => e.stopPropagation()}
                     title="Drag edge to adjust height"
-                    className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-35 w-5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-ns-resize touch-none"
+                    className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-[35] w-5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow cursor-ns-resize touch-none"
                   />
                 </>
               )}
@@ -2913,12 +3650,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pageTextCacheRef = useRef<Record<number, string>>({});
   const pageSpeechChunksCacheRef = useRef<Record<number, SpeechChunkItem[]>>({});
+  const pageIndicSuspectCacheRef = useRef<Record<number, boolean>>({});
 
-  // Multi-language Read Aloud (English + all 22 Scheduled Indian Languages offline & all World Languages online AI) + Live Highlighting
+  // Multi-language Read Aloud, Audible-style Audiobook & Sing Aloud (Website + All Offline Readers)
   const [showReadAloudBar, setShowReadAloudBar] = useState(() => isMobileReader);
   const [speechRate, setSpeechRate] = useState<number>(() => getSavedSpeechRate());
   const [speechLang, setSpeechLang] = useState<SpeechLangCode>(() => getSavedSpeechLang());
   const [useOnlineAiVoice, setUseOnlineAiVoice] = useState<boolean>(() => getSavedAiVoiceEnabled());
+  const [readingMode, setReadingMode] = useState<SpeechReadingMode>(() => getSavedReadingMode());
+  const [voicePersona, setVoicePersona] = useState<SpeechVoicePersona>(() => getSavedVoicePersona());
+  const [singStyle, setSingStyle] = useState<SingMusicStyle>(() => getSavedSingStyle());
+  const [bookAmbience, setBookAmbience] = useState<BookAmbienceType>(() => getSavedBookAmbience());
+  const [continuousBookMode, setContinuousBookMode] = useState<boolean>(() => getSavedContinuousBookMode());
+  const [sleepTimerMins, setSleepTimerMins] = useState<0 | 15 | 30 | 60>(0);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
   const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
   const [speechOcrBusy, setSpeechOcrBusy] = useState(false);
@@ -2937,6 +3682,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   });
   const isReadingAloud = speechState.status === 'speaking' || speechState.status === 'paused';
   const speechControllerRef = useRef<DocFlowSpeechController | null>(null);
+  const readingPageRef = useRef<number>(1);
   const ocrPageTextCacheRef = useRef<Record<string, string>>({});
   const ocrSpeechChunksCacheRef = useRef<Record<string, SpeechChunkItem[]>>({});
 
@@ -3502,7 +4248,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   );
 
   const commitAnnotations = useCallback((next: PdfAnnotation[]) => {
-    setUndoStack((prev) => [...prev.slice(-30), annotationsRef.current]);
+    const prevSnapshot = annotationsRef.current;
+    // Update ref synchronously so back-to-back calls within the same event tick NEVER overwrite each other!
+    annotationsRef.current = next;
+    setUndoStack((prev) => [...prev.slice(-30), prevSnapshot]);
     setRedoStack([]);
     setAnnotations(next);
   }, []);
@@ -3510,6 +4259,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const handleCreateAnnotation = useCallback(
     (ann: PdfAnnotation) => {
       commitAnnotations([...annotationsRef.current, ann]);
+    },
+    [commitAnnotations],
+  );
+
+  const handleCreateAnnotationsBatch = useCallback(
+    (anns: PdfAnnotation[]) => {
+      if (anns.length === 0) return;
+      commitAnnotations([...annotationsRef.current, ...anns]);
     },
     [commitAnnotations],
   );
@@ -3522,6 +4279,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       if (commitHistory) {
         commitAnnotations(updated);
       } else {
+        annotationsRef.current = updated;
         setAnnotations(updated);
       }
     },
@@ -3564,6 +4322,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const handleFinishEditAnn = useCallback((ann: PdfAnnotation) => {
     setEditingAnnId(null);
     if (ann.kind !== 'editText') return;
+    const normalizedFinalText = normalizeIndicText(ann.text ?? '');
+    if (normalizedFinalText !== (ann.text ?? '')) {
+      const updatedList = annotationsRef.current.map((a) =>
+        a.id === ann.id ? { ...a, text: normalizedFinalText, updatedAtMs: Date.now() } : a,
+      );
+      annotationsRef.current = updatedList;
+      setAnnotations(updatedList);
+    }
     const origRegion = detectedRegionsRef.current.find(
       (r) => r.pageNumber === ann.pageNumber && (r.id === ann.id || r.id === ann.sourceRegionId),
     );
@@ -3574,7 +4340,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     if (
       origRegion &&
       !moved &&
-      (ann.text ?? '') === origRegion.text &&
+      normalizedFinalText === normalizeIndicText(origRegion.text) &&
       (ann.fontFamily ?? origRegion.fontFamily) === origRegion.fontFamily &&
       Math.abs((ann.fontSize ?? origRegion.fontSizePt) - origRegion.fontSizePt) < 0.1 &&
       Boolean(ann.bold) === Boolean(origRegion.bold) &&
@@ -3583,7 +4349,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       (ann.color || origRegion.colorHex).toUpperCase() === origRegion.colorHex.toUpperCase() &&
       (ann.bgColor || origRegion.bgHex).toUpperCase() === origRegion.bgHex.toUpperCase()
     ) {
-      setAnnotations((prev) => prev.filter((a) => a.id !== ann.id));
+      const filtered = annotationsRef.current.filter((a) => a.id !== ann.id);
+      annotationsRef.current = filtered;
+      setAnnotations(filtered);
       setSelectedAnnId(null);
     }
   }, []);
@@ -3591,6 +4359,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1];
+    annotationsRef.current = previous;
     setRedoStack((r) => [...r, annotations]);
     setUndoStack((u) => u.slice(0, -1));
     setAnnotations(previous);
@@ -3600,6 +4369,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
+    annotationsRef.current = next;
     setUndoStack((u) => [...u, annotations]);
     setRedoStack((r) => r.slice(0, -1));
     setAnnotations(next);
@@ -3746,13 +4516,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   // Reset OCR & speech highlight caches when switching documents
   useEffect(() => {
     pageSpeechChunksCacheRef.current = {};
+    pageIndicSuspectCacheRef.current = {};
     ocrPageTextCacheRef.current = {};
     ocrSpeechChunksCacheRef.current = {};
     speechControllerRef.current?.stop();
   }, [docItem?.id]);
 
   // Extract section-ordered readable text + normalized bounding boxes for live Read Aloud highlighting,
-  // automatically falling back to fast SIMD Indian OCR offline or Gemini AI World OCR online
+  // automatically falling back to high-DPI Indian OCR offline or Gemini AI Vision OCR online whenever
+  // the PDF is scanned OR has unmapped/broken Indic subscript consonants (ottu/vattu/conjuncts)
   const extractPageSpeechData = useCallback(
     async (
       pageNum: number,
@@ -3762,43 +4534,71 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       if (!pdfDoc) return { text: '', chunkItems: [] };
       let nativeText = pageTextCacheRef.current[pageNum];
       let nativeChunks = pageSpeechChunksCacheRef.current[pageNum];
-      if (nativeText === undefined || nativeChunks === undefined) {
+      let indicSuspect = pageIndicSuspectCacheRef.current[pageNum];
+      if (nativeText === undefined || nativeChunks === undefined || indicSuspect === undefined) {
         const page = await pdfDoc.getPage(pageNum);
-        const { regions, lines } = await extractPageTextRegions(page, pageNum);
+        const { regions, lines, indicSubscriptSuspect } = await extractPageTextRegions(page, pageNum);
         const ordered = regions.length > 0 ? regionsToReadingOrderOutput(regions) : null;
         nativeText = ((ordered ? ordered.text : '') || lines.join('\n')).trim();
         nativeChunks = ordered
           ? buildSpeechChunksFromPositionedLines(ordered.positionedLines, pageNum)
           : [];
+        indicSuspect = Boolean(indicSubscriptSuspect);
         pageTextCacheRef.current[pageNum] = nativeText;
         pageSpeechChunksCacheRef.current[pageNum] = nativeChunks;
+        pageIndicSuspectCacheRef.current[pageNum] = indicSuspect;
       }
 
-      const shouldOcr = forceOcr || textNeedsIndicOcr(nativeText, lang);
+      const shouldOcr = forceOcr || indicSuspect || textNeedsIndicOcr(nativeText, lang);
       if (!shouldOcr) return { text: nativeText, chunkItems: nativeChunks };
 
       const langOpt = getSpeechLangOption(lang);
-      // Narrow Auto OCR language pack when a clear Indian/World script hint is already present
+      const latinCount = (nativeText.match(/[A-Za-z]/g) || []).length;
+      const scriptCounts: Array<{ pure: OcrLanguageId; mixed: OcrLanguageId; count: number }> = [
+        { pure: 'tel', mixed: 'eng+tel', count: (nativeText.match(/[\u0C00-\u0C7F]/g) || []).length },
+        { pure: 'hin', mixed: 'eng+hin', count: (nativeText.match(/[\u0900-\u097F]/g) || []).length },
+        { pure: 'tam', mixed: 'eng+tam', count: (nativeText.match(/[\u0B80-\u0BFF]/g) || []).length },
+        { pure: 'kan', mixed: 'eng+kan', count: (nativeText.match(/[\u0C80-\u0CFF]/g) || []).length },
+        { pure: 'mal', mixed: 'eng+mal', count: (nativeText.match(/[\u0D00-\u0D7F]/g) || []).length },
+        { pure: 'ben', mixed: 'eng+ben', count: (nativeText.match(/[\u0980-\u09FF]/g) || []).length },
+        { pure: 'guj', mixed: 'eng+guj', count: (nativeText.match(/[\u0A80-\u0AFF]/g) || []).length },
+        { pure: 'pan', mixed: 'eng+pan', count: (nativeText.match(/[\u0A00-\u0A7F]/g) || []).length },
+        { pure: 'ori', mixed: 'eng+ori', count: (nativeText.match(/[\u0B00-\u0B7F]/g) || []).length },
+      ];
+      scriptCounts.sort((a, b) => b.count - a.count);
+      const dominantIndic = scriptCounts[0]?.count >= 3 ? scriptCounts[0] : null;
+
+      // Narrow OCR language pack cleanly: when a single Indic script clearly dominates the page,
+      // prefer the pure single-script Tesseract pack (e.g. 'tel' instead of 'eng+tel') so offline
+      // Tesseract never misclassifies small below-baseline subscripts (ottu/vattu) as English letters!
       let resolvedOcrLang: OcrLanguageId = langOpt.ocrLang;
       if (lang === 'auto') {
-        if (/[\u0C00-\u0C7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+tel';
-        else if (/[\u0900-\u097F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+hin';
-        else if (/[\u0B80-\u0BFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+tam';
-        else if (/[\u0C80-\u0CFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+kan';
-        else if (/[\u0D00-\u0D7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+mal';
-        else if (/[\u0980-\u09FF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+ben';
-        else if (/[\u0A80-\u0AFF]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+guj';
-        else if (/[\u0A00-\u0A7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+pan';
-        else if (/[\u0B00-\u0B7F]{3,}/.test(nativeText)) resolvedOcrLang = 'eng+ori';
-        else if (/[\u0600-\u06FF]{3,}/.test(nativeText)) resolvedOcrLang = isOnline && !isReader ? 'world+auto' : 'eng+urd';
-        else if (ocrLang !== 'eng+hin+tel+tam') resolvedOcrLang = ocrLang;
-        else if (isOnline && !isReader) resolvedOcrLang = 'world+auto';
+        if (dominantIndic) {
+          resolvedOcrLang =
+            dominantIndic.count >= 12 && dominantIndic.count >= latinCount * 2
+              ? dominantIndic.pure
+              : dominantIndic.mixed;
+        } else if (/[\u0600-\u06FF]{3,}/.test(nativeText)) {
+          resolvedOcrLang = isOnline && !isReader ? 'world+auto' : 'eng+urd';
+        } else if (ocrLang !== 'eng+hin+tel+tam') {
+          resolvedOcrLang = ocrLang;
+        } else if (isOnline && !isReader) {
+          resolvedOcrLang = 'world+auto';
+        }
+      } else if (
+        resolvedOcrLang.startsWith('eng+') &&
+        latinCount < 12 &&
+        ['eng+tel', 'eng+hin', 'eng+tam', 'eng+kan', 'eng+mal', 'eng+ben', 'eng+guj', 'eng+pan', 'eng+ori', 'eng+mar', 'eng+san', 'eng+nep', 'eng+asm'].includes(
+          resolvedOcrLang,
+        )
+      ) {
+        resolvedOcrLang = resolvedOcrLang.slice(4) as OcrLanguageId;
       }
 
       const ocrKey = `${pageNum}_${resolvedOcrLang}_${isOnline && !isReader ? 'ai' : 'loc'}`;
       const cachedOcr = ocrPageTextCacheRef.current[ocrKey];
       const cachedOcrChunks = ocrSpeechChunksCacheRef.current[ocrKey];
-      if (cachedOcr && cachedOcrChunks !== undefined) {
+      if (!forceOcr && cachedOcr && cachedOcrChunks !== undefined) {
         return { text: cachedOcr, chunkItems: cachedOcrChunks };
       }
 
@@ -3813,10 +4613,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         const rotDelta = pageRotations[pageNum] || 0;
         const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
         const vp1 = page.getViewport({ scale: 1.0, rotation: effRot });
-        const optimalScale = Math.max(
-          1.35,
-          Math.min(1.85, 1800 / Math.max(1, vp1.width, vp1.height)),
-        );
+        // Render Indic/non-English scripts at high 2600px DPI so tiny below-baseline subscript consonants (ottu/vattu) stay razor-sharp
+        const isIndicOrComplexOcr = resolvedOcrLang !== 'eng';
+        const optimalScale = isIndicOrComplexOcr
+          ? Math.max(2.2, Math.min(2.8, 2600 / Math.max(1, vp1.width, vp1.height)))
+          : Math.max(1.35, Math.min(1.85, 1800 / Math.max(1, vp1.width, vp1.height)));
         const vp = page.getViewport({ scale: optimalScale, rotation: effRot });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(vp.width));
@@ -3830,6 +4631,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         const ocrResult = await ocrCanvasToRegions(canvas, pageNum, vp1.height, resolvedOcrLang, {
           preferOnlineAi: isOnline && !isReader,
           title: docItem?.title,
+          forReadAloud: true,
         });
         const ocrOrdered =
           ocrResult.regions && ocrResult.regions.length > 0
@@ -3860,14 +4662,30 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   );
 
   const startReadingCurrentPage = useCallback(
-    async (opts?: { forceOcr?: boolean; langOverride?: SpeechLangCode; rateOverride?: number; voiceOverride?: string }) => {
+    async (opts?: {
+      pageOverride?: number;
+      forceOcr?: boolean;
+      langOverride?: SpeechLangCode;
+      rateOverride?: number;
+      voiceOverride?: string;
+      modeOverride?: SpeechReadingMode;
+      personaOverride?: SpeechVoicePersona;
+      singStyleOverride?: SingMusicStyle;
+      ambienceOverride?: BookAmbienceType;
+    }) => {
       if (!pdfDoc) return;
+      const targetPage = opts?.pageOverride ?? currentPage;
       const targetLang = opts?.langOverride ?? speechLang;
       const targetVoice = opts?.voiceOverride ?? selectedVoiceURI;
+      const targetMode = opts?.modeOverride ?? readingMode;
+      const targetPersona = opts?.personaOverride ?? voicePersona;
+      const targetSingStyle = opts?.singStyleOverride ?? singStyle;
+      const targetAmbience = opts?.ambienceOverride ?? bookAmbience;
+      readingPageRef.current = targetPage;
       setShowReadAloudBar(true);
 
       const { text, chunkItems } = await extractPageSpeechData(
-        currentPage,
+        targetPage,
         targetLang,
         Boolean(opts?.forceOcr),
       );
@@ -3894,10 +4712,62 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         lang: targetLang,
         preferredVoiceURI: targetVoice,
         useOnlineAiVoice: isOnline && !isReader && useOnlineAiVoice,
+        readingMode: targetMode,
+        voicePersona: targetPersona,
+        singStyle: targetSingStyle,
+        bookAmbience: targetAmbience,
       });
     },
-    [pdfDoc, currentPage, speechLang, selectedVoiceURI, extractPageSpeechData, isOnline, isReader, useOnlineAiVoice],
+    [
+      pdfDoc,
+      currentPage,
+      speechLang,
+      selectedVoiceURI,
+      readingMode,
+      voicePersona,
+      singStyle,
+      bookAmbience,
+      extractPageSpeechData,
+      isOnline,
+      isReader,
+      useOnlineAiVoice,
+    ],
   );
+
+  // Audible-style continuous auto-page-turn: when a page finishes naturally, smoothly advance to next page
+  useEffect(() => {
+    const ctrl = speechControllerRef.current;
+    if (!ctrl) return;
+    ctrl.setOnComplete(() => {
+      if (!continuousBookMode || !pdfDoc) return;
+      const nextPage = readingPageRef.current + 1;
+      if (nextPage <= numPages) {
+        scrollToPage(nextPage);
+        setTimeout(() => {
+          void startReadingCurrentPage({ pageOverride: nextPage });
+        }, 280);
+      }
+    });
+  }, [continuousBookMode, pdfDoc, numPages, scrollToPage, startReadingCurrentPage]);
+
+  // Audiobook Sleep Timer countdown (pauses playback automatically when timer finishes)
+  useEffect(() => {
+    if (sleepTimerMins === 0 || !isReadingAloud) {
+      if (sleepTimerMins === 0) setSleepRemainingSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        if (prev <= 1) {
+          speechControllerRef.current?.pause();
+          setSleepTimerMins(0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sleepTimerMins, isReadingAloud]);
 
   const handleToggleReadAloud = useCallback(async () => {
     if (isReadingAloud) {
@@ -3947,6 +4817,43 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       speechControllerRef.current?.setUseOnlineAiVoice(next);
       return next;
     });
+  }, []);
+
+  const handleReadingModeChange = useCallback((nextMode: SpeechReadingMode) => {
+    setReadingMode(nextMode);
+    saveReadingMode(nextMode);
+    speechControllerRef.current?.setReadingMode(nextMode);
+  }, []);
+
+  const handleVoicePersonaChange = useCallback((nextPersona: SpeechVoicePersona) => {
+    setVoicePersona(nextPersona);
+    saveVoicePersona(nextPersona);
+    speechControllerRef.current?.setVoicePersona(nextPersona);
+  }, []);
+
+  const handleSingStyleChange = useCallback((nextStyle: SingMusicStyle) => {
+    setSingStyle(nextStyle);
+    saveSingStyle(nextStyle);
+    speechControllerRef.current?.setSingStyle(nextStyle);
+  }, []);
+
+  const handleBookAmbienceChange = useCallback((nextAmbience: BookAmbienceType) => {
+    setBookAmbience(nextAmbience);
+    saveBookAmbience(nextAmbience);
+    speechControllerRef.current?.setBookAmbience(nextAmbience);
+  }, []);
+
+  const handleToggleContinuousBookMode = useCallback(() => {
+    setContinuousBookMode((prev) => {
+      const next = !prev;
+      saveContinuousBookMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleSleepTimerChange = useCallback((mins: 0 | 15 | 30 | 60) => {
+    setSleepTimerMins(mins);
+    setSleepRemainingSec(mins * 60);
   }, []);
 
   const filteredSpeechVoices = useMemo(() => {
@@ -4136,51 +5043,36 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       let usedGeminiVision = false;
 
       if (useGoogleAi && token) {
-        if (pageNativeHints.length > 0) {
-          // Legacy print-press page with exact native PDF line geometry:
-          // Fuse Google Account AI's clean Unicode text directly onto EVERY exact native PDF line box!
-          regions = (
-            await detectEditableRegionsWithGoogleAccount(
-              token,
+        // Always anchor Google AI OCR onto pixel-exact line bounding boxes (native hints or local OCR boxes)
+        // first so clicking any line selects THAT exact line instead of drifting by 1-2 lines!
+        regions = (
+          await detectEditableRegionsWithGoogleAccount(
+            token,
+            canvas,
+            targetPage,
+            vp1.height,
+            ocrLang,
+            docItem?.title || 'Document',
+            undefined,
+            pageNativeHints.length > 0 ? pageNativeHints : undefined,
+          )
+        ).regions;
+
+        // Only fall back to LLM Vision bounding-box estimation when deterministic box anchoring returned 0 regions
+        // (e.g. heavily stylized poster/book cover graphics).
+        if (regions.length === 0 && isOnline && !isReader) {
+          const aiRegions = await callOnlineGeminiDetectRegions({
+            pageImageBase64: canvas.toDataURL('image/jpeg', 0.9),
+            pageNumber: targetPage,
+            pageHeightPt: vp1.height,
+            lang: ocrLang,
+          });
+          if (aiRegions && aiRegions.length > 0) {
+            regions = enrichOcrRegionStylesFromCanvas(
               canvas,
-              targetPage,
-              vp1.height,
-              ocrLang,
-              docItem?.title || 'Document',
-              undefined,
-              pageNativeHints,
-            )
-          ).regions;
-        } else {
-          // Stylized cover / poster / pure scanned page with no native text geometry:
-          // Try Online Gemini Vision first (returns pixel-exact bounding boxes even over colorful cover art),
-          // and seamlessly fall back to Google Account AI + visual ink-band box detection!
-          if (isOnline && !isReader) {
-            const aiRegions = await callOnlineGeminiDetectRegions({
-              pageImageBase64: canvas.toDataURL('image/jpeg', 0.9),
-              pageNumber: targetPage,
-              pageHeightPt: vp1.height,
-              lang: ocrLang,
-            });
-            if (aiRegions && aiRegions.length > 0) {
-              regions = enrichOcrRegionStylesFromCanvas(
-                canvas,
-                sampleRegionColorsFromCanvas(canvas, aiRegions),
-              );
-              usedGeminiVision = true;
-            }
-          }
-          if (regions.length === 0) {
-            regions = (
-              await detectEditableRegionsWithGoogleAccount(
-                token,
-                canvas,
-                targetPage,
-                vp1.height,
-                ocrLang,
-                docItem?.title || 'Document',
-              )
-            ).regions;
+              sampleRegionColorsFromCanvas(canvas, aiRegions),
+            );
+            usedGeminiVision = true;
           }
         }
       }
@@ -6175,7 +7067,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const currentPageIsLegacyPrintPress = (legacyHintsByPage[currentPage]?.length || 0) > 0;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-slate-100">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-slate-100">
       {/* Compact Mobile Reader Header (shown when idle on mobile; completely collapsed while reading aloud so ONLY Read Aloud bar + Document remain visible) */}
       {isMobileReader && !isReadingAloud && (
         <div className="bg-slate-900 text-white border-b border-slate-800 px-2 py-1.5 flex items-center justify-between gap-1.5 shrink-0">
@@ -6316,7 +7208,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
       {/* Top Viewer + Save Bar (auto-collapsed while reading aloud on all platforms & collapsed on mobile reader until Menu is tapped) */}
       {!collapseTopMenus && (
-      <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 w-full max-w-full min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           {isReader && (
             <button
@@ -6692,20 +7584,81 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Multi-Language Read Aloud Bar (English & all 22 Indian languages offline + World AI online) */}
+      {/* Multi-Language Read Aloud, Audible-style Audiobook & Sing Aloud Bar (Website + Offline Readers) */}
       {showReadAloudBar && (
         <div
-          className={`bg-blue-50/90 border-b border-blue-200 flex flex-wrap items-center justify-between text-xs ${
-            isMobileReader ? 'px-2 py-1.5 gap-1.5' : 'px-3 sm:px-5 py-2 gap-2'
-          }`}
+          className={`border-b flex flex-wrap items-center justify-between text-xs transition-colors ${
+            readingMode === 'sing'
+              ? 'bg-fuchsia-50/90 border-fuchsia-200'
+              : readingMode === 'audiobook'
+                ? 'bg-amber-50/90 border-amber-200'
+                : 'bg-blue-50/90 border-blue-200'
+          } ${isMobileReader ? 'px-2 py-1.5 gap-1.5' : 'px-3 sm:px-5 py-2 gap-2'}`}
         >
           <div className={`flex flex-wrap items-center ${isMobileReader ? 'gap-1.5' : 'gap-2'}`}>
             {!isMobileReader && (
-              <span className="inline-flex items-center gap-1.5 font-semibold text-blue-950">
-                <Volume2 className="w-4 h-4 text-blue-600" />
-                Read Aloud
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                {readingMode === 'sing' ? (
+                  <Music className="w-4 h-4 text-fuchsia-600" />
+                ) : readingMode === 'audiobook' ? (
+                  <Headphones className="w-4 h-4 text-amber-600" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-blue-600" />
+                )}
+                {readingMode === 'sing'
+                  ? 'Sing Aloud'
+                  : readingMode === 'audiobook'
+                    ? 'Audiobook'
+                    : 'Read Aloud'}
               </span>
             )}
+
+            {/* Reading Experience Mode Switcher: Reader | Audiobook | Sing Aloud (works both Online & Offline!) */}
+            <div
+              role="group"
+              aria-label="Reading experience style"
+              className="inline-flex items-center bg-white border border-slate-300 rounded-md p-0.5 shadow-2xs"
+            >
+              <button
+                type="button"
+                onClick={() => handleReadingModeChange('standard')}
+                title="Standard document reading"
+                className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                  readingMode === 'standard'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Volume2 className="w-3 h-3" />
+                <span>{isMobileReader ? 'Read' : 'Reader'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReadingModeChange('audiobook')}
+                title="Audible-style natural audiobook narration with warm studio sound, ambience & auto-page turn (works online & offline)"
+                className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                  readingMode === 'audiobook'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Headphones className="w-3 h-3" />
+                <span>{isMobileReader ? 'Book' : 'Audiobook'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReadingModeChange('sing')}
+                title="Sing Aloud with melodic voice and live musical accompaniment (Classical Raga, Folk, Rhythmic, Lullaby — online & offline)"
+                className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                  readingMode === 'sing'
+                    ? 'bg-fuchsia-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Music className="w-3 h-3" />
+                <span>Sing</span>
+              </button>
+            </div>
 
             {/* Play / Pause / Stop */}
             <div className="flex items-center gap-1">
@@ -6713,7 +7666,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => speechControllerRef.current?.pause()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white font-semibold ${
+                    readingMode === 'sing'
+                      ? 'bg-fuchsia-600 hover:bg-fuchsia-700'
+                      : readingMode === 'audiobook'
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
                   title="Pause reading"
                 >
                   <Pause className="w-3.5 h-3.5" />
@@ -6723,7 +7682,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => speechControllerRef.current?.resume()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white font-semibold ${
+                    readingMode === 'sing'
+                      ? 'bg-fuchsia-600 hover:bg-fuchsia-700'
+                      : readingMode === 'audiobook'
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
                   title="Resume reading"
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -6734,11 +7699,33 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   type="button"
                   onClick={() => void startReadingCurrentPage()}
                   disabled={speechOcrBusy}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
-                  title="Read current page aloud"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white font-semibold disabled:opacity-50 ${
+                    readingMode === 'sing'
+                      ? 'bg-fuchsia-600 hover:bg-fuchsia-700'
+                      : readingMode === 'audiobook'
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
+                  title={
+                    readingMode === 'sing'
+                      ? 'Sing current page aloud'
+                      : readingMode === 'audiobook'
+                        ? 'Start Audiobook narration'
+                        : 'Read current page aloud'
+                  }
                 >
                   <Play className="w-3.5 h-3.5" />
-                  {speechOcrBusy ? 'OCR...' : isMobileReader ? 'Read' : `Read Page ${currentPage}`}
+                  {speechOcrBusy
+                    ? 'OCR...'
+                    : isMobileReader
+                      ? readingMode === 'sing'
+                        ? 'Sing'
+                        : 'Play'
+                      : readingMode === 'sing'
+                        ? `Sing Page ${currentPage}`
+                        : readingMode === 'audiobook'
+                          ? `Listen Page ${currentPage}`
+                          : `Read Page ${currentPage}`}
                 </button>
               )}
 
@@ -6782,6 +7769,111 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 )}
               </select>
             </label>
+
+            {/* Sing Style selector (Classical Raga, Folk, Rhythmic, Lullaby — works online & offline!) */}
+            {readingMode === 'sing' && (
+              <select
+                value={singStyle}
+                onChange={(e) => handleSingStyleChange(e.target.value as SingMusicStyle)}
+                aria-label="Singing music style"
+                title="Choose musical style & accompaniment"
+                className="px-1.5 sm:px-2 py-1 rounded-md bg-white border border-fuchsia-300 text-fuchsia-950 font-medium outline-none focus:border-fuchsia-500 max-w-[140px] sm:max-w-[190px]"
+              >
+                {SING_STYLE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {isMobileReader ? opt.shortLabel : opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Audiobook Ambience selector (Studio Quiet / Warm Rain / Tanpura / Soft Piano — works online & offline!) */}
+            {readingMode === 'audiobook' && (
+              <select
+                value={bookAmbience}
+                onChange={(e) => handleBookAmbienceChange(e.target.value as BookAmbienceType)}
+                aria-label="Audiobook ambience"
+                title="Background ambience for book listening (100% offline)"
+                className="px-1.5 sm:px-2 py-1 rounded-md bg-white border border-amber-300 text-amber-950 font-medium outline-none focus:border-amber-500 max-w-[125px] sm:max-w-[160px]"
+              >
+                {BOOK_AMBIENCE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {isMobileReader ? opt.shortLabel : opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Online AI Narrator / Vocalist Persona Selector (when Online AI Voice active) */}
+            {isOnline && !isReader && useOnlineAiVoice && readingMode !== 'standard' && (
+              <select
+                value={voicePersona}
+                onChange={(e) => handleVoicePersonaChange(e.target.value as SpeechVoicePersona)}
+                aria-label="AI narrator voice"
+                title="Choose AI narrator / vocalist voice"
+                className="px-1.5 sm:px-2 py-1 rounded-md bg-white border border-indigo-300 text-indigo-950 font-medium outline-none focus:border-indigo-500 max-w-[125px] sm:max-w-[180px]"
+              >
+                {SPEECH_VOICE_PERSONAS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {isMobileReader ? p.shortLabel : p.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Continuous Auto-Next-Page toggle (Audible-style hands-free book reading) */}
+            {numPages > 1 && (readingMode === 'audiobook' || readingMode === 'sing') && (
+              <button
+                type="button"
+                onClick={handleToggleContinuousBookMode}
+                title={
+                  continuousBookMode
+                    ? 'Auto-turn pages enabled: smoothly continues reading onto the next page'
+                    : 'Auto-turn pages off: stops at end of current page'
+                }
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                  continuousBookMode
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <Repeat className="w-3 h-3" />
+                {isMobileReader ? 'Auto' : 'Auto-Page'}
+              </button>
+            )}
+
+            {/* Sleep Timer for Audiobook Listening */}
+            {readingMode === 'audiobook' && (
+              <label className="inline-flex items-center gap-1 text-amber-900">
+                <Moon className="w-3.5 h-3.5 text-amber-700" />
+                <select
+                  value={sleepTimerMins}
+                  onChange={(e) =>
+                    handleSleepTimerChange(Number(e.target.value) as 0 | 15 | 30 | 60)
+                  }
+                  aria-label="Audiobook sleep timer"
+                  title="Sleep timer (auto-pause)"
+                  className="px-1.5 py-1 rounded-md bg-white border border-amber-300 text-amber-950 font-medium outline-none focus:border-amber-500"
+                >
+                  <option value={0}>Sleep: Off</option>
+                  <option value={15}>
+                    {sleepTimerMins === 15 && sleepRemainingSec > 0
+                      ? `${Math.ceil(sleepRemainingSec / 60)}m left`
+                      : '15 min'}
+                  </option>
+                  <option value={30}>
+                    {sleepTimerMins === 30 && sleepRemainingSec > 0
+                      ? `${Math.ceil(sleepRemainingSec / 60)}m left`
+                      : '30 min'}
+                  </option>
+                  <option value={60}>
+                    {sleepTimerMins === 60 && sleepRemainingSec > 0
+                      ? `${Math.ceil(sleepRemainingSec / 60)}m left`
+                      : '60 min'}
+                  </option>
+                </select>
+              </label>
+            )}
 
             {/* Online AI Voice Toggle (Web App Online Mode) */}
             {isOnline && !isReader && (
@@ -6845,7 +7937,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               <select
                 value={selectedVoiceURI}
                 onChange={(e) => handleSpeechVoiceChange(e.target.value)}
-                title="Choose voice"
+                title="Choose device/browser voice"
                 aria-label="Choose voice"
                 className={`${
                   isMobileReader ? 'max-w-[112px] px-1.5' : 'max-w-[180px] px-2'
@@ -6865,7 +7957,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               type="button"
               onClick={() => void startReadingCurrentPage({ forceOcr: true })}
               disabled={speechOcrBusy}
-              title="Run OCR on this page to read scanned or legacy-font PDFs across English & all 22 Indian languages offline (plus World AI online)"
+              title="Run high-res OCR on this page to read scanned or legacy-font PDFs across English & all 22 Indian languages offline (plus World AI online)"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 font-medium disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -6875,8 +7967,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
           <div className="flex items-center gap-1.5">
             {isReadingAloud && speechState.totalChunks > 0 && (
-              <span className="text-[11px] font-mono tabular-nums text-blue-800 bg-white/80 border border-blue-200 px-1.5 py-0.5 rounded-md">
-                {!isMobileReader && `${getLangDisplayName(speechState.activeLang || 'en-IN')} · ${speechRate}x · `}
+              <span className="text-[11px] font-mono tabular-nums text-blue-900 bg-white/85 border border-slate-200 px-1.5 py-0.5 rounded-md max-w-[260px] truncate">
+                {!isMobileReader &&
+                  `${speechState.activeVoiceName || getLangDisplayName(speechState.activeLang || 'en-IN')} · ${speechRate}x · `}
                 {Math.min(speechState.chunkIndex + 1, speechState.totalChunks)}/{speechState.totalChunks}
               </span>
             )}
@@ -7570,7 +8663,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         )
       ) : (
         !collapseTopMenus && (
-        <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto">
+        <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto w-full max-w-full min-w-0">
           <div className="flex items-center gap-1 shrink-0">
             {[
               { id: 'editText' as EditorTool, label: 'Edit Text & Images', icon: Edit3 },
@@ -7614,9 +8707,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
             <button
               type="button"
-              onClick={() => imageInputRef.current?.click()}
+              onClick={() => {
+                setPendingImageUrl(null);
+                setActiveTool('image');
+              }}
+              title="Identify, Move, Resize, Rotate, Flip, Replace, Delete or Insert images"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                activeTool === 'image' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
+                activeTool === 'image' ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
               <ImagePlus className="w-3.5 h-3.5" />
@@ -7663,6 +8760,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   style={{ backgroundColor: sw.hex }}
                 />
               ))}
+            </div>
+          )}
+
+          {activeTool === 'image' && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white whitespace-nowrap"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                Insert New Image
+              </button>
+              <span className="text-[11px] text-slate-600 whitespace-nowrap">
+                {pendingImageUrl
+                  ? 'Click anywhere on the PDF to place your image'
+                  : 'Click any highlighted image to Move, Rotate, Flip, Replace or Delete — or drag a box over any photo/logo to lift & edit it'}
+              </span>
             </div>
           )}
 
@@ -8121,7 +9236,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       )}
 
       {/* Main Viewport: Collapsible Multi-Tab Side Panel + Continuous Scrolling Canvas */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="flex-1 flex min-h-0 min-w-0 w-full max-w-full overflow-hidden">
         {showThumbs && (
           <aside className="w-48 sm:w-56 bg-white border-r border-slate-200 flex flex-col shrink-0">
             {/* Side Panel Header with Tabs + Hide Button */}
@@ -8297,7 +9412,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className={`flex-1 overflow-auto p-3 sm:p-8 ${
+          className={`flex-1 min-w-0 w-full overflow-auto p-3 sm:p-8 ${
             tint === 'night'
               ? 'bg-slate-900'
               : tint === 'sepia'
@@ -8365,6 +9480,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   onSelectAnn={setSelectedAnnId}
                   onStartEditAnn={setEditingAnnId}
                   onCreateAnnotation={handleCreateAnnotation}
+                  onCreateAnnotationsBatch={handleCreateAnnotationsBatch}
                   onUpdateAnnotation={handleUpdateAnnotation}
                   onDeleteAnnotation={handleDeleteAnnotation}
                   onFinishEditAnn={handleFinishEditAnn}

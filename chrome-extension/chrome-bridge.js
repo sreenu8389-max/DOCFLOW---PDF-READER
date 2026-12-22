@@ -5,7 +5,31 @@
  * inside chrome-extension://<id>/reader/index.html with zero remote code.
  */
 (function initDocFlowChromeExtensionBridge() {
-  if (typeof window === 'undefined' || window.docflowNative) return;
+  if (typeof window === 'undefined') return;
+  // Apply saved theme synchronously (replaces web index.html inline script for strict MV3 CSP)
+  try {
+    var pref = localStorage.getItem('docflow-theme-preference') || 'light';
+    var isDark =
+      pref === 'dark' ||
+      (pref === 'system' &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+    var root = document.documentElement;
+    if (root) {
+      if (isDark) {
+        root.classList.add('dark');
+        root.style.colorScheme = 'dark';
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', '#0b1120');
+      } else {
+        root.classList.remove('dark');
+        root.style.colorScheme = 'light';
+      }
+    }
+  } catch (_) {
+    // ignore storage errors
+  }
+  if (window.docflowNative) return;
 
   var DB_NAME = 'docflow_chrome_ext_staging';
   var STORE_NAME = 'pending_pdfs';
@@ -17,12 +41,12 @@
   function getAppVersion() {
     try {
       if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
-        return String(chrome.runtime.getManifest().version || '2.0.1');
+        return String(chrome.runtime.getManifest().version || '2.0.2');
       }
     } catch (_) {
       // ignore
     }
-    return '2.0.1';
+    return '2.0.2';
   }
 
   function openStagingDb() {

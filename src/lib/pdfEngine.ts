@@ -27,6 +27,7 @@ import {
 import {
   endsWithNonTamilVirama,
   hasIndicOrCombiningChars,
+  isIndicSubscriptOrMarkOnly,
   normalizeIndicText,
   startsWithIndicDependentMark,
 } from './indicTextNormalize';
@@ -686,13 +687,16 @@ function normalizeColorHexFromOp(fn: number, args: unknown[], OPS: typeof pdfjsL
 export async function extractPageTextRegions(
   page: pdfjsLib.PDFPageProxy,
   pageNumber: number,
-): Promise<{ regions: DetectedTextRegion[]; lines: string[] }> {
+): Promise<{ regions: DetectedTextRegion[]; lines: string[]; indicSubscriptSuspect?: boolean }> {
   const vp = page.getViewport({ scale: 1.0 });
 
-  // Populate page.commonObjs font descriptors, exact fill colors & vector underline rules from operator list
+  // Populate page.commonObjs font descriptors, exact fill colors, vector underline rules,
+  // and detect unmapped /ToUnicode subscript glyph IDs from the raw PDF operator list
   const fontColorMap = new Map<string, string>();
   const fontRunColors: string[] = [];
   const underlineRules: Array<{ x0: number; x1: number; y: number }> = [];
+  let opListUnmappedGlyphs = 0;
+  let opListHasIndicGlyphs = false;
   try {
     const opList = await page.getOperatorList();
     const OPS = pdfjsLib.OPS;
@@ -792,6 +796,20 @@ export async function extractPageTextRegions(
         if (currentFont && !fontColorMap.has(currentFont)) {
           fontColorMap.set(currentFont, currentColor);
         }
+        const glyphs = args[0];
+        if (Array.isArray(glyphs)) {
+          for (const g of glyphs) {
+            if (!g || typeof g !== 'object') continue;
+            const glyph = g as { unicode?: string; isSpace?: boolean };
+            if (glyph.isSpace) continue;
+            const u = typeof glyph.unicode === 'string' ? glyph.unicode : '';
+            if (!u || /[\u0000\uFFFD\uE000-\uF8FF\u0001-\u0008\u000E-\u001F]/.test(u)) {
+              opListUnmappedGlyphs++;
+            } else if (/[\u0900-\u0D7F]/.test(u)) {
+              opListHasIndicGlyphs = true;
+            }
+          }
+        }
       }
     }
   } catch {
@@ -802,12 +820,23 @@ export async function extractPageTextRegions(
   const styles = textContent.styles || {};
 
   const rawItems: ExtractedItem[] = [];
+  let rawCorruptIndicChars = 0;
+  let pageHasRawIndic = opListHasIndicGlyphs;
   let order = 0;
   let pendingExplicitSpace = false;
   let lastRawBaselineY = Number.NaN;
 
   for (const rawItem of textContent.items) {
     if (!('str' in rawItem)) continue;
+    if (rawItem.str) {
+      if (/[\u0900-\u0D7F]/.test(rawItem.str)) {
+        pageHasRawIndic = true;
+      }
+      const badMatches = rawItem.str.match(/[\u0000\uFFFD\uE000-\uF8FF\u0001-\u0008\u000E-\u001F]/g);
+      if (badMatches) {
+        rawCorruptIndicChars += badMatches.length;
+      }
+    }
     if (!rawItem.str || rawItem.str.trim().length === 0) {
       if (rawItem.str && /[ \t\u00A0]/.test(rawItem.str)) {
         pendingExplicitSpace = true;
@@ -957,15 +986,24 @@ export async function extractPageTextRegions(
     }
   }
 
-  // Group into same-baseline rows
+  // Group into same-baseline rows (2-pass so Indic subscripts painted BEFORE or AFTER their base
+  // consonant in the PDF stream ALWAYS attach to the parent Indic line bucket!)
   interface LineBucket {
     baselineYPt: number;
     avgFontSizePt: number;
     items: ExtractedItem[];
   }
   const buckets: LineBucket[] = [];
+  const deferredSubscripts: ExtractedItem[] = [];
+  let droppedBaselineSubscriptCount = 0;
 
   for (const entry of visibleItems) {
+    const entryIsSubscriptOrMark =
+      isIndicSubscriptOrMarkOnly(entry.str) || startsWithIndicDependentMark(entry.str);
+    if (entryIsSubscriptOrMark) {
+      deferredSubscripts.push(entry);
+      continue;
+    }
     const existingBucket = buckets.find((b) => {
       const tol = Math.max(2.0, Math.min(b.avgFontSizePt, entry.fontSizePt) * 0.3);
       return Math.abs(b.baselineYPt - entry.baselineYPt) <= tol;
@@ -983,6 +1021,71 @@ export async function extractPageTextRegions(
         avgFontSizePt: entry.fontSizePt,
         items: [entry],
       });
+    }
+  }
+
+  // Pass 2: Attach all deferred Indic subscripts & dependent marks to their overlapping parent baseline bucket
+  for (const entry of deferredSubscripts) {
+    let bestBucket = buckets.find((b) => {
+      const tol = Math.max(2.0, Math.min(b.avgFontSizePt, entry.fontSizePt) * 0.32);
+      return Math.abs(b.baselineYPt - entry.baselineYPt) <= tol;
+    });
+    if (!bestBucket) {
+      let bestDist = Infinity;
+      for (const b of buckets) {
+        const dy = Math.abs(entry.baselineYPt - b.baselineYPt);
+        const maxSubDy = Math.max(5.5, b.avgFontSizePt * 0.88);
+        if (dy > maxSubDy) continue;
+        const overlapsHoriz = b.items.some(
+          (bi) =>
+            hasIndicOrCombiningChars(bi.str) &&
+            entry.xPt <= bi.endXPt + b.avgFontSizePt * 0.7 &&
+            entry.endXPt >= bi.xPt - b.avgFontSizePt * 0.7,
+        );
+        if (overlapsHoriz && dy < bestDist) {
+          bestDist = dy;
+          bestBucket = b;
+        }
+      }
+      if (bestBucket) {
+        droppedBaselineSubscriptCount += 1;
+      }
+    }
+    if (bestBucket) {
+      bestBucket.items.push(entry);
+    } else {
+      buckets.push({
+        baselineYPt: entry.baselineYPt,
+        avgFontSizePt: entry.fontSizePt,
+        items: [entry],
+      });
+    }
+  }
+
+  // Detect orphan below-baseline single-consonant Indic runs (PDFs that paint subscript ottulu/vattu
+  // as a separate smaller consonant below the main baseline WITHOUT emitting a virama!)
+  if (pageHasRawIndic && buckets.length > 1) {
+    for (const subB of buckets) {
+      const onlyTinyIndicConsonants = subB.items.every((it) => {
+        const t = it.str.trim();
+        return t.length <= 2 && /^[\u0915-\u0D39]+$/.test(t);
+      });
+      if (!onlyTinyIndicConsonants) continue;
+      const sitsBelowParentIndic = buckets.some((parentB) => {
+        if (parentB === subB) return false;
+        const dy = subB.baselineYPt - parentB.baselineYPt;
+        if (dy <= parentB.avgFontSizePt * 0.25 || dy > parentB.avgFontSizePt * 0.9) return false;
+        return parentB.items.some(
+          (pi) =>
+            hasIndicOrCombiningChars(pi.str) &&
+            subB.items.some(
+              (si) => si.xPt <= pi.endXPt + parentB.avgFontSizePt * 0.5 && si.endXPt >= pi.xPt - parentB.avgFontSizePt * 0.5,
+            ),
+        );
+      });
+      if (sitsBelowParentIndic) {
+        droppedBaselineSubscriptCount += subB.items.length;
+      }
     }
   }
 
@@ -1081,17 +1184,29 @@ export async function extractPageTextRegions(
   for (const bucket of buckets) {
     const bucketHasIndic = bucket.items.some((it) => hasIndicOrCombiningChars(it.str));
     if (!bucketHasIndic) {
-      bucket.items.sort((a, b) => a.xPt - b.xPt);
+      bucket.items.sort((a, b) => a.xPt - b.xPt || a.order - b.order);
     } else {
-      // Preserve logical PDF stream order inside overlapping/adjacent Indic glyph clusters
-      // so pre-base matras (ि, ெ, ே, ை) and above/below marks stay attached to their consonant
+      // Strictly transitive sort first (required by V8 TimSort), then resolve overlapping Indic
+      // base + subscript/mark clusters cleanly so subscripts always follow their base consonant!
       bucket.items.sort((a, b) => {
-        const tol = Math.max(a.fontSizePt, b.fontSizePt) * 0.55;
-        if (Math.abs(a.xPt - b.xPt) <= tol) {
-          return a.order - b.order;
-        }
-        return a.xPt - b.xPt;
+        if (a.xPt !== b.xPt) return a.xPt - b.xPt;
+        const aMark = isIndicSubscriptOrMarkOnly(a.str) || startsWithIndicDependentMark(a.str) ? 1 : 0;
+        const bMark = isIndicSubscriptOrMarkOnly(b.str) || startsWithIndicDependentMark(b.str) ? 1 : 0;
+        if (aMark !== bMark) return aMark - bMark;
+        return a.order - b.order;
       });
+      // Reorder immediately overlapping glyph pairs if a subscript/mark landed slightly left of its base
+      for (let idx = 0; idx < bucket.items.length - 1; idx++) {
+        const cur = bucket.items[idx];
+        const nxt = bucket.items[idx + 1];
+        const curIsSub = isIndicSubscriptOrMarkOnly(cur.str);
+        const nxtIsBase = !isIndicSubscriptOrMarkOnly(nxt.str) && !startsWithIndicDependentMark(nxt.str);
+        const tol = Math.max(cur.fontSizePt, nxt.fontSizePt) * 0.45;
+        if (curIsSub && nxtIsBase && Math.abs(nxt.xPt - cur.xPt) <= tol) {
+          bucket.items[idx] = nxt;
+          bucket.items[idx + 1] = cur;
+        }
+      }
     }
 
     // Split horizontal row into cohesive editable segments (prevent merging across columns)
@@ -1110,7 +1225,9 @@ export async function extractPageTextRegions(
       const avgFont = (prev.fontSizePt + it.fontSizePt) / 2;
       const fontDiff = Math.abs(prev.fontSizePt - it.fontSizePt) / Math.max(1, avgFont);
       const mustStayAttached =
-        startsWithIndicDependentMark(it.str) || endsWithNonTamilVirama(prev.str);
+        startsWithIndicDependentMark(it.str) ||
+        isIndicSubscriptOrMarkOnly(it.str) ||
+        endsWithNonTamilVirama(prev.str);
 
       const crossesColumnGutter = verticalGutters.some(
         (g) =>
@@ -1281,15 +1398,23 @@ export async function extractPageTextRegions(
     });
   }
 
+  // Deterministic flag: PDF page has Indic text AND raw PDF glyphs show unmapped/dropped subscripts or conjuncts
+  const indicSubscriptSuspect =
+    pageHasRawIndic &&
+    (opListUnmappedGlyphs >= 2 ||
+      rawCorruptIndicChars >= 1 ||
+      droppedBaselineSubscriptCount >= 2);
+
   if (regions.length > 0) {
     const ordered = regionsToReadingOrderOutput(regions);
     return {
       regions: ordered.orderedRegions,
       lines: ordered.lines.length > 0 ? ordered.lines : lines,
+      indicSubscriptSuspect,
     };
   }
 
-  return { regions, lines };
+  return { regions, lines, indicSubscriptSuspect };
 }
 
 /**
@@ -1297,6 +1422,69 @@ export async function extractPageTextRegions(
  * (tracking CTM save/restore/transform stacks accurately across all rotations).
  * Enables Adobe/Sejda-class Click-to-Replace, Move/Resize, and Delete on embedded PDF images.
  */
+/**
+ * Merges tiled/striped or closely abutting embedded PDF image regions into complete full-image boxes
+ * (common when Word/PowerPoint/scanners split one photo into multiple horizontal strips).
+ */
+function mergeAdjacentImageBoxes(
+  boxes: DetectedImageRegion[],
+  gapTol = 0.009,
+): DetectedImageRegion[] {
+  if (boxes.length <= 1) return boxes;
+  const list = boxes.map((b) => ({ ...b }));
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 24) {
+    changed = false;
+    guard++;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        if ((a.kind || 'image') !== (b.kind || 'image')) continue;
+        const ax2 = a.x + a.width;
+        const ay2 = a.y + a.height;
+        const bx2 = b.x + b.width;
+        const by2 = b.y + b.height;
+
+        const overlapX = Math.max(0, Math.min(ax2, bx2) - Math.max(a.x, b.x));
+        const overlapY = Math.max(0, Math.min(ay2, by2) - Math.max(a.y, b.y));
+        const minW = Math.max(0.0001, Math.min(a.width, b.width));
+        const minH = Math.max(0.0001, Math.min(a.height, b.height));
+        const gapX = Math.max(0, Math.max(a.x, b.x) - Math.min(ax2, bx2));
+        const gapY = Math.max(0, Math.max(a.y, b.y) - Math.min(ay2, by2));
+
+        const interArea = overlapX * overlapY;
+        const minArea = Math.max(0.00001, Math.min(a.width * a.height, b.width * b.height));
+        const stronglyOverlapping = interArea / minArea >= 0.18;
+        const verticallyStackedStrip = gapY <= gapTol && overlapX / minW >= 0.48;
+        const horizontallyTiledStrip = gapX <= gapTol && overlapY / minH >= 0.48;
+
+        if (stronglyOverlapping || verticallyStackedStrip || horizontallyTiledStrip) {
+          const nx = Math.min(a.x, b.x);
+          const ny = Math.min(a.y, b.y);
+          const nw = Math.max(ax2, bx2) - nx;
+          const nh = Math.max(ay2, by2) - ny;
+          // Never accidentally merge separate elements into a full-page background
+          if (nw > 0.94 && nh > 0.94) continue;
+          list[i] = {
+            ...a,
+            x: nx,
+            y: ny,
+            width: nw,
+            height: nh,
+          };
+          list.splice(j, 1);
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+  }
+  return list;
+}
+
 export async function extractPageImageRegions(
   page: pdfjsLib.PDFPageProxy,
   pageNumber: number,
@@ -1308,8 +1496,12 @@ export async function extractPageImageRegions(
   const pageH = Math.max(1, vp1.height);
 
   try {
-    const opList = await page.getOperatorList();
+    const [opList, pdfAnnots] = await Promise.all([
+      page.getOperatorList(),
+      page.getAnnotations({ intent: 'display' }).catch(() => [] as Array<Record<string, unknown>>),
+    ]);
     const { OPS } = pdfjsLib;
+    const opsAny = OPS as Record<string, number>;
     const stack: number[][] = [];
     let ctm: number[] = [1, 0, 0, 1, 0, 0];
     const found: DetectedImageRegion[] = [];
@@ -1322,13 +1514,22 @@ export async function extractPageImageRegions(
         stack.push([...ctm]);
       } else if (fn === OPS.restore) {
         ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (fn === opsAny.paintFormXObjectBegin) {
+        stack.push([...ctm]);
+        if (Array.isArray(args) && Array.isArray(args[0]) && args[0].length >= 6) {
+          ctm = pdfjsLib.Util.transform(ctm, args[0] as number[]);
+        }
+      } else if (fn === opsAny.paintFormXObjectEnd) {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
       } else if (fn === OPS.transform && Array.isArray(args) && args.length >= 6) {
         ctm = pdfjsLib.Util.transform(ctm, args as number[]);
       } else if (
         fn === OPS.paintImageXObject ||
         fn === OPS.paintInlineImageXObject ||
         fn === OPS.paintImageXObjectRepeat ||
-        fn === (OPS as Record<string, number>).paintJpegXObject
+        fn === opsAny.paintImageMaskXObject ||
+        fn === opsAny.paintInlineImageXObjectGroup ||
+        fn === opsAny.paintJpegXObject
       ) {
         // Project the unit image square (0,0)-(1,1) into viewport pixel space
         const fullM = pdfjsLib.Util.transform(vp1.transform, ctm);
@@ -1354,16 +1555,16 @@ export async function extractPageImageRegions(
         const height = (maxY - minY) / pageH;
 
         // Ignore tiny 1px spacer/mask tiles and full-page background scans (>94% both axes)
-        if (width < 0.02 || height < 0.02) continue;
+        if (width < 0.015 || height < 0.012) continue;
         if (width > 0.94 && height > 0.94) continue;
 
         // Deduplicate nearly identical overlapping image ops (e.g. SMask + image)
         const dup = found.some(
           (prev) =>
-            Math.abs(prev.x - x) < 0.012 &&
-            Math.abs(prev.y - y) < 0.012 &&
-            Math.abs(prev.width - width) < 0.015 &&
-            Math.abs(prev.height - height) < 0.015,
+            Math.abs(prev.x - x) < 0.01 &&
+            Math.abs(prev.y - y) < 0.01 &&
+            Math.abs(prev.width - width) < 0.012 &&
+            Math.abs(prev.height - height) < 0.012,
         );
         if (dup) continue;
 
@@ -1375,14 +1576,642 @@ export async function extractPageImageRegions(
           width,
           height,
           bgHex: '#FFFFFF',
+          kind: 'image',
         });
       }
     }
 
-    return found;
+    // Also detect PDF digital signature widgets & ink/stamp annotations so signatures are editable as images
+    const sigRegions: DetectedImageRegion[] = [];
+    for (const a of pdfAnnots) {
+      const subtype = String(a.subtype || '');
+      const fieldType = String(a.fieldType || '');
+      const rect = a.rect as number[] | undefined;
+      if (!Array.isArray(rect) || rect.length < 4) continue;
+      const isSigOrStamp =
+        fieldType === 'Sig' ||
+        subtype === 'Stamp' ||
+        subtype === 'Ink';
+      if (!isSigOrStamp) continue;
+
+      const [vx1, vy1] = vp1.convertToViewportPoint(rect[0], rect[1]);
+      const [vx2, vy2] = vp1.convertToViewportPoint(rect[2], rect[3]);
+      const minX = Math.max(0, Math.min(vx1, vx2));
+      const maxX = Math.min(pageW, Math.max(vx1, vx2));
+      const minY = Math.max(0, Math.min(vy1, vy2));
+      const maxY = Math.min(pageH, Math.max(vy1, vy2));
+      const x = minX / pageW;
+      const y = minY / pageH;
+      const width = (maxX - minX) / pageW;
+      const height = (maxY - minY) / pageH;
+      if (width < 0.025 || height < 0.015 || (width > 0.9 && height > 0.9)) continue;
+      sigRegions.push({
+        id: `p${pageNumber}_sigannot_${sigRegions.length}`,
+        pageNumber,
+        x,
+        y,
+        width,
+        height,
+        bgHex: '#FFFFFF',
+        kind: 'signature',
+      });
+    }
+
+    const mergedEmbedded = mergeAdjacentImageBoxes(found, 0.012).map((r, idx) => ({
+      ...r,
+      id: `p${pageNumber}_img_${idx}`,
+    }));
+
+    return [...mergedEmbedded, ...sigRegions];
   } catch {
     return [];
   }
+}
+
+/**
+ * Combines native embedded PDF images with canvas-detected photos, logos, and handwritten/vector signatures,
+ * preferring fuller enclosing boxes when both detectors find overlapping regions.
+ */
+export function mergeDetectedImageRegions(
+  nativeRegions: DetectedImageRegion[],
+  visualRegions: DetectedImageRegion[],
+): DetectedImageRegion[] {
+  const combined: DetectedImageRegion[] = [...nativeRegions];
+  for (const vis of visualRegions) {
+    let matchedIdx = -1;
+    let bestOverlap = 0;
+    for (let i = 0; i < combined.length; i++) {
+      const cur = combined[i];
+      const ix = Math.max(0, Math.min(cur.x + cur.width, vis.x + vis.width) - Math.max(cur.x, vis.x));
+      const iy = Math.max(0, Math.min(cur.y + cur.height, vis.y + vis.height) - Math.max(cur.y, vis.y));
+      const inter = ix * iy;
+      if (inter <= 0) continue;
+      const minArea = Math.max(0.00001, Math.min(cur.width * cur.height, vis.width * vis.height));
+      const ratio = inter / minArea;
+      if (ratio > bestOverlap) {
+        bestOverlap = ratio;
+        matchedIdx = i;
+      }
+    }
+    if (matchedIdx >= 0 && bestOverlap >= 0.35) {
+      // If visual region encloses a fragmented native strip without blowing up to full page, expand to the union
+      const cur = combined[matchedIdx];
+      const ux = Math.min(cur.x, vis.x);
+      const uy = Math.min(cur.y, vis.y);
+      const uw = Math.max(cur.x + cur.width, vis.x + vis.width) - ux;
+      const uh = Math.max(cur.y + cur.height, vis.y + vis.height) - uy;
+      const curArea = cur.width * cur.height;
+      const unionArea = uw * uh;
+      if (unionArea <= curArea * 2.8 && !(uw > 0.92 && uh > 0.92)) {
+        combined[matchedIdx] = {
+          ...cur,
+          x: ux,
+          y: uy,
+          width: uw,
+          height: uh,
+          kind: cur.kind === 'signature' || vis.kind === 'signature' ? 'signature' : 'image',
+        };
+      }
+    } else {
+      combined.push(vis);
+    }
+  }
+  return mergeAdjacentImageBoxes(combined, 0.01);
+}
+
+/**
+ * Automatically identifies FULL photographic images, logos, diagrams, stamps, AND handwritten/vector
+ * signatures from the rendered page canvas.
+ * - Uses morphological closing + fragment merging + pixel-level ink boundary expansion so full
+ *   photos (including white shirts, light skies, dark hair, or borders) are captured completely.
+ * - Runs a dedicated pen-ink / cursive stroke pass outside text lines to detect signatures.
+ */
+export function detectVisualPhotoRegionsFromCanvas(
+  canvas: HTMLCanvasElement,
+  pageNumber: number,
+  textRegions: Array<{ x: number; y: number; width: number; height: number }> = [],
+): DetectedImageRegion[] {
+  if (!canvas || canvas.width < 60 || canvas.height < 60) return [];
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return [];
+
+  const gridCols = 80;
+  const gridRows = 104;
+  const cw = canvas.width;
+  const ch = canvas.height;
+  let imgData: ImageData;
+  try {
+    imgData = ctx.getImageData(0, 0, cw, ch);
+  } catch {
+    return [];
+  }
+  const { data } = imgData;
+
+  // Estimate dominant paper background color from page margins
+  let paperR = 250;
+  let paperG = 250;
+  let paperB = 250;
+  {
+    const rs: number[] = [];
+    const gs: number[] = [];
+    const bs: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      const rx = Math.floor((cw * i) / 40);
+      const ry = Math.floor((ch * i) / 40);
+      for (const [px, py] of [
+        [rx, 4],
+        [rx, ch - 5],
+        [4, ry],
+        [cw - 5, ry],
+      ]) {
+        const off = (Math.max(0, Math.min(ch - 1, py)) * cw + Math.max(0, Math.min(cw - 1, px))) * 4;
+        rs.push(data[off]);
+        gs.push(data[off + 1]);
+        bs.push(data[off + 2]);
+      }
+    }
+    rs.sort((a, b) => a - b);
+    gs.sort((a, b) => a - b);
+    bs.sort((a, b) => a - b);
+    const mid = Math.floor(rs.length * 0.65);
+    paperR = rs[mid] ?? 250;
+    paperG = gs[mid] ?? 250;
+    paperB = bs[mid] ?? 250;
+  }
+
+  // Pre-mark cells covered by known text lines so text paragraphs never merge into photos or signatures
+  const textCellMask = new Uint8Array(gridCols * gridRows);
+  for (const tr of textRegions) {
+    if (tr.width <= 0 || tr.height <= 0) continue;
+    const c0 = Math.max(0, Math.floor((tr.x - 0.002) * gridCols));
+    const c1 = Math.min(gridCols - 1, Math.ceil((tr.x + tr.width + 0.002) * gridCols));
+    const r0 = Math.max(0, Math.floor((tr.y - 0.002) * gridRows));
+    const r1 = Math.min(gridRows - 1, Math.ceil((tr.y + tr.height + 0.002) * gridRows));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        textCellMask[r * gridCols + c] = 1;
+      }
+    }
+  }
+
+  const photoMask = new Uint8Array(gridCols * gridRows);
+  const sigInkMask = new Uint8Array(gridCols * gridRows);
+  const cellNonPaper = new Float32Array(gridCols * gridRows);
+  const cellW = cw / gridCols;
+  const cellH = ch / gridRows;
+
+  for (let gr = 0; gr < gridRows; gr++) {
+    const y0 = Math.floor(gr * cellH);
+    const y1 = Math.min(ch, Math.ceil((gr + 1) * cellH));
+    for (let gc = 0; gc < gridCols; gc++) {
+      const x0 = Math.floor(gc * cellW);
+      const x1 = Math.min(cw, Math.ceil((gc + 1) * cellW));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 7));
+      const stepY = Math.max(1, Math.floor((y1 - y0) / 7));
+
+      let total = 0;
+      let nonPaper = 0;
+      let colorful = 0;
+      let penColor = 0;
+      let midTone = 0;
+      let darkInk = 0;
+      let lumSum = 0;
+      let lumSqSum = 0;
+
+      for (let py = y0; py < y1; py += stepY) {
+        const rowOff = py * cw;
+        for (let px = x0; px < x1; px += stepX) {
+          const off = (rowOff + px) * 4;
+          const r = data[off];
+          const g = data[off + 1];
+          const b = data[off + 2];
+          total++;
+          const dist = Math.abs(r - paperR) + Math.abs(g - paperG) + Math.abs(b - paperB);
+          if (dist > 40) nonPaper++;
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = maxC - minC;
+          if (sat > 22 && dist > 32) colorful++;
+          // Blue / indigo / purple / teal / dark-green pen ink typical of wet signatures & stamps
+          if (sat > 16 && dist > 35 && (b > r + 10 || g > r + 14 || r > g + 22)) penColor++;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (lum > 38 && lum < 222 && dist > 34) midTone++;
+          if (lum < 160 && dist > 48) darkInk++;
+          lumSum += lum;
+          lumSqSum += lum * lum;
+        }
+      }
+
+      if (total === 0) continue;
+      const idx = gr * gridCols + gc;
+      const nonPaperRatio = nonPaper / total;
+      const colorRatio = colorful / total;
+      const penColorRatio = penColor / total;
+      const midToneRatio = midTone / total;
+      const darkInkRatio = darkInk / total;
+      const mean = lumSum / total;
+      const variance = Math.max(0, lumSqSum / total - mean * mean);
+      cellNonPaper[idx] = nonPaperRatio;
+
+      // 1. Photo / Logo / Graphic / Illustration cell
+      const isTextCell = textCellMask[idx] === 1;
+      if (
+        colorRatio >= 0.16 ||
+        (nonPaperRatio >= 0.34 && midToneRatio >= 0.25) ||
+        (nonPaperRatio >= 0.52 && variance < 5500) ||
+        (!isTextCell && nonPaperRatio >= 0.28 && darkInkRatio >= 0.22)
+      ) {
+        photoMask[idx] = 1;
+      }
+
+      // 2. Signature / Wet Ink / Stamp stroke cell (strictly outside extracted text lines)
+      if (
+        !isTextCell &&
+        (penColorRatio >= 0.045 ||
+          (darkInkRatio >= 0.045 && darkInkRatio <= 0.65 && nonPaperRatio <= 0.72))
+      ) {
+        sigInkMask[idx] = 1;
+      }
+    }
+  }
+
+  // Helper: morphological closing (dilate radius r -> erode radius rErode) to keep full photos whole
+  const morphClose = (src: Uint8Array, rx: number, ry: number, erX: number, erY: number): Uint8Array => {
+    const dil = new Uint8Array(gridCols * gridRows);
+    for (let r = 0; r < gridRows; r++) {
+      for (let c = 0; c < gridCols; c++) {
+        if (!src[r * gridCols + c]) continue;
+        const r0 = Math.max(0, r - ry);
+        const r1 = Math.min(gridRows - 1, r + ry);
+        const c0 = Math.max(0, c - rx);
+        const c1 = Math.min(gridCols - 1, c + rx);
+        for (let nr = r0; nr <= r1; nr++) {
+          for (let nc = c0; nc <= c1; nc++) {
+            dil[nr * gridCols + nc] = 1;
+          }
+        }
+      }
+    }
+    if (erX <= 0 && erY <= 0) return dil;
+    const ero = new Uint8Array(gridCols * gridRows);
+    for (let r = 0; r < gridRows; r++) {
+      for (let c = 0; c < gridCols; c++) {
+        let allSet = 1;
+        const r0 = Math.max(0, r - erY);
+        const r1 = Math.min(gridRows - 1, r + erY);
+        const c0 = Math.max(0, c - erX);
+        const c1 = Math.min(gridCols - 1, c + erX);
+        for (let nr = r0; nr <= r1 && allSet; nr++) {
+          for (let nc = c0; nc <= c1; nc++) {
+            if (!dil[nr * gridCols + nc]) {
+              allSet = 0;
+              break;
+            }
+          }
+        }
+        ero[r * gridCols + c] = allSet;
+      }
+    }
+    return ero;
+  };
+
+  // Helper: pixel-level outward edge expansion so light borders/shirts/hair/frames inside a photo are never cut off
+  const expandBoxToPixelEdges = (
+    box: { x: number; y: number; width: number; height: number },
+    isSignature: boolean,
+  ): { x: number; y: number; width: number; height: number } => {
+    let px0 = Math.max(0, Math.floor(box.x * cw));
+    let py0 = Math.max(0, Math.floor(box.y * ch));
+    let px1 = Math.min(cw - 1, Math.ceil((box.x + box.width) * cw));
+    let py1 = Math.min(ch - 1, Math.ceil((box.y + box.height) * ch));
+
+    const maxExpandX = Math.round(cw * (isSignature ? 0.03 : 0.06));
+    const maxExpandY = Math.round(ch * (isSignature ? 0.025 : 0.06));
+    const rowInkFrac = (y: number, xStart: number, xEnd: number): number => {
+      if (y < 0 || y >= ch || xEnd <= xStart) return 0;
+      const step = Math.max(1, Math.floor((xEnd - xStart) / 60));
+      let n = 0;
+      let ink = 0;
+      const rowOff = y * cw;
+      for (let x = xStart; x <= xEnd; x += step) {
+        const off = (rowOff + x) * 4;
+        const dist =
+          Math.abs(data[off] - paperR) +
+          Math.abs(data[off + 1] - paperG) +
+          Math.abs(data[off + 2] - paperB);
+        if (dist > 36) ink++;
+        n++;
+      }
+      return n > 0 ? ink / n : 0;
+    };
+    const colInkFrac = (x: number, yStart: number, yEnd: number): number => {
+      if (x < 0 || x >= cw || yEnd <= yStart) return 0;
+      const step = Math.max(1, Math.floor((yEnd - yStart) / 60));
+      let n = 0;
+      let ink = 0;
+      for (let y = yStart; y <= yEnd; y += step) {
+        const off = (y * cw + x) * 4;
+        const dist =
+          Math.abs(data[off] - paperR) +
+          Math.abs(data[off + 1] - paperG) +
+          Math.abs(data[off + 2] - paperB);
+        if (dist > 36) ink++;
+        n++;
+      }
+      return n > 0 ? ink / n : 0;
+    };
+
+    const hitsText = (nx0: number, ny0: number, nx1: number, ny1: number): boolean => {
+      const fx = nx0 / cw;
+      const fy = ny0 / ch;
+      const fw = (nx1 - nx0) / cw;
+      const fh = (ny1 - ny0) / ch;
+      for (const tr of textRegions) {
+        const ix = Math.max(0, Math.min(fx + fw, tr.x + tr.width) - Math.max(fx, tr.x));
+        const iy = Math.max(0, Math.min(fy + fh, tr.y + tr.height) - Math.max(fy, tr.y));
+        if (ix * iy > tr.width * tr.height * 0.4) return true;
+      }
+      return false;
+    };
+
+    const minFrac = isSignature ? 0.025 : 0.06;
+    const maxBlankRun = isSignature ? 3 : 5;
+
+    // Expand Up
+    let blanks = 0;
+    let bestY0 = py0;
+    for (let dy = 1; dy <= maxExpandY && py0 - dy >= 0; dy++) {
+      const y = py0 - dy;
+      if (rowInkFrac(y, px0, px1) >= minFrac) {
+        if (!hitsText(px0, y, px1, py0)) {
+          bestY0 = y;
+          blanks = 0;
+        } else {
+          break;
+        }
+      } else if (++blanks > maxBlankRun) {
+        break;
+      }
+    }
+    py0 = bestY0;
+
+    // Expand Down
+    blanks = 0;
+    let bestY1 = py1;
+    for (let dy = 1; dy <= maxExpandY && py1 + dy < ch; dy++) {
+      const y = py1 + dy;
+      if (rowInkFrac(y, px0, px1) >= minFrac) {
+        if (!hitsText(px0, py1, px1, y)) {
+          bestY1 = y;
+          blanks = 0;
+        } else {
+          break;
+        }
+      } else if (++blanks > maxBlankRun) {
+        break;
+      }
+    }
+    py1 = bestY1;
+
+    // Expand Left
+    blanks = 0;
+    let bestX0 = px0;
+    for (let dx = 1; dx <= maxExpandX && px0 - dx >= 0; dx++) {
+      const x = px0 - dx;
+      if (colInkFrac(x, py0, py1) >= minFrac) {
+        if (!hitsText(x, py0, px0, py1)) {
+          bestX0 = x;
+          blanks = 0;
+        } else {
+          break;
+        }
+      } else if (++blanks > maxBlankRun) {
+        break;
+      }
+    }
+    px0 = bestX0;
+
+    // Expand Right
+    blanks = 0;
+    let bestX1 = px1;
+    for (let dx = 1; dx <= maxExpandX && px1 + dx < cw; dx++) {
+      const x = px1 + dx;
+      if (colInkFrac(x, py0, py1) >= minFrac) {
+        if (!hitsText(px1, py0, x, py1)) {
+          bestX1 = x;
+          blanks = 0;
+        } else {
+          break;
+        }
+      } else if (++blanks > maxBlankRun) {
+        break;
+      }
+    }
+    px1 = bestX1;
+
+    const padX = Math.max(2, Math.round(cw * 0.004));
+    const padY = Math.max(2, Math.round(ch * 0.004));
+    const fx0 = Math.max(0, px0 - padX) / cw;
+    const fy0 = Math.max(0, py0 - padY) / ch;
+    const fx1 = Math.min(cw, px1 + padX) / cw;
+    const fy1 = Math.min(ch, py1 + padY) / ch;
+    return { x: fx0, y: fy0, width: Math.max(0.02, fx1 - fx0), height: Math.max(0.015, fy1 - fy0) };
+  };
+
+  // --- PASS 1: Full Photos, Logos, Charts & Diagrams ---
+  const closedPhoto = morphClose(photoMask, 2, 2, 1, 1);
+  const visitedPhoto = new Uint8Array(gridCols * gridRows);
+  const photoBoxes: DetectedImageRegion[] = [];
+
+  for (let gr = 0; gr < gridRows; gr++) {
+    for (let gc = 0; gc < gridCols; gc++) {
+      const start = gr * gridCols + gc;
+      if (!closedPhoto[start] || visitedPhoto[start]) continue;
+      const queue: number[] = [start];
+      visitedPhoto[start] = 1;
+      let minC = gc;
+      let maxC = gc;
+      let minR = gr;
+      let maxR = gr;
+      let count = 0;
+      let rawInkCount = 0;
+
+      while (queue.length > 0) {
+        const cur = queue.pop()!;
+        count++;
+        if (photoMask[cur]) rawInkCount++;
+        const r = Math.floor(cur / gridCols);
+        const c = cur % gridCols;
+        if (c < minC) minC = c;
+        if (c > maxC) maxC = c;
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+        const dirs = [
+          [r - 1, c],
+          [r + 1, c],
+          [r, c - 1],
+          [r, c + 1],
+        ];
+        for (const [nr, nc] of dirs) {
+          if (nr < 0 || nr >= gridRows || nc < 0 || nc >= gridCols) continue;
+          const nIdx = nr * gridCols + nc;
+          if (closedPhoto[nIdx] && !visitedPhoto[nIdx]) {
+            visitedPhoto[nIdx] = 1;
+            queue.push(nIdx);
+          }
+        }
+      }
+
+      const x = minC / gridCols;
+      const y = minR / gridRows;
+      const width = (maxC - minC + 1) / gridCols;
+      const height = (maxR - minR + 1) / gridRows;
+      const areaCells = (maxC - minC + 1) * (maxR - minR + 1);
+      const fillDensity = count / Math.max(1, areaCells);
+
+      if (rawInkCount < 4) continue;
+      if (width < 0.045 || height < 0.035) continue;
+      if (width > 0.92 && height > 0.92) continue;
+      if (width / Math.max(0.001, height) > 10 || height / Math.max(0.001, width) > 10) continue;
+      if (fillDensity < 0.22) continue;
+
+      let textCoverArea = 0;
+      for (const tr of textRegions) {
+        const ix = Math.max(0, Math.min(x + width, tr.x + tr.width) - Math.max(x, tr.x));
+        const iy = Math.max(0, Math.min(y + height, tr.y + tr.height) - Math.max(y, tr.y));
+        textCoverArea += ix * iy;
+      }
+      if (textCoverArea / Math.max(0.0001, width * height) > 0.42) continue;
+
+      photoBoxes.push({
+        id: `p${pageNumber}_vimg_${photoBoxes.length}`,
+        pageNumber,
+        x,
+        y,
+        width,
+        height,
+        bgHex: '#FFFFFF',
+        kind: 'image',
+      });
+    }
+  }
+
+  // Merge fragments belonging to the same photo (up to 2.6% gap) and snap cleanly to outer pixel edges
+  const mergedPhotos = mergeAdjacentImageBoxes(photoBoxes, 0.026)
+    .map((b) => ({
+      ...b,
+      ...expandBoxToPixelEdges(b, false),
+    }))
+    .sort((a, b) => b.width * b.height - a.width * a.height)
+    .slice(0, 12);
+
+  // --- PASS 2: Handwritten / Scanned Signatures & Ink Stamps ---
+  // Exclude cells already inside detected photos
+  for (const pb of mergedPhotos) {
+    const c0 = Math.max(0, Math.floor(pb.x * gridCols));
+    const c1 = Math.min(gridCols - 1, Math.ceil((pb.x + pb.width) * gridCols));
+    const r0 = Math.max(0, Math.floor(pb.y * gridRows));
+    const r1 = Math.min(gridRows - 1, Math.ceil((pb.y + pb.height) * gridRows));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        sigInkMask[r * gridCols + c] = 0;
+      }
+    }
+  }
+
+  // Join cursive signature strokes horizontally (rx=2) and vertically (ry=1)
+  const closedSig = morphClose(sigInkMask, 2, 1, 0, 0);
+  const visitedSig = new Uint8Array(gridCols * gridRows);
+  const sigBoxes: DetectedImageRegion[] = [];
+
+  for (let gr = 0; gr < gridRows; gr++) {
+    for (let gc = 0; gc < gridCols; gc++) {
+      const start = gr * gridCols + gc;
+      if (!closedSig[start] || visitedSig[start]) continue;
+      const queue: number[] = [start];
+      visitedSig[start] = 1;
+      let minC = gc;
+      let maxC = gc;
+      let minR = gr;
+      let maxR = gr;
+      let rawSigCells = 0;
+      let maxCellInk = 0;
+
+      while (queue.length > 0) {
+        const cur = queue.pop()!;
+        const r = Math.floor(cur / gridCols);
+        const c = cur % gridCols;
+        if (sigInkMask[cur]) {
+          rawSigCells++;
+          if (cellNonPaper[cur] > maxCellInk) maxCellInk = cellNonPaper[cur];
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+          if (r < minR) minR = r;
+          if (r > maxR) maxR = r;
+        }
+        const dirs = [
+          [r - 1, c],
+          [r + 1, c],
+          [r, c - 1],
+          [r, c + 1],
+        ];
+        for (const [nr, nc] of dirs) {
+          if (nr < 0 || nr >= gridRows || nc < 0 || nc >= gridCols) continue;
+          const nIdx = nr * gridCols + nc;
+          if (closedSig[nIdx] && !visitedSig[nIdx]) {
+            visitedSig[nIdx] = 1;
+            queue.push(nIdx);
+          }
+        }
+      }
+
+      if (rawSigCells < 3 || maxCellInk < 0.06) continue;
+      const x = minC / gridCols;
+      const y = minR / gridRows;
+      const width = (maxC - minC + 1) / gridCols;
+      const height = (maxR - minR + 1) / gridRows;
+      const aspect = width / Math.max(0.001, height);
+
+      // Signatures have realistic size (not tiny specks, not thin 1-cell table borders, not full paragraphs)
+      if (width < 0.045 || width > 0.52) continue;
+      if (height < 0.02 || height > 0.22) continue;
+      if (aspect < 0.45 || aspect > 9.5) continue;
+
+      // Reject pure thin horizontal/vertical table rules by verifying ink spans multiple vertical bands
+      const rowSpan = maxR - minR + 1;
+      const colSpan = maxC - minC + 1;
+      if (rowSpan < 2 || colSpan < 3) continue;
+
+      // Verify this cluster is not heavily overlapping extracted text lines
+      let textCoverArea = 0;
+      for (const tr of textRegions) {
+        const ix = Math.max(0, Math.min(x + width, tr.x + tr.width) - Math.max(x, tr.x));
+        const iy = Math.max(0, Math.min(y + height, tr.y + tr.height) - Math.max(y, tr.y));
+        textCoverArea += ix * iy;
+      }
+      if (textCoverArea / Math.max(0.0001, width * height) > 0.25) continue;
+
+      const expanded = expandBoxToPixelEdges({ x, y, width, height }, true);
+      sigBoxes.push({
+        id: `p${pageNumber}_vsig_${sigBoxes.length}`,
+        pageNumber,
+        ...expanded,
+        bgHex: '#FFFFFF',
+        kind: 'signature',
+      });
+    }
+  }
+
+  const mergedSigs = mergeAdjacentImageBoxes(sigBoxes, 0.02)
+    .sort((a, b) => b.width * b.height - a.width * a.height)
+    .slice(0, 8);
+
+  const rawRegions: DetectedImageRegion[] = [...mergedPhotos, ...mergedSigs].map((r, idx) => ({
+    ...r,
+    id: r.kind === 'signature' ? `p${pageNumber}_vsig_${idx}` : `p${pageNumber}_vimg_${idx}`,
+  }));
+
+  return sampleImageRegionsBgFromCanvas(canvas, rawRegions);
 }
 
 /**
@@ -1464,6 +2293,89 @@ export function cropRegionFromCanvas(
   } catch {
     return null;
   }
+}
+
+/**
+ * Applies lossless pixel transformations (90deg clockwise rotation, horizontal flip, or vertical flip)
+ * to an image data URL so edits persist identically both on-screen and in flattened PDF exports.
+ */
+export function transformImageDataUrl(
+  dataUrl: string,
+  op: 'rotate90' | 'flipH' | 'flipV',
+): Promise<{ dataUrl: string; aspectSwapped: boolean }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const sw = Math.max(1, img.naturalWidth || img.width);
+      const sh = Math.max(1, img.naturalHeight || img.height);
+      const out = document.createElement('canvas');
+      if (op === 'rotate90') {
+        out.width = sh;
+        out.height = sw;
+      } else {
+        out.width = sw;
+        out.height = sh;
+      }
+      const ctx = out.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas context unavailable'));
+        return;
+      }
+      ctx.save();
+      if (op === 'rotate90') {
+        ctx.translate(out.width / 2, out.height / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+      } else if (op === 'flipH') {
+        ctx.translate(out.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(img, 0, 0, sw, sh);
+      } else {
+        ctx.translate(0, out.height);
+        ctx.scale(1, -1);
+        ctx.drawImage(img, 0, 0, sw, sh);
+      }
+      ctx.restore();
+      resolve({
+        dataUrl: out.toDataURL('image/png'),
+        aspectSwapped: op === 'rotate90',
+      });
+    };
+    img.onerror = () => reject(new Error('Unable to transform image'));
+    img.src = dataUrl;
+  });
+}
+
+/**
+ * Losslessly crops an image or signature data URL using normalized coordinates (0..1) relative to the image.
+ */
+export function cropImageDataUrl(
+  dataUrl: string,
+  cropRect: { x: number; y: number; width: number; height: number },
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const natW = Math.max(1, img.naturalWidth || img.width);
+      const natH = Math.max(1, img.naturalHeight || img.height);
+      const sx = Math.max(0, Math.min(natW - 2, Math.floor(cropRect.x * natW)));
+      const sy = Math.max(0, Math.min(natH - 2, Math.floor(cropRect.y * natH)));
+      const sw = Math.max(2, Math.min(natW - sx, Math.ceil(cropRect.width * natW)));
+      const sh = Math.max(2, Math.min(natH - sy, Math.ceil(cropRect.height * natH)));
+      const out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      const ctx = out.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas context unavailable'));
+        return;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      resolve(out.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('Unable to crop image'));
+    img.src = dataUrl;
+  });
 }
 
 /**
@@ -2080,7 +2992,14 @@ export async function flattenAnnotationsToPdf(
     };
   };
 
-  for (const ann of annotations) {
+  // Always render erasure/whiteout patches BEFORE foreground images, signatures, and text
+  // so moved/replaced/deleted original images never show through or cover floating edits.
+  const orderedAnnotations = [...annotations].sort((a, b) => {
+    const rank = (k: PdfAnnotation['kind']) => (k === 'whiteout' ? 0 : k === 'highlight' ? 1 : 2);
+    return rank(a.kind) - rank(b.kind);
+  });
+
+  for (const ann of orderedAnnotations) {
     const pageIdx = ann.pageNumber - 1;
     if (pageIdx < 0 || pageIdx >= pages.length) continue;
     const page = pages[pageIdx];
@@ -3121,4 +4040,10 @@ export function triggerDownload(bytes: Uint8Array | Blob, filename: string, mime
       // ignore
     }
   }, 30_000);
+
+  void import('./donations')
+    .then(({ notifyDonationTaskCompleted }) => {
+      notifyDonationTaskCompleted('File download');
+    })
+    .catch(() => {});
 }

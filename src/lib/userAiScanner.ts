@@ -1622,7 +1622,7 @@ export async function detectEditableRegionsWithGoogleAccount(
     hasNativeHints
       ? Promise.resolve({ regions: nativeBoxHints!, text: '' })
       : ocrCanvasToRegions(canvas, pageNumber, pageHeightPt, lang, {
-          preferOnlineAi: lang === 'world+auto',
+          preferOnlineAi: false,
           title,
           extraGutters: verticalGutters,
         }).catch(() => ({
@@ -1859,10 +1859,11 @@ export async function detectEditableRegionsWithGoogleAccount(
   }
 
   // Case 2: Scanned / image-based page with local OCR boxes
+  // CRITICAL: Always preserve Tesseract's pixel-exact line bounding boxes (`sortedLocal`) whenever available!
+  // Only fall back to canvas ink-band detection when Tesseract found 0-1 boxes (e.g. heavily stylized cover art).
   let visualBoxes = sortedLocal;
-  // If Tesseract found far fewer boxes than Google Vision lines (common on stylized yellow/colored covers),
-  // augment or replace with real canvas ink-band geometry so boxes sit over real text instead of y=0.92!
-  if (visualBoxes.length < Math.ceil(googleLines.length * 0.45)) {
+  const usingLocalTesseractBoxes = sortedLocal.length >= 2;
+  if (!usingLocalTesseractBoxes && visualBoxes.length < Math.ceil(googleLines.length * 0.45)) {
     const canvasBands = orderRegionsInReadingOrder(
       detectVisualTextBandsFromCanvas(canvas, pageNumber, pageHeightPt, verticalGutters),
     );
@@ -1872,50 +1873,163 @@ export async function detectEditableRegionsWithGoogleAccount(
   }
 
   if (visualBoxes.length > 0) {
-    const hasMultiColTable =
-      verticalGutters.length >= 2 &&
-      sortedLocal.length > 0 &&
-      visualBoxes === sortedLocal &&
-      sortedLocal.length > googleLines.length * 1.35;
+    // Unicode-aware similarity scorer (works across Latin, Devanagari, Telugu, Tamil, Kannada, Malayalam, Arabic, CJK, etc.)
+    const normUnicode = (s: string) =>
+      s
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
+        .trim();
 
-    // Multi-column data tables: match each cell by token similarity so table columns never merge
-    if (hasMultiColTable) {
+    const tokenize = (s: string) => {
+      const n = normUnicode(s);
+      return n ? n.split(/\s+/).filter(Boolean) : [];
+    };
+
+    const bigrams = (s: string): Map<string, number> => {
+      const compact = normUnicode(s).replace(/\s+/g, '');
+      const map = new Map<string, number>();
+      if (compact.length < 2) {
+        if (compact) map.set(compact, 1);
+        return map;
+      }
+      for (let i = 0; i < compact.length - 1; i++) {
+        const bg = compact.slice(i, i + 2);
+        map.set(bg, (map.get(bg) || 0) + 1);
+      }
+      return map;
+    };
+
+    const lineSimilarity = (a: string, b: string): number => {
+      const tokA = tokenize(a);
+      const tokB = tokenize(b);
+      if (tokA.length === 0 || tokB.length === 0) return 0;
+
+      // Word Jaccard / overlap
+      const setB = new Set(tokB);
+      let wordHits = 0;
+      for (const t of tokA) if (setB.has(t)) wordHits++;
+      const wordScore = (2 * wordHits) / (tokA.length + tokB.length);
+
+      // Character bigram Dice (robust against minor Tesseract OCR typos & Indic matra variations)
+      const bgA = bigrams(a);
+      const bgB = bigrams(b);
+      let bgHits = 0;
+      let totalA = 0;
+      let totalB = 0;
+      for (const [k, v] of bgA.entries()) {
+        totalA += v;
+        const bv = bgB.get(k) || 0;
+        bgHits += Math.min(v, bv);
+      }
+      for (const v of bgB.values()) totalB += v;
+      const diceScore = totalA + totalB > 0 ? (2 * bgHits) / (totalA + totalB) : 0;
+
+      // Length ratio guard: prevents matching a 2-word line to a 20-word merged paragraph directly
+      const lenA = Math.max(1, normUnicode(a).length);
+      const lenB = Math.max(1, normUnicode(b).length);
+      const lenRatio = Math.min(lenA, lenB) / Math.max(lenA, lenB);
+
+      return Math.max(wordScore, diceScore) * (0.45 + 0.55 * lenRatio);
+    };
+
+    // Anchor-Verified Alignment for Tesseract pixel-exact boxes:
+    // NEVER blindly map `visualBoxes[i] = googleLines[i]` (if Google skips 1 header/stamp or merges 2 lines,
+    // blind index mapping shifts EVERY subsequent line off by 1-3 lines!).
+    // Instead, match each pixel-exact local box ONLY to a Google line (or a contiguous sub-slice of a merged
+    // Google paragraph) that genuinely matches its text content, preserving the box's own text when unsure.
+    if (usingLocalTesseractBoxes && visualBoxes === sortedLocal) {
       const usedGoogleIdx = new Set<number>();
-      const tokenize = (s: string) =>
-        s
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N}]+/gu, ' ')
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
+      let lastMatchedGoogleIdx = -1;
 
-      const fused = sortedLocal.map((box) => {
-        const boxTokens = tokenize(box.text);
-        if (boxTokens.length === 0) return box;
+      // Pre-split merged Google paragraphs into word arrays for sub-slice matching when Google merged wrapped lines
+      const googleWordArrays = googleLines.map((gl) => gl.trim().split(/\s+/).filter(Boolean));
+      const googleWordCursor = googleLines.map(() => 0);
+
+      const aligned = sortedLocal.map((box, boxIdx) => {
+        const localText = (box.text || '').trim();
+        const localTokens = tokenize(localText);
+        if (localTokens.length === 0) return box;
+
+        // 1. Search for best direct 1-to-1 Google line match within a generous monotonic reading-order window
+        const expectedGIdx = Math.round((boxIdx / Math.max(1, sortedLocal.length)) * googleLines.length);
+        const searchStart = Math.max(0, Math.min(lastMatchedGoogleIdx + 1, expectedGIdx - 6));
+        const searchEnd = Math.min(
+          googleLines.length - 1,
+          Math.max(lastMatchedGoogleIdx + 10, expectedGIdx + 8),
+        );
+
         let bestIdx = -1;
         let bestScore = 0;
-        for (let gi = 0; gi < googleLines.length; gi++) {
+
+        for (let gi = searchStart; gi <= searchEnd; gi++) {
           if (usedGoogleIdx.has(gi)) continue;
-          const gTokens = tokenize(googleLines[gi]);
-          if (gTokens.length === 0) continue;
-          if (gTokens.length > boxTokens.length * 2 + 2) continue;
-          const gSet = new Set(gTokens);
-          let hits = 0;
-          for (const t of boxTokens) if (gSet.has(t)) hits++;
-          const score = hits / Math.max(boxTokens.length, gTokens.length);
-          if (score > bestScore) {
-            bestScore = score;
+          const gLine = googleLines[gi];
+          const sim = lineSimilarity(localText, gLine);
+          // Slight proximity preference so identical repeated lines (e.g. "Total", "Yes") stay in reading order
+          const distPenalty = Math.abs(gi - Math.max(0, lastMatchedGoogleIdx + 1)) * 0.012;
+          const adjScore = sim - distPenalty;
+          if (sim >= 0.34 && adjScore > bestScore) {
+            bestScore = adjScore;
             bestIdx = gi;
           }
         }
-        if (bestIdx >= 0 && bestScore >= 0.45) {
+
+        if (bestIdx >= 0) {
           usedGoogleIdx.add(bestIdx);
-          return { ...box, text: googleLines[bestIdx] };
+          lastMatchedGoogleIdx = Math.max(lastMatchedGoogleIdx, bestIdx);
+          return { ...box, text: googleLines[bestIdx], charEnds: undefined };
         }
+
+        // 2. Check if Google merged multiple wrapped visual lines into one longer paragraph line:
+        //    match a contiguous word sub-slice of the expected Google paragraph!
+        const paraWindowStart = Math.max(0, Math.min(lastMatchedGoogleIdx, expectedGIdx - 3));
+        const paraWindowEnd = Math.min(googleLines.length - 1, expectedGIdx + 4);
+        let bestSliceText = '';
+        let bestSliceScore = 0;
+        let bestSliceParaIdx = -1;
+        let bestSliceEndWord = 0;
+
+        for (let gi = paraWindowStart; gi <= paraWindowEnd; gi++) {
+          if (usedGoogleIdx.has(gi)) continue;
+          const words = googleWordArrays[gi];
+          if (words.length < localTokens.length + 2) continue;
+          const startW = googleWordCursor[gi];
+          if (startW >= words.length) continue;
+
+          const minLen = Math.max(1, localTokens.length - 2);
+          const maxLen = Math.min(words.length - startW, localTokens.length + 3);
+          const maxOffset = Math.min(words.length - 1, startW + Math.max(6, localTokens.length * 2));
+
+          for (let offset = startW; offset <= maxOffset; offset++) {
+            for (let len = minLen; len <= maxLen && offset + len <= words.length; len++) {
+              const candidate = words.slice(offset, offset + len).join(' ');
+              const sim = lineSimilarity(localText, candidate);
+              if (sim >= 0.42 && sim > bestSliceScore) {
+                bestSliceScore = sim;
+                bestSliceText = candidate;
+                bestSliceParaIdx = gi;
+                bestSliceEndWord = offset + len;
+              }
+            }
+          }
+        }
+
+        if (bestSliceParaIdx >= 0 && bestSliceText) {
+          googleWordCursor[bestSliceParaIdx] = bestSliceEndWord;
+          if (bestSliceEndWord >= googleWordArrays[bestSliceParaIdx].length) {
+            usedGoogleIdx.add(bestSliceParaIdx);
+          }
+          lastMatchedGoogleIdx = Math.max(lastMatchedGoogleIdx, bestSliceParaIdx);
+          return { ...box, text: bestSliceText, charEnds: undefined };
+        }
+
+        // 3. No confident match in Google output (Google skipped or reordered this line):
+        //    KEEP the pixel-exact local OCR text on this box so clicking it NEVER edits a different line!
         return box;
       });
 
-      const styled = applyHtmlAndPixelStyles(fused);
+      const styled = applyHtmlAndPixelStyles(aligned);
       return {
         regions: styled,
         googleDocUrl: googleRes.googleDocUrl,
@@ -1923,8 +2037,7 @@ export async function detectEditableRegionsWithGoogleAccount(
       };
     }
 
-    // If visualBoxes has more boxes than googleLines (Google merged wrapped prose lines),
-    // distribute Google's clean words proportionally across the reading-order visual boxes!
+    // Fallback path ONLY when Tesseract found 0-1 boxes and we synthesized visual ink bands from canvas
     if (visualBoxes.length > googleLines.length * 1.3) {
       const distributed = distributeWordsAcrossLineBoxes(googleLines.join(' '), visualBoxes);
       if (distributed.length > 0) {
@@ -1937,8 +2050,6 @@ export async function detectEditableRegionsWithGoogleAccount(
       }
     }
 
-    // If Google returned more lines than real visual boxes, NEVER invent overlapping fake strips at y=0.92!
-    // Instead distribute consecutive Google lines cleanly across the real detected boxes.
     const merged: DetectedTextRegion[] = [];
     if (googleLines.length > visualBoxes.length) {
       const perBox = googleLines.length / visualBoxes.length;

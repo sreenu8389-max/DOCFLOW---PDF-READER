@@ -187,6 +187,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDonationSubmission(data, donationId) {
+      return data.keys().hasAll(['id', 'email', 'name', 'mobile', 'region', 'method', 'reference', 'thankYouEmailSent', 'createdAt'])
+        && data.keys().hasOnly(['id', 'email', 'name', 'mobile', 'region', 'method', 'reference', 'thankYouEmailSent', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == donationId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.email.matches('^[^\\s@\\r\\n]+@[^\\s@\\r\\n]+\\.[^\\s@\\r\\n]+$')
+        && data.name is string && data.name.size() <= 120
+        && data.mobile is string && data.mobile.size() <= 24
+        && data.region in ['india', 'international']
+        && data.method in ['upi', 'buymeacoffee']
+        && data.reference is string && data.reference.size() <= 80
+        && data.thankYouEmailSent is bool
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -360,6 +376,21 @@ service cloud.firestore {
             && incoming().convert >= existing().convert && incoming().convert <= existing().convert + 1
           )
         );
+      allow delete: if false;
+    }
+
+    match /donations/{donationId} {
+      allow get: if isAdmin() && isValidId(donationId);
+      allow list: if isAdmin();
+      allow create: if isValidId(donationId)
+        && isValidDonationSubmission(incoming(), donationId)
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(donationId)
+        && isValidDonationSubmission(incoming(), donationId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['thankYouEmailSent']);
       allow delete: if false;
     }
   }

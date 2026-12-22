@@ -340,12 +340,12 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                         <td className="p-3">Authenticates your sign-in session securely.</td>
                       </tr>
                       <tr>
-                        <td className="p-3 font-mono text-xs">email</td>
+                        <td className="p-3 font-mono text-xs break-all">https://www.googleapis.com/auth/userinfo.email</td>
                         <td className="p-3">Primary Google email address</td>
                         <td className="p-3">Shows which account is connected and optionally acts as a local non-secret login hint if &ldquo;Keep me logged in&rdquo; is enabled.</td>
                       </tr>
                       <tr>
-                        <td className="p-3 font-mono text-xs">profile</td>
+                        <td className="p-3 font-mono text-xs break-all">https://www.googleapis.com/auth/userinfo.profile</td>
                         <td className="p-3">Display name &amp; avatar URL</td>
                         <td className="p-3">Displays your name and profile photo in the workspace header.</td>
                       </tr>

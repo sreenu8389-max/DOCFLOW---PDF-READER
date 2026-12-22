@@ -2,7 +2,7 @@
 
 > 123PDFWORLD (https://123pdfworld.com) is a free, privacy-first browser PDF suite for viewing, editing, signing, scanning, organizing, compressing, running multilingual OCR, and converting PDF files to Word, Excel, PowerPoint, and images directly on the user's device.
 
-Most PDF operations run locally in the browser via WebAssembly with offline PWA support, a standalone Chrome Web Store reader extension, and optional personal Google Drive sync using the per-file `drive.file` scope.
+Most PDF operations run locally in the browser via WebAssembly with offline PWA support, offline desktop and Android reader apps, and optional personal Google Drive sync using the per-file `drive.file` scope.
 
 ## Core Web Tools
 

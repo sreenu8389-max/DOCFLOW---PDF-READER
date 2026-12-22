@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   ExternalLink,
+  Heart,
   Lock,
   RefreshCw,
   ShieldCheck,
@@ -13,6 +14,10 @@ import {
   SITE_ADMIN_EMAIL,
   type AdminTrafficSummary,
 } from '../lib/siteTraffic';
+import {
+  fetchAdminDonations,
+  type DonationRecord,
+} from '../lib/donations';
 import {
   ensureFirebaseAuthFromDriveSession,
   signInAdminFirebaseAuth,
@@ -48,6 +53,8 @@ export function AdminTrafficModal({
   const [needsFirebaseVerify, setNeedsFirebaseVerify] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [summary, setSummary] = useState<AdminTrafficSummary | null>(null);
+  const [donations, setDonations] = useState<DonationRecord[]>([]);
+  const [activeTab, setActiveTab] = useState<'traffic' | 'donations'>('traffic');
 
   const loadTraffic = useCallback(async () => {
     setErrorMsg(null);
@@ -66,8 +73,15 @@ export function AdminTrafficModal({
     setNeedsFirebaseVerify(false);
     setLoading(true);
     try {
-      const data = await fetchAdminSiteTraffic(90);
+      const [data, donorRows] = await Promise.all([
+        fetchAdminSiteTraffic(90),
+        fetchAdminDonations(50).catch((err) => {
+          console.warn('Unable to load donations list:', err);
+          return [] as DonationRecord[];
+        }),
+      ]);
       setSummary(data);
+      setDonations(donorRows);
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_FIREBASE_AUTH_REQUIRED') {
         setNeedsFirebaseVerify(true);
@@ -194,6 +208,36 @@ export function AdminTrafficModal({
           </div>
         </div>
 
+        {/* Admin Section Tabs */}
+        {!needsFirebaseVerify && (
+          <div className="px-6 pt-3 border-b border-slate-200 bg-white flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('traffic')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+                activeTab === 'traffic'
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              Visitor Traffic
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('donations')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+                activeTab === 'donations'
+                  ? 'border-rose-600 text-rose-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Heart className="w-3.5 h-3.5 text-rose-500" />
+              Donations ({donations.length})
+            </button>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {errorMsg && (
@@ -230,7 +274,102 @@ export function AdminTrafficModal({
           ) : loading && !summary ? (
             <div className="py-14 flex flex-col items-center justify-center gap-3 text-slate-500">
               <div className="w-8 h-8 rounded-full border-2 border-blue-200 border-t-blue-600 animate-spin" />
-              <span className="text-xs font-medium">Loading private traffic metrics...</span>
+              <span className="text-xs font-medium">Loading private admin metrics...</span>
+            </div>
+          ) : activeTab === 'donations' ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/60">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+                    Recorded Donors
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-rose-950 tabular-nums">
+                    {donations.length.toLocaleString()}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-rose-700">Latest 50 confirmations</div>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    UPI (India)
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+                    {donations.filter((d) => d.method === 'upi').length.toLocaleString()}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">sreenu8389-9@okaxis</div>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 col-span-2 sm:col-span-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Buy Me a Coffee
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+                    {donations.filter((d) => d.method === 'buymeacoffee').length.toLocaleString()}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">Card &amp; International</div>
+                </div>
+              </div>
+
+              {donations.length === 0 ? (
+                <div className="py-10 px-6 text-center rounded-xl border border-slate-200 bg-slate-50/60 text-xs text-slate-600">
+                  No donor confirmations recorded yet. When a supporter submits their confirmation
+                  form, their email, optional name/mobile, payment method, and reference will appear
+                  here privately.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Recent Donation Confirmations
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-white sticky top-0 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Date</th>
+                          <th className="px-3 py-2 font-semibold">Donor</th>
+                          <th className="px-3 py-2 font-semibold">Email &amp; Mobile</th>
+                          <th className="px-3 py-2 font-semibold">Method</th>
+                          <th className="px-3 py-2 font-semibold">Ref / UTR</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {donations.map((row) => (
+                          <tr key={row.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                              {row.createdAtMs
+                                ? new Date(row.createdAtMs).toLocaleDateString()
+                                : '—'}
+                            </td>
+                            <td className="px-3 py-2 font-semibold text-slate-900">
+                              {row.name || <span className="text-slate-400 font-normal">Anonymous</span>}
+                            </td>
+                            <td className="px-3 py-2 text-slate-700">
+                              <div className="font-medium break-all">{row.email}</div>
+                              {row.mobile && (
+                                <div className="text-[11px] text-slate-500">{row.mobile}</div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                  row.method === 'upi'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {row.method === 'upi' ? 'UPI (IN)' : 'BuyMeACoffee'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-600 max-w-[160px] truncate">
+                              {row.reference || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           ) : summary ? (
             <>

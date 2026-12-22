@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { WorkspaceSection } from '../types/docflow';
+import { notifyDonationTaskCompleted } from './donations';
 
 export type BackgroundTaskStatus = 'running' | 'done' | 'error';
 
@@ -393,6 +394,7 @@ export function completeBackgroundTask(
     target.section,
     options?.notifyAlways ?? true,
   );
+  notifyDonationTaskCompleted(target.title);
 }
 
 export function failBackgroundTask(id: string, errorMessage?: string): void {

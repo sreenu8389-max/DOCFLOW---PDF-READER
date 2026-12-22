@@ -20,6 +20,7 @@ import {
 import {
   analyzeLegacyPrintPressText,
   hasCorruptedPdfUnicode,
+  hasUnrepairableIndicConjunctLoss,
   normalizeIndicText,
   stripCorruptPuaChars,
 } from './indicTextNormalize';
@@ -204,6 +205,9 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
         // PSM 3 (AUTO): Automatic multi-column & multi-section page layout segmentation
         tessedit_pageseg_mode: '3',
         preserve_interword_spaces: '1',
+        // Explicit 300 DPI stops Tesseract's 70-DPI noise filter from discarding small
+        // below-baseline Indic subscript consonants (Telugu ottulu / Kannada vattu / Odia phala)
+        user_defined_dpi: '300',
       });
     } catch {
       // ignore optional parameter failures
@@ -228,15 +232,22 @@ export function prewarmOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): vo
 }
 
 /**
- * Prepares an OCR-optimized canvas: caps huge scanned canvases to ~1800px max dimension
- * (optimal speed/accuracy sweet spot for Google Tesseract LSTM) and enhances luminance contrast.
+ * Prepares an OCR-optimized canvas:
+ * - For Indic/complex scripts, preserves up to 2600px resolution so small below-baseline
+ *   subscript consonants (Telugu ottulu, Kannada vattu, Devanagari half-forms) stay sharp.
+ * - For Vision AI (`forVisionAi: true`), preserves clean full-color RGB pixels without
+ *   aggressive binarization/thresholding.
+ * - For offline Tesseract, applies a gentle subscript-preserving contrast curve.
  */
-function prepareFastOcrCanvas(source: HTMLCanvasElement): {
+function prepareFastOcrCanvas(
+  source: HTMLCanvasElement,
+  opts?: { highResIndic?: boolean; forVisionAi?: boolean },
+): {
   canvas: HTMLCanvasElement;
   scaleX: number;
   scaleY: number;
 } {
-  const maxDim = 1800;
+  const maxDim = opts?.highResIndic ? 2600 : 1800;
   const sw = Math.max(1, source.width);
   const sh = Math.max(1, source.height);
   const ratio = Math.min(1, maxDim / Math.max(sw, sh));
@@ -244,6 +255,11 @@ function prepareFastOcrCanvas(source: HTMLCanvasElement): {
   const dh = Math.max(1, Math.round(sh * ratio));
 
   if (typeof document === 'undefined') {
+    return { canvas: source, scaleX: 1, scaleY: 1 };
+  }
+
+  // Vision AI models read tiny anti-aliased Indic subscripts best on crisp full-color RGB
+  if (opts?.forVisionAi && ratio === 1) {
     return { canvas: source, scaleX: 1, scaleY: 1 };
   }
 
@@ -261,14 +277,33 @@ function prepareFastOcrCanvas(source: HTMLCanvasElement): {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, dw, dh);
 
-  // Fast grayscale + mild contrast stretch for cleaner & faster Tesseract LSTM recognition
+  if (opts?.forVisionAi) {
+    return {
+      canvas: out,
+      scaleX: sw / dw,
+      scaleY: sh / dh,
+    };
+  }
+
+  // Grayscale + mild contrast stretch for cleaner Tesseract LSTM recognition.
+  // Use a softer white-clip threshold (246) for Indic scripts so delicate thin subscript strokes aren't erased.
   try {
     const img = ctx.getImageData(0, 0, dw, dh);
     const d = img.data;
+    const isIndic = Boolean(opts?.highResIndic);
     for (let i = 0; i < d.length; i += 4) {
       const lum = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
-      // Gentle contrast curve: push light paper toward 255 and dark ink toward 0
-      const stretched = lum > 228 ? 255 : lum < 40 ? 0 : Math.max(0, Math.min(255, Math.round((lum - 24) * 1.18)));
+      const stretched = isIndic
+        ? lum > 246
+          ? 255
+          : lum < 30
+            ? 0
+            : Math.max(0, Math.min(255, Math.round((lum - 18) * 1.12)))
+        : lum > 228
+          ? 255
+          : lum < 40
+            ? 0
+            : Math.max(0, Math.min(255, Math.round((lum - 24) * 1.18)));
       d[i] = stretched;
       d[i + 1] = stretched;
       d[i + 2] = stretched;
@@ -444,17 +479,23 @@ export async function ocrCanvasToRegions(
   pageNumber: number,
   pageHeightPt = 841.89,
   lang: OcrLanguageId = getSelectedOcrLang(),
-  options?: { preferOnlineAi?: boolean; title?: string; extraGutters?: number[] },
+  options?: { preferOnlineAi?: boolean; title?: string; extraGutters?: number[]; forReadAloud?: boolean },
 ): Promise<{ text: string; regions: DetectedTextRegion[]; usedOnlineAi?: boolean }> {
   const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const isIndicOrComplex = lang !== 'eng';
   const shouldTryGeminiFirst =
     isOnline && (Boolean(options?.preferOnlineAi) || lang === 'world+auto' || isWorldOcrLang(lang));
 
   let geminiText = '';
   if (shouldTryGeminiFirst) {
     try {
-      const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas);
-      const imageBase64 = ocrCanvas.toDataURL('image/jpeg', 0.88);
+      // Send crisp full-color high-res RGB JPEG to Gemini Vision so small below-baseline
+      // Indic subscript consonants (Telugu ottulu / Kannada vattu) are read with full fidelity
+      const { canvas: visionCanvas } = prepareFastOcrCanvas(canvas, {
+        highResIndic: isIndicOrComplex,
+        forVisionAi: true,
+      });
+      const imageBase64 = visionCanvas.toDataURL('image/jpeg', isIndicOrComplex ? 0.94 : 0.88);
       // First request structured cell-level bounding boxes so tables, multi-column headers,
       // and world+auto languages retain exact positions, backgrounds, colors, and styles!
       const aiDetected = await callOnlineGeminiDetectRegions({
@@ -469,11 +510,16 @@ export async function ocrCanvasToRegions(
           sampleRegionColorsFromCanvas(canvas, aiDetected),
         );
         const orderedText = regionsToReadingOrderOutput(pixelEnriched).text;
-        return {
-          text: orderedText || pixelEnriched.map((r) => r.text).join('\n'),
-          regions: pixelEnriched,
-          usedOnlineAi: true,
-        };
+        const finalRegionText = orderedText || pixelEnriched.map((r) => r.text).join('\n');
+        // For Read Aloud, if region-detection dropped Indic conjuncts/subscripts, fall through to
+        // dedicated full-page Gemini OCR which focuses 100% of its reasoning on exact text transcription.
+        if (!(options?.forReadAloud && hasUnrepairableIndicConjunctLoss(finalRegionText))) {
+          return {
+            text: finalRegionText,
+            regions: pixelEnriched,
+            usedOnlineAi: true,
+          };
+        }
       }
 
       const aiRes = await callOnlineGeminiOcr({
@@ -489,8 +535,9 @@ export async function ocrCanvasToRegions(
     }
   }
 
-  // If world+auto only had plain Gemini text fallback, synthesize regions and sample real canvas colors/styles
-  if (geminiText && lang === 'world+auto') {
+  // If Gemini full-page OCR succeeded (for world+auto OR Read Aloud on Indic/any script),
+  // synthesize line regions directly so clean Gemini conjuncts are never discarded!
+  if (geminiText && (lang === 'world+auto' || options?.forReadAloud)) {
     const lines = geminiText
       .split(/\n+/)
       .map((l) => l.trim())
@@ -529,7 +576,10 @@ export async function ocrCanvasToRegions(
 
   try {
     const worker = await getOfflineOcrWorker(lang);
-    const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas);
+    const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas, {
+      highResIndic: isIndicOrComplex,
+      forVisionAi: false,
+    });
     const result = await worker.recognize(
       ocrCanvas,
       {},
@@ -825,16 +875,18 @@ export async function runFreeLocalOcr(
     for (let p = 1; p <= count; p++) {
       onProgress?.(`Extracting page ${p} of ${count}...`);
       const page = await pdfDoc.getPage(p);
-      const { lines } = await extractPageTextRegions(page, p);
+      const { lines, indicSubscriptSuspect } = await extractPageTextRegions(page, p);
       let pageText = lines.join('\n').trim();
       const legacyCheck = analyzeLegacyPrintPressText(pageText);
       const needsVisualOcr =
         pageText.replace(/\s+/g, '').length < 18 ||
         legacyCheck.isLegacyPrintPress ||
-        hasCorruptedPdfUnicode(pageText);
+        Boolean(indicSubscriptSuspect) ||
+        hasCorruptedPdfUnicode(pageText) ||
+        hasUnrepairableIndicConjunctLoss(pageText);
 
-      // If page is a scanned image OR uses legacy print-press PUA fonts (Anu Script / Shree-Lipi / PageMaker),
-      // render at crisp resolution and run OCR so readable Unicode text is extracted instead of PUA boxes.
+      // If page is a scanned image, uses legacy print-press PUA fonts, or has unmapped Indic subscripts,
+      // render at crisp resolution and run OCR so complete Unicode conjuncts are extracted.
       if (needsVisualOcr) {
         onProgress?.(
           legacyCheck.isLegacyPrintPress
@@ -842,7 +894,9 @@ export async function runFreeLocalOcr(
             : `Running OCR (${langLabel}) on scanned page ${p} of ${count}...`,
         );
         const vp1 = page.getViewport({ scale: 1.0 });
-        const vp = page.getViewport({ scale: legacyCheck.isLegacyPrintPress ? 2.0 : 1.75 });
+        const vp = page.getViewport({
+          scale: legacyCheck.isLegacyPrintPress || indicSubscriptSuspect ? 2.2 : 1.85,
+        });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));

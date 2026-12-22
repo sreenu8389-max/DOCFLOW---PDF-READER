@@ -124,6 +124,48 @@ const HIGH_END_TRANSLATE_CHAIN: Array<{ model: string; thinkingLevel: ThinkingLe
   { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
 ];
 
+// Dedicated MEDIUM-thinking Vision OCR chain so tiny below-baseline Indic subscript consonants
+// (Telugu ottulu, Kannada vattu, Devanagari half-forms, Malayalam/Odia/Bengali conjuncts) are inspected carefully
+const INDIC_VISION_OCR_CHAIN: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MEDIUM },
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+];
+
+const INDIC_SUBSCRIPT_OCR_RULE =
+  'CRITICAL INDIC CONJUNCT & SUBSCRIPT ACCURACY: Carefully zoom in visually on EVERY below-baseline subscript consonant, secondary consonant sign, geminate, and conjunct cluster — including Telugu ottulu/వత్తులు (e.g. ప్రభుత్వం, రాష్ట్రం, విద్యార్థులు, శ్రీ, లక్ష్మి, క్తి, స్త్రీ, క్క, త్త, న్న, మ్మ, ల్ల, య్య, వ్వ, ప్ప, స్స), Kannada vattu/ವತ್ತು (e.g. ಪ್ರಭುತ್ವ, ರಾಷ್ಟ್ರ, ವಿದ್ಯಾರ್ಥಿ, ಶ್ರೀ), Devanagari half-consonants/reph/rakar (क्ष, त्र, ज्ञ, श्र, प्र, स्त, द्व, क्त), Malayalam stacked conjuncts & chillu letters, and Bengali/Odia/Gujarati/Gurmukhi phala/conjuncts. NEVER omit the virama/halant (్ / ್ / ् / ് / ্ / ୍ / ્) or drop tiny subscript glyphs below the baseline! Always output strict canonical Unicode NFC logical order: BaseConsonant + Virama + SubscriptConsonant + VowelSign.';
+
+async function generateIndicVisionOcr(
+  ai: GoogleGenAI,
+  params: {
+    contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+    config?: Omit<NonNullable<Parameters<GoogleGenAI['models']['generateContent']>[0]['config']>, 'thinkingConfig'>;
+  },
+) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (const candidate of INDIC_VISION_OCR_CHAIN) {
+      try {
+        return await ai.models.generateContent({
+          model: candidate.model,
+          contents: params.contents,
+          config: {
+            ...params.config,
+            thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
+          },
+        });
+      } catch (err) {
+        lastError = err;
+        if (!isRetryableAiError(err)) {
+          throw err;
+        }
+        await delayMs(attempt === 0 ? 350 : 900);
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('AI Vision OCR service is temporarily unavailable.');
+}
+
 async function generateHighEndTranslation(
   ai: GoogleGenAI,
   params: {
@@ -879,7 +921,7 @@ async function startServer() {
 
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
         {
-          text: `You are an expert multilingual OCR and print-press magazine layout analysis engine. ${langInstruction} Carefully read legacy print-press and DTP fonts (such as Anu Script, Shree-Lipi, Kruti Dev, PageMaker Telugu/Hindi/Tamil/Kannada/Malayalam) purely from the visual glyphs. CRITICAL RULES: (1) Always read multi-column magazine/newspaper pages strictly column-by-column (full-width headline first, then entire left column top-to-bottom, then entire right column top-to-bottom, then callout boxes/captions) — NEVER interleave left and right column lines. (2) Preserve section headings, bordered callout boxes, and tables cleanly. (3) Never mix unrelated scripts (e.g. never insert Tamil or Devanagari characters into a Telugu article). Extract all readable text accurately from these ${limitedPages.length} pages of "${title || 'Document'}". Also write a concise, structured executive summary highlighting key facts, numbers, dates, and takeaways.`,
+          text: `You are an expert multilingual OCR and print-press magazine layout analysis engine. ${langInstruction} Carefully read legacy print-press and DTP fonts (such as Anu Script, Shree-Lipi, Kruti Dev, PageMaker Telugu/Hindi/Tamil/Kannada/Malayalam) purely from the visual glyphs. ${INDIC_SUBSCRIPT_OCR_RULE} CRITICAL RULES: (1) Always read multi-column magazine/newspaper pages strictly column-by-column (full-width headline first, then entire left column top-to-bottom, then entire right column top-to-bottom, then callout boxes/captions) — NEVER interleave left and right column lines. (2) Preserve section headings, bordered callout boxes, and tables cleanly. (3) Never mix unrelated scripts (e.g. never insert Tamil or Devanagari characters into a Telugu article). Extract all readable text accurately from these ${limitedPages.length} pages of "${title || 'Document'}". Also write a concise, structured executive summary highlighting key facts, numbers, dates, and takeaways.`,
         },
       ];
 
@@ -889,7 +931,8 @@ async function startServer() {
         parts.push({ inlineData: { mimeType, data } });
       }
 
-      const response = await generateWithFallback(ai, {
+      const useDeepIndicVision = !language || language !== 'eng';
+      const response = await (useDeepIndicVision ? generateIndicVisionOcr : generateWithFallback)(ai, {
         contents: { parts },
         config: {
           responseMimeType: 'application/json',
@@ -920,16 +963,19 @@ async function startServer() {
     }
   });
 
-  // Gemini AI: Multilingual Read Aloud TTS (All Indian + All World languages via gemini-3.8-flash-lite-tts)
+  // Gemini AI: Multilingual Read Aloud, Audible-style Audiobook Narration & Sing Aloud TTS
+  // (All 22 Indian + 45+ World languages via gemini-3.8-flash-lite-tts & gemini-3.8-flash-tts)
   app.post('/api/ai/tts', async (req: Request, res: Response) => {
     try {
-      const { text, langLabel, voiceName } = req.body as {
+      const { text, lang, langLabel, voiceName, mode, singStyle } = req.body as {
         text?: string;
         lang?: string;
         langLabel?: string;
         voiceName?: string;
+        mode?: 'standard' | 'audiobook' | 'sing';
+        singStyle?: 'folk' | 'classical' | 'rhythmic' | 'lullaby';
       };
-      const cleanText = typeof text === 'string' ? text.trim().slice(0, 1000) : '';
+      const cleanText = typeof text === 'string' ? text.trim().slice(0, 1200) : '';
       if (!cleanText) {
         res.status(400).json({ error: 'Text is required for speech generation.' });
         return;
@@ -941,35 +987,90 @@ async function startServer() {
         typeof langLabel === 'string' && langLabel.trim().length > 0
           ? langLabel.trim().slice(0, 80)
           : 'the text language';
+      const safeBcp47 =
+        typeof lang === 'string' && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(lang.trim())
+          ? lang.trim()
+          : undefined;
+      const readingMode = mode === 'audiobook' || mode === 'sing' ? mode : 'standard';
+
+      let stylePrompt: string;
+      if (readingMode === 'audiobook') {
+        stylePrompt =
+          `Warm, deeply expressive, Audible-style professional ${safeLangLabel} audiobook narrator. ` +
+          `Speak with natural storytelling cadence, subtle emotional warmth, gentle breath pauses at punctuation, ` +
+          `and crystal-clear native pronunciation of every consonant conjunct, geminate, and subscript consonant (ottu/vattu).`;
+      } else if (readingMode === 'sing') {
+        const singStyleDesc =
+          singStyle === 'classical'
+            ? 'soulful Indian classical devotional raga bhajan / kirtan melodic singing with graceful sustained notes and gentle gamaka ornamentation'
+            : singStyle === 'rhythmic'
+              ? 'catchy rhythmic musical poetry / lyrical song cadence with upbeat melodic phrasing and clear groove'
+              : singStyle === 'lullaby'
+                ? 'tender, soothing, slow melodic lullaby singing with warm sustained vowels and gentle rising-falling pitch'
+                : 'warm, joyful acoustic folk ballad singing with natural melodic pitch contours, flowing rhythm, and expressive musical phrasing';
+        stylePrompt =
+          `Melodic ${safeLangLabel} vocalist performing ${singStyleDesc}. ` +
+          `Sing the provided lines musically with clear pitch melody and lyrical rhythm while preserving authentic native pronunciation of every word and consonant conjunct.`;
+      } else {
+        stylePrompt =
+          `Clear, articulate, natural native ${safeLangLabel} document narrator with crisp pronunciation of all consonant conjuncts, geminates, and subscript consonants (ottu/vattu).`;
+      }
 
       const ttsAi = getGeminiTtsClient();
-      const response = await ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
+      const preferredModels =
+        readingMode === 'standard'
+          ? ['gemini-3.8-flash-lite-tts']
+          : ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+
+      let base64Audio: string | undefined;
+      let lastTtsError: unknown;
+
+      for (const modelName of preferredModels) {
+        try {
+          const interaction = await ttsAi.interactions.create({
+            model: modelName,
+            input: [
               {
+                type: 'text',
                 text: cleanText,
-                speechMetadata: {
-                  style: `Clear, articulate, natural native ${safeLangLabel} document narrator`,
-                },
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: stylePrompt,
+                  },
+                ],
               },
             ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: selectedVoice },
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  ...(safeBcp47 ? { language: safeBcp47 } : {}),
+                  voice: selectedVoice,
+                },
+              ],
             },
-          },
-        },
-      });
+            store: false,
+          });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          const outAudio = (interaction as unknown as {
+            output_audio?: { data?: string };
+            outputs?: Array<{ type?: string; data?: string }>;
+          });
+          base64Audio =
+            outAudio.output_audio?.data ||
+            outAudio.outputs?.find((o) => o.type === 'audio' && typeof o.data === 'string')?.data;
+          if (base64Audio) break;
+        } catch (err) {
+          lastTtsError = err;
+          if (!isRetryableAiError(err) && modelName === preferredModels[preferredModels.length - 1]) {
+            throw err;
+          }
+        }
+      }
+
       if (!base64Audio) {
+        if (lastTtsError) throw lastTtsError;
         res.status(502).json({ error: 'AI TTS did not return audio.' });
         return;
       }
@@ -1051,13 +1152,14 @@ async function startServer() {
       const ai = getGeminiClient();
       const { mimeType, data } = stripDataUrlPrefix(pageImageBase64);
       const langNote = languageLabel ? ` Expected language/script: ${languageLabel}. Preserve exact original Unicode script.` : '';
+      const isEnglishOnly = typeof languageLabel === 'string' && /^english(\s*\(fastest\))?$/i.test(languageLabel.trim());
 
-      const response = await generateWithFallback(ai, {
+      const response = await (isEnglishOnly ? generateWithFallback : generateIndicVisionOcr)(ai, {
         contents: {
           parts: [
             { inlineData: { mimeType, data } },
             {
-              text: `Detect all distinct readable text lines, headings, callout box lines, or table cells on this PDF page so a user can click, edit, or export them with exact print-press layout preservation.${langNote} IMPORTANT RULES: (1) Never merge two columns of a multi-column magazine, table, or side-by-side label/value pair into one region — output each column line and table cell as its own separate region with a tight bounding box strictly inside its column. (2) Read legacy print-press/DTP fonts (e.g. Telugu/Hindi/Tamil Anu Script, Shree-Lipi, PageMaker) accurately into clean Unicode NFC with zero cross-script hallucinations. (3) Report the TRUE interior background color bgHex immediately behind the text glyphs (e.g. #FFFFFF for white callout boxes with black borders — never #000000 for hollow black borders). Return normalized percentage coordinates (0 to 100) for xPct, yPct, widthPct, heightPct relative to page width and height, along with exact text, approximate fontSizePt, hex colorHex, hex bgHex, fontFamily (Helvetica, Times, or Courier), bold, italic, and underline.`,
+              text: `Detect all distinct readable text lines, headings, callout box lines, or table cells on this PDF page so a user can click, edit, read aloud, or export them with exact print-press layout preservation.${langNote} ${INDIC_SUBSCRIPT_OCR_RULE} IMPORTANT RULES: (1) Never merge two columns of a multi-column magazine, table, or side-by-side label/value pair into one region — output each column line and table cell as its own separate region with a tight bounding box strictly inside its column. (2) Read legacy print-press/DTP fonts (e.g. Telugu/Hindi/Tamil Anu Script, Shree-Lipi, PageMaker) accurately into clean Unicode NFC with zero cross-script hallucinations. (3) Report the TRUE interior background color bgHex immediately behind the text glyphs (e.g. #FFFFFF for white callout boxes with black borders — never #000000 for hollow black borders). Return normalized percentage coordinates (0 to 100) for xPct, yPct, widthPct, heightPct relative to page width and height, along with exact text, approximate fontSizePt, hex colorHex, hex bgHex, fontFamily (Helvetica, Times, or Courier), bold, italic, and underline.`,
             },
           ],
         },

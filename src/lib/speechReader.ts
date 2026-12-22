@@ -1,7 +1,42 @@
 import { getDocFlowNative } from '../types/docflowNative';
-import { normalizeIndicText } from './indicTextNormalize';
+import {
+  hasUnrepairableIndicConjunctLoss,
+  normalizeIndicText,
+  prepareIndicTextForSpeech,
+} from './indicTextNormalize';
 import type { OcrLanguageId } from './ocrLanguages';
 import { callOnlineGeminiTts } from './onlineAiClient';
+import {
+  SpeechAudioStudio,
+  type BookAmbienceType,
+  type SingMusicStyle,
+  type SpeechReadingMode,
+} from './speechAudioStudio';
+
+export type { BookAmbienceType, SingMusicStyle, SpeechReadingMode };
+export type SpeechVoicePersona = 'Kore' | 'Charon' | 'Zephyr' | 'Puck' | 'Fenrir';
+
+export const SPEECH_VOICE_PERSONAS: Array<{ id: SpeechVoicePersona; label: string; shortLabel: string }> = [
+  { id: 'Kore', label: 'Kore · Warm Storyteller', shortLabel: 'Kore' },
+  { id: 'Charon', label: 'Charon · Deep Audiobook', shortLabel: 'Charon' },
+  { id: 'Zephyr', label: 'Zephyr · Bright Melodic', shortLabel: 'Zephyr' },
+  { id: 'Puck', label: 'Puck · Lively Expressive', shortLabel: 'Puck' },
+  { id: 'Fenrir', label: 'Fenrir · Rich Dramatic', shortLabel: 'Fenrir' },
+];
+
+export const SING_STYLE_OPTIONS: Array<{ id: SingMusicStyle; label: string; shortLabel: string }> = [
+  { id: 'classical', label: 'Classical Raga & Tanpura', shortLabel: 'Raga' },
+  { id: 'folk', label: 'Acoustic Folk Melody', shortLabel: 'Folk' },
+  { id: 'rhythmic', label: 'Rhythmic Poetry Groove', shortLabel: 'Rhythm' },
+  { id: 'lullaby', label: 'Soothing Lullaby', shortLabel: 'Lullaby' },
+];
+
+export const BOOK_AMBIENCE_OPTIONS: Array<{ id: BookAmbienceType; label: string; shortLabel: string }> = [
+  { id: 'off', label: 'Studio Quiet', shortLabel: 'Quiet' },
+  { id: 'rain', label: 'Warm Rain', shortLabel: 'Rain' },
+  { id: 'tanpura', label: 'Soft Tanpura', shortLabel: 'Tanpura' },
+  { id: 'piano', label: 'Soft Piano Pad', shortLabel: 'Piano' },
+];
 
 export type SpeechLangRegion = 'indian' | 'world';
 
@@ -198,6 +233,11 @@ export const SPEECH_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const RATE_STORAGE_KEY = 'docflow_speech_rate';
 const LANG_STORAGE_KEY = 'docflow_speech_lang';
 const AI_VOICE_STORAGE_KEY = 'docflow_speech_ai_voice';
+const MODE_STORAGE_KEY = 'docflow_speech_mode';
+const VOICE_PERSONA_STORAGE_KEY = 'docflow_speech_persona';
+const SING_STYLE_STORAGE_KEY = 'docflow_speech_sing_style';
+const BOOK_AMBIENCE_STORAGE_KEY = 'docflow_speech_ambience';
+const CONTINUOUS_BOOK_STORAGE_KEY = 'docflow_speech_continuous_book';
 
 export function getSavedSpeechRate(): number {
   if (typeof window === 'undefined') return 1;
@@ -254,6 +294,106 @@ export function saveAiVoiceEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(AI_VOICE_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedReadingMode(): SpeechReadingMode {
+  if (typeof window === 'undefined') return 'standard';
+  try {
+    const raw = window.localStorage.getItem(MODE_STORAGE_KEY);
+    if (raw === 'audiobook' || raw === 'sing' || raw === 'standard') return raw;
+  } catch {
+    // ignore
+  }
+  return 'standard';
+}
+
+export function saveReadingMode(mode: SpeechReadingMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedVoicePersona(): SpeechVoicePersona {
+  if (typeof window === 'undefined') return 'Kore';
+  try {
+    const raw = window.localStorage.getItem(VOICE_PERSONA_STORAGE_KEY) as SpeechVoicePersona | null;
+    if (raw && SPEECH_VOICE_PERSONAS.some((p) => p.id === raw)) return raw;
+  } catch {
+    // ignore
+  }
+  return 'Kore';
+}
+
+export function saveVoicePersona(persona: SpeechVoicePersona): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(VOICE_PERSONA_STORAGE_KEY, persona);
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedSingStyle(): SingMusicStyle {
+  if (typeof window === 'undefined') return 'classical';
+  try {
+    const raw = window.localStorage.getItem(SING_STYLE_STORAGE_KEY) as SingMusicStyle | null;
+    if (raw && SING_STYLE_OPTIONS.some((s) => s.id === raw)) return raw;
+  } catch {
+    // ignore
+  }
+  return 'classical';
+}
+
+export function saveSingStyle(style: SingMusicStyle): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SING_STYLE_STORAGE_KEY, style);
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedBookAmbience(): BookAmbienceType {
+  if (typeof window === 'undefined') return 'off';
+  try {
+    const raw = window.localStorage.getItem(BOOK_AMBIENCE_STORAGE_KEY) as BookAmbienceType | null;
+    if (raw && BOOK_AMBIENCE_OPTIONS.some((a) => a.id === raw)) return raw;
+  } catch {
+    // ignore
+  }
+  return 'off';
+}
+
+export function saveBookAmbience(ambience: BookAmbienceType): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BOOK_AMBIENCE_STORAGE_KEY, ambience);
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedContinuousBookMode(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(CONTINUOUS_BOOK_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+export function saveContinuousBookMode(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CONTINUOUS_BOOK_STORAGE_KEY, enabled ? '1' : '0');
   } catch {
     // ignore
   }
@@ -474,6 +614,12 @@ export function textNeedsIndicOcr(text: string, selectedLang: SpeechLangCode): b
   if (garbledCount >= 8 && garbledCount * 6 >= trimmed.length) {
     return true;
   }
+
+  // Detect PDFs whose embedded ToUnicode map broke Indic consonant conjuncts / subscript consonants
+  if (hasUnrepairableIndicConjunctLoss(trimmed)) {
+    return true;
+  }
+
   return false;
 }
 
@@ -587,7 +733,7 @@ function splitByIndicScriptRuns(segment: string): string[] {
  * single-language sentence/clause chunks for reliable Chrome, Edge, AI TTS, and Offline speech.
  */
 export function splitTextForSpeech(rawText: string, maxChunkLen = 165): string[] {
-  const cleaned = normalizeIndicText(rawText || '')
+  const cleaned = prepareIndicTextForSpeech(normalizeIndicText(rawText || ''))
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFD]+/g, ' ')
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+/g, ' ')
@@ -715,15 +861,19 @@ async function loadOfflineEspeakEngine(): Promise<{
 async function synthesizeOfflineWav(
   text: string,
   langBcp47: string,
+  opts?: { speedWpm?: number; pitch?: number },
 ): Promise<Blob> {
   const { factory, wasmBytes } = await loadOfflineEspeakEngine();
   const espeakVoice = getEspeakVoiceCode(langBcp47);
+  const wpm = Math.max(95, Math.min(220, Math.round(opts?.speedWpm ?? 150)));
+  const pitch = Math.max(20, Math.min(88, Math.round(opts?.pitch ?? 50)));
+  const speechReadyText = prepareIndicTextForSpeech(text);
   const inst = await factory({
     wasmBinary: wasmBytes.slice(),
     locateFile: (file) => getTtsAssetUrl(file),
     print: () => {},
     printErr: () => {},
-    arguments: ['-v', espeakVoice, '-s', '150', '-w', 'out.wav', text],
+    arguments: ['-v', espeakVoice, '-s', String(wpm), '-p', String(pitch), '-w', 'out.wav', speechReadyText],
   });
   const wavBytes = inst.FS.readFile('out.wav');
   if (!wavBytes || wavBytes.byteLength < 64) {
@@ -878,7 +1028,7 @@ export function buildSpeechChunksFromPositionedLines(
     const rects: SpeechHighlightRect[] = [];
     const words: SpeechWordHighlight[] = [];
     for (const entry of accEntries) {
-      const piece = normalizeIndicText(entry.text.replace(/\s+/g, ' ').trim());
+      const piece = prepareIndicTextForSpeech(normalizeIndicText(entry.text.replace(/\s+/g, ' ').trim()));
       if (!piece) continue;
       const offset = combined ? combined.length + 1 : 0;
       combined = combined ? `${combined} ${piece}` : piece;
@@ -893,7 +1043,7 @@ export function buildSpeechChunksFromPositionedLines(
   };
 
   for (const line of positionedLines) {
-    const cleaned = normalizeIndicText(line.text.replace(/\s+/g, ' ').trim());
+    const cleaned = prepareIndicTextForSpeech(normalizeIndicText(line.text.replace(/\s+/g, ' ').trim()));
     if (!cleaned) continue;
 
     if (lastSection !== undefined && line.sectionIndex !== lastSection && accEntries.length > 0) {
@@ -974,6 +1124,13 @@ export class DocFlowSpeechController {
   private selectedLang: SpeechLangCode = 'auto';
   private preferredVoiceURI = '';
   private useOnlineAiVoice = true;
+  private readingMode: SpeechReadingMode = 'standard';
+  private voicePersona: SpeechVoicePersona = 'Kore';
+  private singStyle: SingMusicStyle = 'classical';
+  private bookAmbience: BookAmbienceType = 'off';
+  private onComplete?: () => void;
+  private studio = new SpeechAudioStudio();
+  private cadenceTimer: ReturnType<typeof setTimeout> | null = null;
   private sessionId = 0;
   private status: 'idle' | 'speaking' | 'paused' = 'idle';
   private voices: SpeechSynthesisVoice[] = [];
@@ -988,9 +1145,14 @@ export class DocFlowSpeechController {
   private geminiTtsFailed = false;
   private geminiPrefetchCache = new Map<string, Promise<Blob | null>>();
 
-  constructor(onProgress: (state: SpeechProgressState) => void) {
+  constructor(onProgress: (state: SpeechProgressState) => void, onComplete?: () => void) {
     this.onProgress = onProgress;
+    this.onComplete = onComplete;
     this.ensureNoReferrerAudioFrame();
+  }
+
+  public setOnComplete(cb?: () => void): void {
+    this.onComplete = cb;
   }
 
   private ensureNoReferrerAudioFrame(): Document | null {
@@ -1119,13 +1281,19 @@ export class DocFlowSpeechController {
     lang: SpeechLangCode;
     preferredVoiceURI?: string;
     useOnlineAiVoice?: boolean;
+    readingMode?: SpeechReadingMode;
+    voicePersona?: SpeechVoicePersona;
+    singStyle?: SingMusicStyle;
+    bookAmbience?: BookAmbienceType;
   }): Promise<void> {
     this.stop();
+    const targetMode: SpeechReadingMode = options.readingMode || 'standard';
+    const maxChunkLen = targetMode === 'audiobook' ? 240 : targetMode === 'sing' ? 120 : 165;
     const validItems = (options.chunkItems || []).filter((item) => item.text.trim().length > 0);
     const chunks =
       validItems.length > 0
-        ? validItems.map((item) => item.text.trim())
-        : splitTextForSpeech(options.text);
+        ? validItems.map((item) => prepareIndicTextForSpeech(item.text.trim()))
+        : splitTextForSpeech(options.text, maxChunkLen);
     if (chunks.length === 0) {
       this.emit('', '', 'No readable text found on this page.');
       return;
@@ -1139,6 +1307,10 @@ export class DocFlowSpeechController {
     this.selectedLang = options.lang;
     this.preferredVoiceURI = options.preferredVoiceURI || '';
     this.useOnlineAiVoice = options.useOnlineAiVoice !== false;
+    this.readingMode = targetMode;
+    this.voicePersona = options.voicePersona || 'Kore';
+    this.singStyle = options.singStyle || 'classical';
+    this.bookAmbience = options.bookAmbience || 'off';
     this.cloudTtsFailed = false;
     this.geminiTtsFailed = false;
     this.geminiPrefetchCache.clear();
@@ -1146,11 +1318,27 @@ export class DocFlowSpeechController {
     this.voices = await loadSpeechVoices(600);
     this.status = 'speaking';
     this.sessionId += 1;
+    this.syncStudioAccompaniment();
     void this.speakCurrentChunk(this.sessionId);
+  }
+
+  private syncStudioAccompaniment(): void {
+    if (this.status === 'speaking') {
+      this.studio.startAccompaniment({
+        mode: this.readingMode,
+        singStyle: this.singStyle,
+        ambience: this.bookAmbience,
+      });
+    } else if (this.status === 'paused') {
+      this.studio.setPaused(true);
+    } else {
+      this.studio.stopAccompaniment();
+    }
   }
 
   public setUseOnlineAiVoice(enabled: boolean): void {
     this.useOnlineAiVoice = enabled;
+    this.geminiPrefetchCache.clear();
     if (this.status === 'speaking' && this.chunks.length > 0) {
       this.cancelActiveUtterance();
       this.sessionId += 1;
@@ -1158,8 +1346,50 @@ export class DocFlowSpeechController {
     }
   }
 
+  public setReadingMode(mode: SpeechReadingMode): void {
+    if (this.readingMode === mode) return;
+    this.readingMode = mode;
+    this.geminiPrefetchCache.clear();
+    this.syncStudioAccompaniment();
+    if (this.status === 'speaking' && this.chunks.length > 0) {
+      this.cancelActiveUtterance();
+      this.sessionId += 1;
+      void this.speakCurrentChunk(this.sessionId);
+    }
+  }
+
+  public setVoicePersona(persona: SpeechVoicePersona): void {
+    if (this.voicePersona === persona) return;
+    this.voicePersona = persona;
+    this.geminiPrefetchCache.clear();
+    if (this.status === 'speaking' && this.chunks.length > 0) {
+      this.cancelActiveUtterance();
+      this.sessionId += 1;
+      void this.speakCurrentChunk(this.sessionId);
+    }
+  }
+
+  public setSingStyle(style: SingMusicStyle): void {
+    if (this.singStyle === style) return;
+    this.singStyle = style;
+    this.geminiPrefetchCache.clear();
+    this.syncStudioAccompaniment();
+    if (this.status === 'speaking' && this.readingMode === 'sing' && this.chunks.length > 0) {
+      this.cancelActiveUtterance();
+      this.sessionId += 1;
+      void this.speakCurrentChunk(this.sessionId);
+    }
+  }
+
+  public setBookAmbience(ambience: BookAmbienceType): void {
+    this.bookAmbience = ambience;
+    this.syncStudioAccompaniment();
+  }
+
   private applyAudioRate(audio: HTMLAudioElement, baseRate = this.activeAudioBaseRate): void {
-    const relRate = Math.max(0.5, Math.min(2.0, this.rate / Math.max(0.5, baseRate)));
+    const modeRateMult =
+      this.readingMode === 'sing' ? 0.94 : this.readingMode === 'audiobook' ? 0.97 : 1.0;
+    const relRate = Math.max(0.5, Math.min(2.0, (this.rate * modeRateMult) / Math.max(0.5, baseRate)));
     try {
       const pitchAudio = audio as HTMLAudioElement & {
         preservesPitch?: boolean;
@@ -1204,6 +1434,11 @@ export class DocFlowSpeechController {
   public pause(): void {
     if (this.status !== 'speaking') return;
     this.status = 'paused';
+    this.studio.setPaused(true);
+    if (this.cadenceTimer !== null) {
+      clearTimeout(this.cadenceTimer);
+      this.cadenceTimer = null;
+    }
     if (this.activeAudio && !this.activeAudio.ended) {
       try {
         this.activeAudio.pause();
@@ -1221,6 +1456,7 @@ export class DocFlowSpeechController {
   public resume(): void {
     if (this.status !== 'paused' || this.chunks.length === 0) return;
     this.status = 'speaking';
+    this.syncStudioAccompaniment();
     if (this.activeAudio && this.activeAudio.paused && !this.activeAudio.ended) {
       this.applyAudioRate(this.activeAudio, this.activeAudioBaseRate);
       this.emit(this.resolveChunkLang(this.chunks[this.chunkIndex] || ''), '', '');
@@ -1247,6 +1483,11 @@ export class DocFlowSpeechController {
     this.chunkItems = [];
     this.chunkIndex = 0;
     this.geminiPrefetchCache.clear();
+    if (this.cadenceTimer !== null) {
+      clearTimeout(this.cadenceTimer);
+      this.cadenceTimer = null;
+    }
+    this.studio.stopAccompaniment();
     this.cancelActiveUtterance();
     this.emit('', '', '');
   }
@@ -1280,6 +1521,10 @@ export class DocFlowSpeechController {
 
   private cancelActiveUtterance(): void {
     this.stopWordSync();
+    if (this.cadenceTimer !== null) {
+      clearTimeout(this.cadenceTimer);
+      this.cadenceTimer = null;
+    }
     this.cleanupActiveAudio();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -1383,6 +1628,7 @@ export class DocFlowSpeechController {
         }, 60);
       };
       audio.src = url;
+      this.studio.attachVoiceMastering(audio, url, this.readingMode);
       this.applyAudioRate(audio, baseRate);
 
       const playPromise = audio.play();
@@ -1399,19 +1645,22 @@ export class DocFlowSpeechController {
   }
 
   /**
-   * Tier 0 (Online AI): Gemini 3.8 Flash Lite TTS via /api/ai/tts with next-chunk prefetching
-   * for natural, fluent pronunciation across ALL Indian & World languages when online.
+   * Tier 0 (Online AI): Gemini 3.8 Flash / Flash-Lite TTS via /api/ai/tts with next-chunk prefetching
+   * for natural narration, Audible-style Audiobook storytelling, and melodic Sing Aloud across all languages.
    */
   private getOrFetchGeminiTtsBlob(chunk: string, targetLang: string): Promise<Blob | null> {
-    const key = `${targetLang}::${chunk}`;
+    const cleanSpeech = prepareIndicTextForSpeech(chunk);
+    const key = `${targetLang}::${this.readingMode}::${this.voicePersona}::${this.singStyle}::${cleanSpeech}`;
     const existing = this.geminiPrefetchCache.get(key);
     if (existing) return existing;
     const langLabel = getLangDisplayName(targetLang);
     const promise = callOnlineGeminiTts({
-      text: chunk,
+      text: cleanSpeech,
       lang: targetLang,
       langLabel,
-      voiceName: 'Kore',
+      voiceName: this.voicePersona,
+      mode: this.readingMode,
+      singStyle: this.singStyle,
     });
     if (this.geminiPrefetchCache.size >= 4) {
       const oldest = this.geminiPrefetchCache.keys().next().value;
@@ -1424,7 +1673,13 @@ export class DocFlowSpeechController {
   private async tryOnlineGeminiAiSpeech(chunk: string, targetLang: string, sid: number): Promise<boolean> {
     if (this.geminiTtsFailed) return false;
     const langName = getLangDisplayName(targetLang);
-    this.emit(targetLang, `${langName} AI Voice (Online)`, '');
+    const modeTag =
+      this.readingMode === 'audiobook'
+        ? `Audiobook · ${this.voicePersona}`
+        : this.readingMode === 'sing'
+          ? `Sing Aloud · ${this.voicePersona}`
+          : `${langName} AI Voice`;
+    this.emit(targetLang, modeTag, '');
     const wavBlob = await this.getOrFetchGeminiTtsBlob(chunk, targetLang);
     if (sid !== this.sessionId || this.status !== 'speaking') return false;
     if (!wavBlob) {
@@ -1453,7 +1708,7 @@ export class DocFlowSpeechController {
   private async tryCloudNeuralAudio(chunk: string, targetLang: string, sid: number): Promise<boolean> {
     if (this.cloudTtsFailed) return false;
     const cloudCode = getCloudTtsLangCode(targetLang);
-    const q = encodeURIComponent(chunk);
+    const q = encodeURIComponent(prepareIndicTextForSpeech(chunk));
     const endpoints = [
       `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(cloudCode)}&q=${q}`,
       `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(cloudCode)}&q=${q}`,
@@ -1471,14 +1726,44 @@ export class DocFlowSpeechController {
   }
 
   /**
+   * Computes melodic pitch contour for Offline Sing Aloud mode across pentatonic / Raga Bhupali intervals.
+   */
+  private getOfflineSingPitchMultiplier(): number {
+    const contour =
+      this.singStyle === 'classical'
+        ? [0.96, 1.06, 1.15, 1.24, 1.18, 1.08, 1.0, 0.94]
+        : this.singStyle === 'lullaby'
+          ? [0.94, 1.02, 1.09, 1.04, 0.98, 0.92]
+          : this.singStyle === 'rhythmic'
+            ? [1.0, 1.12, 1.06, 1.2, 1.1, 0.98]
+            : [0.98, 1.08, 1.16, 1.12, 1.22, 1.06, 0.96];
+    return contour[this.chunkIndex % contour.length];
+  }
+
+  /**
    * Tier 4: Synthesizes real WAV speech 100% offline using bundled WASM eSpeak-NG
-   * (/tts/espeak-ng.js + /tts/espeak-ng.wasm) and plays via HTML5 <audio>.
+   * (/tts/espeak-ng.js + /tts/espeak-ng.wasm) and plays via HTML5 <audio> with Studio mastering.
    */
   private async tryOfflineWasmSpeech(chunk: string, targetLang: string, sid: number): Promise<boolean> {
     const langName = getLangDisplayName(targetLang);
-    this.emit(targetLang, `Offline ${langName} Voice`, '');
+    const modeLabel =
+      this.readingMode === 'audiobook'
+        ? `Offline Audiobook · ${langName}`
+        : this.readingMode === 'sing'
+          ? `Offline Sing Aloud · ${langName}`
+          : `Offline ${langName} Voice`;
+    this.emit(targetLang, modeLabel, '');
     try {
-      const wavBlob = await synthesizeOfflineWav(chunk, targetLang);
+      const espeakOpts =
+        this.readingMode === 'sing'
+          ? {
+              speedWpm: 126,
+              pitch: Math.round(48 * this.getOfflineSingPitchMultiplier()),
+            }
+          : this.readingMode === 'audiobook'
+            ? { speedWpm: 136, pitch: 44 }
+            : { speedWpm: 150, pitch: 50 };
+      const wavBlob = await synthesizeOfflineWav(chunk, targetLang, espeakOpts);
       if (sid !== this.sessionId || this.status !== 'speaking') return false;
       const objectUrl = URL.createObjectURL(wavBlob);
       return await this.playAudioElement(objectUrl, sid, {
@@ -1491,16 +1776,49 @@ export class DocFlowSpeechController {
     }
   }
 
+  private scheduleNextChunk(sid: number, finishedChunk: string): void {
+    if (sid !== this.sessionId || this.status !== 'speaking') return;
+    this.chunkIndex += 1;
+    if (this.chunkIndex >= this.chunks.length) {
+      this.status = 'idle';
+      this.studio.stopAccompaniment();
+      this.emit('', '', '');
+      this.onComplete?.();
+      return;
+    }
+
+    // Add natural Audible-style breathing cadence between sentences in Audiobook / Sing mode
+    const pauseMs =
+      this.readingMode === 'audiobook'
+        ? /[.!?।॥。！？؟]$/.test(finishedChunk.trim())
+          ? 280
+          : 150
+        : this.readingMode === 'sing'
+          ? 190
+          : 0;
+
+    if (pauseMs > 0) {
+      this.cadenceTimer = setTimeout(() => {
+        this.cadenceTimer = null;
+        void this.speakCurrentChunk(sid);
+      }, pauseMs);
+    } else {
+      void this.speakCurrentChunk(sid);
+    }
+  }
+
   private async speakCurrentChunk(sid: number): Promise<void> {
     if (sid !== this.sessionId || this.status !== 'speaking') return;
     if (this.chunkIndex >= this.chunks.length) {
       this.status = 'idle';
+      this.studio.stopAccompaniment();
       this.emit('', '', '');
+      this.onComplete?.();
       return;
     }
 
     this.activeWordIndex = 0;
-    const chunk = this.chunks[this.chunkIndex];
+    const chunk = prepareIndicTextForSpeech(this.chunks[this.chunkIndex]);
     const targetLang = this.resolveChunkLang(chunk);
     const langName = getLangDisplayName(targetLang);
     if (this.voices.length === 0) {
@@ -1518,20 +1836,24 @@ export class DocFlowSpeechController {
       const aiOk = await this.tryOnlineGeminiAiSpeech(chunk, targetLang, sid);
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (aiOk) {
-        this.chunkIndex += 1;
-        void this.speakCurrentChunk(sid);
+        this.scheduleNextChunk(sid, chunk);
         return;
       }
     }
 
     // Tier 1: Browser native SpeechSynthesis voice (Edge Natural / Google / OS voice)
     if (browserVoiceUsable && matchedVoice && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.emit(targetLang, matchedVoice.name, '');
+      const modePrefix =
+        this.readingMode === 'audiobook'
+          ? 'Audiobook · '
+          : this.readingMode === 'sing'
+            ? 'Sing Aloud · '
+            : '';
+      this.emit(targetLang, `${modePrefix}${matchedVoice.name}`, '');
       const ok = await this.speakViaBrowserSpeechSynthesis(chunk, targetLang, matchedVoice, sid);
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (ok) {
-        this.chunkIndex += 1;
-        void this.speakCurrentChunk(sid);
+        this.scheduleNextChunk(sid, chunk);
         return;
       }
     }
@@ -1542,8 +1864,7 @@ export class DocFlowSpeechController {
       const ok = await this.tryCloudNeuralAudio(chunk, targetLang, sid);
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (ok) {
-        this.chunkIndex += 1;
-        void this.speakCurrentChunk(sid);
+        this.scheduleNextChunk(sid, chunk);
         return;
       }
     }
@@ -1552,19 +1873,30 @@ export class DocFlowSpeechController {
     const shortLang = targetLang.toLowerCase().split(/[-_]/)[0];
     if (native?.speakText && !this.unavailableNativeLangs.has(shortLang)) {
       this.usingNativeTts = true;
-      this.emit(targetLang, `System ${langName} Voice`, '');
+      const modePrefix =
+        this.readingMode === 'audiobook'
+          ? 'Audiobook · '
+          : this.readingMode === 'sing'
+            ? 'Sing Aloud · '
+            : '';
+      this.emit(targetLang, `${modePrefix}System ${langName} Voice`, '');
       this.startRateCalibratedWordSync(sid, chunk);
+      const nativeRate =
+        this.readingMode === 'sing'
+          ? Math.max(0.55, this.rate * 0.88)
+          : this.readingMode === 'audiobook'
+            ? Math.max(0.55, this.rate * 0.94)
+            : this.rate;
       const res = await native.speakText({
         text: chunk,
         lang: targetLang,
-        rate: this.rate,
+        rate: nativeRate,
       });
       this.stopWordSync();
       this.usingNativeTts = false;
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (res.ok) {
-        this.chunkIndex += 1;
-        void this.speakCurrentChunk(sid);
+        this.scheduleNextChunk(sid, chunk);
         return;
       }
       this.unavailableNativeLangs.add(shortLang);
@@ -1574,8 +1906,7 @@ export class DocFlowSpeechController {
     const wasmOk = await this.tryOfflineWasmSpeech(chunk, targetLang, sid);
     if (sid !== this.sessionId || this.status !== 'speaking') return;
     if (wasmOk) {
-      this.chunkIndex += 1;
-      void this.speakCurrentChunk(sid);
+      this.scheduleNextChunk(sid, chunk);
       return;
     }
 
@@ -1585,13 +1916,13 @@ export class DocFlowSpeechController {
       const ok = await this.speakViaBrowserSpeechSynthesis(chunk, targetLang, null, sid);
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (ok) {
-        this.chunkIndex += 1;
-        void this.speakCurrentChunk(sid);
+        this.scheduleNextChunk(sid, chunk);
         return;
       }
     }
 
     this.status = 'idle';
+    this.studio.stopAccompaniment();
     this.emit(
       targetLang,
       '',
@@ -1610,13 +1941,21 @@ export class DocFlowSpeechController {
         resolve(false);
         return;
       }
-      const utter = new SpeechSynthesisUtterance(chunk);
+      const utter = new SpeechSynthesisUtterance(prepareIndicTextForSpeech(chunk));
       utter.lang = matchedVoice?.lang || targetLang;
       if (matchedVoice) {
         utter.voice = matchedVoice;
       }
-      utter.rate = this.rate;
-      utter.pitch = 1.0;
+      if (this.readingMode === 'sing') {
+        utter.rate = Math.max(0.55, Math.min(1.6, this.rate * 0.88));
+        utter.pitch = Math.max(0.75, Math.min(1.45, this.getOfflineSingPitchMultiplier()));
+      } else if (this.readingMode === 'audiobook') {
+        utter.rate = Math.max(0.55, Math.min(1.85, this.rate * 0.94));
+        utter.pitch = 0.95;
+      } else {
+        utter.rate = this.rate;
+        utter.pitch = 1.0;
+      }
 
       const estimatedMs = Math.max(12_000, Math.round((chunk.length * 140) / Math.max(0.5, this.rate)));
       let settled = false;

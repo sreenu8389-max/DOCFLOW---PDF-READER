@@ -18,8 +18,10 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  Heart,
   HelpCircle,
   Image as ImageIcon,
+  Laptop,
   Layers,
   LayoutGrid,
   Link2,
@@ -75,6 +77,7 @@ interface LibraryWorkspaceProps {
   onOpenPdfToImage: () => void;
   onNavigateSection: (section: WorkspaceSection) => void;
   onNavigateLegal: (target: LegalPageKind) => void;
+  onOpenDonate?: () => void;
 }
 
 const MY_PDFS_STORAGE_KEY = 'docflow_mypdfs_folder_name';
@@ -253,6 +256,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
   onOpenPdfToImage,
   onNavigateSection,
   onNavigateLegal,
+  onOpenDonate,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'starred' | 'offline' | string>('all');
   const [dragActive, setDragActive] = useState(false);
@@ -1559,9 +1563,19 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               }}
               className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
             >
-              <Download className="w-3.5 h-3.5 text-blue-600 dark:text-[#60a5fa]" />
-              Downloads
+              <Laptop className="w-3.5 h-3.5 text-blue-600 dark:text-[#60a5fa]" />
+              Desktop &amp; Mobile Apps
             </a>
+            {onOpenDonate && (
+              <button
+                type="button"
+                onClick={onOpenDonate}
+                className="inline-flex items-center gap-1.5 text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 font-semibold transition-colors"
+              >
+                <Heart className="w-3.5 h-3.5" />
+                Support / Donate
+              </button>
+            )}
             <a
               href="/support"
               onClick={(e) => {

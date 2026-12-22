@@ -5,10 +5,11 @@ import {
   BookOpen,
   Camera,
   CloudUpload,
-  Download,
   ExternalLink,
   FileCheck2,
   FolderOpen,
+  Heart,
+  Laptop,
   Layers,
   LayoutGrid,
   LogOut,
@@ -75,7 +76,6 @@ import type {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LibraryWorkspace } from './components/LibraryWorkspace';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { DownloadReaderButton } from './components/DownloadReaderButton';
 import { GoogleDriveLogo, GoogleSignInButton } from './components/GoogleSignInButton';
 import { ConfirmActionModal, type ConfirmModalRequest } from './components/ConfirmActionModal';
 import { DriveConnectModal } from './components/DriveConnectModal';
@@ -96,6 +96,14 @@ import {
   BackgroundTaskHeaderButton,
 } from './components/BackgroundTaskDock';
 import { registerTaskNavigator } from './lib/backgroundTasks';
+import {
+  hasDonationPromptShownInSession,
+  isDonationAutoPromptMuted,
+  markDonationPromptShownInSession,
+  notifyDonationTaskCompleted,
+  subscribeDonationTaskCompleted,
+  type DonationPromptReason,
+} from './lib/donations';
 
 const PdfViewerEditor = lazy(() =>
   import('./components/PdfViewerEditor').then((m) => ({ default: m.PdfViewerEditor })),
@@ -123,6 +131,9 @@ const AdminTrafficModal = lazy(() =>
 );
 const DownloadsPage = lazy(() =>
   import('./components/DownloadsPage').then((m) => ({ default: m.DownloadsPage })),
+);
+const SupportDonateModal = lazy(() =>
+  import('./components/SupportDonateModal').then((m) => ({ default: m.SupportDonateModal })),
 );
 
 const ToolFallback = () => (
@@ -260,6 +271,16 @@ function DocFlowShell() {
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showTrafficModal, setShowTrafficModal] = useState(false);
+  const [showDonateModal, setShowDonateModal] = useState(false);
+  const [donatePromptReason, setDonatePromptReason] = useState<DonationPromptReason>('manual');
+  const [donateTaskLabel, setDonateTaskLabel] = useState<string | null>(null);
+  const showDonateModalRef = useRef(false);
+  const otherModalOpenRef = useRef(false);
+  const openManualDonateModal = useCallback(() => {
+    setDonatePromptReason('manual');
+    setDonateTaskLabel(null);
+    setShowDonateModal(true);
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     try {
@@ -326,6 +347,103 @@ function DocFlowShell() {
     registerTaskNavigator(navigateSection);
     return () => registerTaskNavigator(null);
   }, [navigateSection]);
+
+  useEffect(() => {
+    showDonateModalRef.current = showDonateModal;
+  }, [showDonateModal]);
+
+  useEffect(() => {
+    otherModalOpenRef.current = Boolean(
+      showSyncModal || showTrafficModal || showDriveConnectModal || pendingConfirm,
+    );
+  }, [showSyncModal, showTrafficModal, showDriveConnectModal, pendingConfirm]);
+
+  // Auto-popup donation request after successful task completion (once per session, respects mute/donated)
+  useEffect(() => {
+    if (isAirGapDesktop) return;
+    let timerId: number | null = null;
+    const unsubscribe = subscribeDonationTaskCompleted((label) => {
+      if (
+        showDonateModalRef.current ||
+        otherModalOpenRef.current ||
+        isDonationAutoPromptMuted() ||
+        hasDonationPromptShownInSession('task')
+      ) {
+        return;
+      }
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (
+          showDonateModalRef.current ||
+          otherModalOpenRef.current ||
+          isDonationAutoPromptMuted() ||
+          hasDonationPromptShownInSession('task')
+        ) {
+          return;
+        }
+        markDonationPromptShownInSession('task');
+        setDonatePromptReason('task-complete');
+        setDonateTaskLabel(label || null);
+        setShowDonateModal(true);
+      }, 900);
+    });
+    return () => {
+      unsubscribe();
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isAirGapDesktop]);
+
+  // Auto-popup donation request on exit intent (cursor moving upward toward tab/browser close X button)
+  useEffect(() => {
+    if (isAirGapDesktop || typeof document === 'undefined' || typeof window === 'undefined') return;
+    const mountedAt = Date.now();
+    let hasMovedInside = false;
+
+    const onPointerMove = (e: MouseEvent) => {
+      if (e.clientY > 40) {
+        hasMovedInside = true;
+      }
+    };
+
+    const triggerExitIntent = (clientY: number) => {
+      if (!hasMovedInside) return;
+      if (Date.now() - mountedAt < 3000) return;
+      if (clientY > 16) return;
+      if (
+        showDonateModalRef.current ||
+        otherModalOpenRef.current ||
+        isDonationAutoPromptMuted() ||
+        hasDonationPromptShownInSession('exit')
+      ) {
+        return;
+      }
+      markDonationPromptShownInSession('exit');
+      setDonatePromptReason('exit-intent');
+      setDonateTaskLabel(null);
+      setShowDonateModal(true);
+    };
+
+    const onMouseLeave = (e: MouseEvent) => {
+      triggerExitIntent(e.clientY);
+    };
+
+    const onMouseOut = (e: MouseEvent) => {
+      const related = e.relatedTarget || (e as MouseEvent & { toElement?: EventTarget | null }).toElement;
+      if (!related) {
+        triggerExitIntent(e.clientY);
+      }
+    };
+
+    window.addEventListener('mousemove', onPointerMove, { passive: true });
+    document.addEventListener('mouseleave', onMouseLeave);
+    window.addEventListener('mouseout', onMouseOut);
+    return () => {
+      window.removeEventListener('mousemove', onPointerMove);
+      document.removeEventListener('mouseleave', onMouseLeave);
+      window.removeEventListener('mouseout', onMouseOut);
+    };
+  }, [isAirGapDesktop]);
 
   const enterReaderMode = useCallback(() => {
     setLegalPage(null);
@@ -1815,6 +1933,7 @@ function DocFlowShell() {
     const token = getDriveAccessToken();
     if (!token || !isOnline) {
       showToast(`Saved "${updated.title}" locally`);
+      notifyDonationTaskCompleted(`Saving "${updated.title}"`);
       return;
     }
 
@@ -1827,6 +1946,7 @@ function DocFlowShell() {
       });
       if (!confirmed) {
         showToast('Saved locally on this device (Google Drive file unchanged)');
+        notifyDonationTaskCompleted(`Saving "${updated.title}"`);
         return;
       }
 
@@ -1845,6 +1965,7 @@ function DocFlowShell() {
         }
         await refreshLocalLibrary();
         showToast(`Updated "${synced.title}.pdf" in Google Drive`);
+        notifyDonationTaskCompleted(`Saving "${synced.title}"`);
       } catch (err) {
         handleDriveError(err, 'Failed to update PDF in Google Drive');
       } finally {
@@ -1858,6 +1979,7 @@ function DocFlowShell() {
         setActiveDoc(synced);
         await refreshLocalLibrary();
         showToast(`Saved "${synced.title}.pdf" to Google Drive`);
+        notifyDonationTaskCompleted(`Saving "${synced.title}"`);
       } catch (err) {
         handleDriveError(err, 'Failed to upload PDF to Google Drive');
       } finally {
@@ -1879,6 +2001,7 @@ function DocFlowShell() {
     await idbPutDocument(updated);
     if (driveConnected) setHasPendingMetadataSync(true);
     await refreshLocalLibrary();
+    notifyDonationTaskCompleted('OCR text extraction');
   };
 
   const handleRemoveDevice = async (deviceId: string) => {
@@ -1993,7 +2116,7 @@ function DocFlowShell() {
       : 'https://123pdfworld.com/';
 
     return (
-      <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-900">
+      <div className="h-dvh w-full max-w-full overflow-hidden flex flex-col bg-slate-100 text-slate-900">
         <input
           ref={globalOpenInputRef}
           type="file"
@@ -2019,9 +2142,9 @@ function DocFlowShell() {
                   ? 'hidden'
                   : 'hidden md:flex'
                 : 'flex'
-          } h-14 bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-3 shrink-0 z-30`}
+          } h-14 w-full max-w-full min-w-0 overflow-x-auto bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -2068,11 +2191,6 @@ function DocFlowShell() {
               <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
               <span className="hidden sm:inline">Open PDF</span>
             </button>
-
-            <DownloadReaderButton
-              variant="header"
-              onOpenDownloadsPage={() => navigateSection('downloads')}
-            />
 
             {!isAirGapDesktop && (
               <button
@@ -2375,13 +2493,26 @@ function DocFlowShell() {
           onContinue={(forceChooser) => void executeGoogleDriveSignIn(Boolean(forceChooser))}
           onClose={() => setShowDriveConnectModal(false)}
         />
+
+        {showDonateModal && !isAirGapDesktop && (
+          <Suspense fallback={null}>
+            <SupportDonateModal
+              open={showDonateModal}
+              onClose={() => setShowDonateModal(false)}
+              defaultEmail={user?.email || null}
+              defaultName={user?.displayName || null}
+              promptReason={donatePromptReason}
+              taskLabel={donateTaskLabel}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }
 
   return (
     <div
-      className="h-screen w-screen overflow-hidden flex flex-col bg-[#f8fafc] text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] relative"
+      className="h-dvh w-full max-w-full overflow-hidden flex flex-col bg-[#f8fafc] text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] relative"
       onDragEnter={(e) => {
         if (section === 'library') return;
         if (e.dataTransfer?.types?.includes('Files')) {
@@ -2444,15 +2575,15 @@ function DocFlowShell() {
       <header
         className={`${
           section === 'viewer' && isReadingAloudActive ? 'hidden' : 'flex'
-        } h-[72px] bg-white/88 dark:bg-[#0b1120]/85 backdrop-blur-xl border-b border-slate-200/90 dark:border-white/[0.08] px-4 sm:px-6 lg:px-8 items-center justify-between gap-3 shrink-0 z-30`}
+        } h-[64px] sm:h-[72px] w-full max-w-full min-w-0 bg-white/88 dark:bg-[#0b1120]/85 backdrop-blur-xl border-b border-slate-200/90 dark:border-white/[0.08] px-2.5 sm:px-5 lg:px-6 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
       >
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0">
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] dark:hover:border-white/[0.08] transition-colors"
+            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] dark:hover:border-white/[0.08] transition-colors shrink-0"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -2469,9 +2600,10 @@ function DocFlowShell() {
           </button>
         </div>
 
+        {/* Center Nav: shown on tablet (when sidebar is hidden) and ultra-wide screens (2xl+) so standard laptops never overflow horizontally */}
         <nav
           aria-label="Primary PDF Tools"
-          className="hidden md:flex items-center gap-1.5 bg-slate-100/90 dark:bg-white/[0.03] p-1.5 rounded-[14px] border border-slate-200/80 dark:border-white/[0.08]"
+          className="hidden md:flex lg:hidden 2xl:flex items-center gap-1 min-w-0 overflow-x-auto bg-slate-100/90 dark:bg-white/[0.03] p-1 rounded-[14px] border border-slate-200/80 dark:border-white/[0.08]"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -2481,7 +2613,7 @@ function DocFlowShell() {
                 key={item.id}
                 type="button"
                 onClick={() => navigateSection(item.id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
                   active
                     ? item.activeClass
                     : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.04]'
@@ -2498,35 +2630,32 @@ function DocFlowShell() {
           })}
         </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto py-1">
           <BackgroundTaskHeaderButton
             onNavigateSection={navigateSection}
             onShowToast={showToast}
           />
           <LanguageSelector />
           <ThemeSelector />
+          {!isAirGapDesktop && (
+            <button
+              type="button"
+              onClick={openManualDonateModal}
+              title="Support 123PDFWORLD — Help keep every PDF tool free forever"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 dark:text-rose-200 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/30 rounded-[10px] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Heart className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+              <span className="hidden sm:inline">Donate</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={enterReaderMode}
             title="Switch to Standalone Offline PDF Reader mode (View, Highlight, Lock, eSign & Certificate Sign)"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-[10px] transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-[10px] transition-colors whitespace-nowrap shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-[#38bdf8]" />
             <span className="hidden xl:inline">Reader</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigateSection('downloads')}
-            title="Download Offline PDF Readers & Mobile App"
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-bold transition-all whitespace-nowrap shrink-0 border ${
-              section === 'downloads'
-                ? 'bg-blue-700 text-white border-blue-500 shadow-[0_0_20px_rgba(37,99,235,0.45)]'
-                : 'bg-gradient-to-br from-blue-600 to-blue-700 text-white border-white/20 hover:from-blue-500 hover:to-blue-700 shadow-[0_0_20px_rgba(37,99,235,0.35)]'
-            }`}
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">{t('nav.downloads')}</span>
-            <span className="sm:hidden">Apps</span>
           </button>
           {isOwner && !readerMode && (
             <button
@@ -2688,30 +2817,53 @@ function DocFlowShell() {
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
-                  title="Downloads"
-                  aria-label="Downloads"
+                  title="Desktop & Mobile Offline Apps"
+                  aria-label="Desktop & Mobile Offline Apps"
                   className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all ${
                     section === 'downloads'
                       ? 'bg-[#2563eb] border-[#3b82f6] text-white shadow-[0_4px_16px_rgba(37,99,235,0.4)]'
-                      : 'bg-gradient-to-br from-blue-600 to-blue-700 border-white/20 text-white hover:from-blue-500 hover:to-blue-700 shadow-[0_0_16px_rgba(37,99,235,0.35)]'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white hover:border-blue-300 dark:bg-white/[0.03] dark:border-white/[0.08] dark:text-slate-200 dark:hover:bg-white/[0.08]'
                   }`}
                 >
-                  <Download className="w-4 h-4 shrink-0" />
+                  <Laptop className="w-4 h-4 shrink-0" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
-                  title="Open Downloads page"
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-white border transition-all whitespace-nowrap ${
+                  title="Get Windows, Linux & Android Offline Reader Apps"
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap ${
                     section === 'downloads'
-                      ? 'bg-blue-700 border-blue-400 shadow-[0_0_20px_rgba(37,99,235,0.45)]'
-                      : 'bg-gradient-to-br from-blue-600 to-blue-700 border-white/20 hover:from-blue-500 hover:to-blue-700 shadow-[0_0_18px_rgba(37,99,235,0.32)]'
+                      ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400 hover:bg-white dark:bg-white/[0.04] dark:text-slate-200 dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08]'
                   }`}
                 >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>Downloads</span>
+                  <Laptop className={`w-4 h-4 shrink-0 ${section === 'downloads' ? 'text-white' : 'text-blue-600 dark:text-[#38bdf8]'}`} />
+                  <span>Desktop &amp; Mobile Apps</span>
                 </button>
+              )}
+              {!isAirGapDesktop && (
+                sidebarCollapsed ? (
+                  <button
+                    type="button"
+                    onClick={openManualDonateModal}
+                    title="Support / Donate to keep 123PDFWORLD free"
+                    aria-label="Support / Donate"
+                    className="w-12 h-12 rounded-xl border border-rose-200 bg-rose-50/70 text-rose-600 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-300 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20 flex items-center justify-center transition-colors"
+                  >
+                    <Heart className="w-4 h-4 shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={openManualDonateModal}
+                    title="Voluntary support to keep 123PDFWORLD free forever"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50/70 text-rose-700 hover:border-rose-300 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20 transition-all whitespace-nowrap"
+                  >
+                    <Heart className="w-4 h-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                    <span>Support / Donate</span>
+                  </button>
+                )
               )}
               <button
                 type="button"
@@ -2866,7 +3018,7 @@ function DocFlowShell() {
           )}
 
           {/* Keep-alive workspace panels: once visited, switching tabs preserves state & running background tasks */}
-          <div className={section === 'library' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+          <div className={section === 'library' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
             <LibraryWorkspace
               documents={documents}
               folders={folders}
@@ -2904,11 +3056,12 @@ function DocFlowShell() {
                 navigateSection(next);
               }}
               onNavigateLegal={navigateLegal}
+              onOpenDonate={!isAirGapDesktop ? openManualDonateModal : undefined}
             />
           </div>
 
           {visitedSections.viewer && (
-            <div className={section === 'viewer' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+            <div className={section === 'viewer' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
                 <PdfViewerEditor
                   docItem={activeDoc}
@@ -2929,7 +3082,7 @@ function DocFlowShell() {
           )}
 
           {visitedSections.scanner && (
-            <div className={section === 'scanner' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+            <div className={section === 'scanner' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
                 <PhotoScanner
                   initialFiles={pendingScanFiles}
@@ -2940,6 +3093,7 @@ function DocFlowShell() {
                     setActiveBytes(bytes);
                     setActiveAnnotations([]);
                     navigateSection('viewer');
+                    notifyDonationTaskCompleted(`Scanning "${created.title}"`);
                   }}
                   userEmail={user?.email || null}
                   googleConnected={driveConnected}
@@ -2951,7 +3105,7 @@ function DocFlowShell() {
           )}
 
           {visitedSections.organizer && (
-            <div className={section === 'organizer' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+            <div className={section === 'organizer' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
                 <PdfOrganizer
                   documents={documents}
@@ -2963,6 +3117,7 @@ function DocFlowShell() {
                     setActiveDoc(created);
                     setActiveBytes(bytes);
                     setActiveAnnotations([]);
+                    notifyDonationTaskCompleted(`Creating "${created.title}"`);
                   }}
                   onUpdateExistingPdf={handleUpdateExistingPdfBytes}
                 />
@@ -2971,7 +3126,7 @@ function DocFlowShell() {
           )}
 
           {visitedSections.tools && (
-            <div className={section === 'tools' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+            <div className={section === 'tools' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
                 <PdfToolsSuite
                   documents={documents}
@@ -2983,6 +3138,7 @@ function DocFlowShell() {
                     setActiveDoc(created);
                     setActiveBytes(bytes);
                     setActiveAnnotations([]);
+                    notifyDonationTaskCompleted(`Saving "${created.title}"`);
                   }}
                 />
               </Suspense>
@@ -2990,7 +3146,7 @@ function DocFlowShell() {
           )}
 
           {visitedSections['ai-studio'] && (
-            <div className={section === 'ai-studio' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+            <div className={section === 'ai-studio' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
                 <AiStudio
                   documents={documents}
@@ -3010,7 +3166,7 @@ function DocFlowShell() {
           )}
 
           {section === 'downloads' && (
-            <div className="flex-1 flex flex-col min-h-0">
+            <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full">
               <Suspense fallback={<ToolFallback />}>
                 <DownloadsPage
                   isOwner={isOwner}
@@ -3131,6 +3287,19 @@ function DocFlowShell() {
             open={showTrafficModal}
             onClose={() => setShowTrafficModal(false)}
             accountEmail={user?.email || null}
+          />
+        </Suspense>
+      )}
+
+      {showDonateModal && !isAirGapDesktop && (
+        <Suspense fallback={null}>
+          <SupportDonateModal
+            open={showDonateModal}
+            onClose={() => setShowDonateModal(false)}
+            defaultEmail={user?.email || null}
+            defaultName={user?.displayName || null}
+            promptReason={donatePromptReason}
+            taskLabel={donateTaskLabel}
           />
         </Suspense>
       )}

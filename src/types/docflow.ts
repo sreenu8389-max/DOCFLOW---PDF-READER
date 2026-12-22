@@ -111,6 +111,7 @@ export interface DetectedImageRegion {
   width: number; // 0..1 width
   height: number; // 0..1 height
   bgHex: string; // sampled surrounding background color for seamless replace/delete
+  kind?: 'image' | 'signature'; // distinguishes handwritten/vector signatures while sharing all image features
 }
 
 export interface DocFlowFolder {

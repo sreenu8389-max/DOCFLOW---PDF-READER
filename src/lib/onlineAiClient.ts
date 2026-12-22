@@ -220,6 +220,8 @@ export async function callOnlineGeminiTts(params: {
   lang: string;
   langLabel: string;
   voiceName?: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  mode?: 'standard' | 'audiobook' | 'sing';
+  singStyle?: 'folk' | 'classical' | 'rhythmic' | 'lullaby';
   signal?: AbortSignal;
 }): Promise<Blob | null> {
   if (isOfflineOrNativeReader() || aiTtsReachable === false) return null;
@@ -235,6 +237,8 @@ export async function callOnlineGeminiTts(params: {
         lang: params.lang,
         langLabel: params.langLabel,
         voiceName: params.voiceName || 'Kore',
+        mode: params.mode || 'standard',
+        singStyle: params.singStyle || 'folk',
       }),
       signal: params.signal,
     });

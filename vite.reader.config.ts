@@ -26,7 +26,7 @@ export default defineConfig(() => {
     'src/lib/analytics.ts':
       'export function getGaMeasurementId() { return null; }\nexport function initGoogleAnalytics() { return false; }\nexport function trackAnalyticsPageView() {}\nexport function trackAnalyticsEvent() {}\n',
     'src/lib/siteTraffic.ts':
-      'export const SITE_ADMIN_EMAIL = "";\nexport function recordSiteTrafficHit() {}\nexport function isVerifiedFirebaseAdmin() { return false; }\nexport async function fetchAdminSiteTraffic() { throw new Error("OFFLINE"); }\n',
+      'export const SITE_ADMIN_EMAIL = "";\nexport const OperationType = { CREATE: "create", UPDATE: "update", DELETE: "delete", LIST: "list", GET: "get", WRITE: "write" };\nexport function handleFirestoreError(err) { throw err; }\nexport function recordSiteTrafficHit() {}\nexport function isVerifiedFirebaseAdmin() { return false; }\nexport async function fetchAdminSiteTraffic() { throw new Error("OFFLINE"); }\n',
     'src/components/AdminTrafficModal.tsx': 'export function AdminTrafficModal() { return null; }\n',
   };
 
