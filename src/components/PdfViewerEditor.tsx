@@ -5586,8 +5586,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     const hydrated = getHydratedAnnotations();
     const hasRotations = Object.values(pageRotations).some((deg) => ((deg % 360) + 360) % 360 !== 0);
     let result: Uint8Array = pdfBytes;
+    const activePwd = pdfPassword || undefined;
     if (hydrated.length > 0 || hasRotations) {
-      result = await flattenAnnotationsToPdf(result, hydrated, hasRotations ? pageRotations : undefined);
+      result = await flattenAnnotationsToPdf(
+        result,
+        hydrated,
+        hasRotations ? pageRotations : undefined,
+        activePwd,
+      );
     }
     if (pendingCertRequest && certPlacedPage !== null) {
       const requestWithPage: CertificateSigningRequest = {
@@ -5613,13 +5619,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               signedBytes,
               pin: meta.pin,
             }),
+          activePwd,
         );
       } else {
-        result = await signPdfWithCertificate(result, requestWithPage);
+        result = await signPdfWithCertificate(result, requestWithPage, undefined, undefined, activePwd);
       }
     }
     return result;
-  }, [pdfBytes, getHydratedAnnotations, pageRotations, pendingCertRequest, certPlacedPage]);
+  }, [pdfBytes, pdfPassword, getHydratedAnnotations, pageRotations, pendingCertRequest, certPlacedPage]);
 
   const handleSaveDraft = async () => {
     if (!docItem) return;
@@ -8613,6 +8620,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       <LockPdfModal
         open={showLockModal}
         docTitle={docItem.title}
+        existingPassword={pdfPassword || undefined}
         onClose={() => setShowLockModal(false)}
         getLatestPdfBytes={buildFinalPdfBytes}
         onLockedSave={async (lockedBytes) => {

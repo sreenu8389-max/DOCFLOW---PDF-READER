@@ -60,6 +60,12 @@ function getDb(): Promise<IDBPDatabase<DocFlowDB>> {
           db.createObjectStore('syncQueue', { keyPath: 'id' });
         }
       },
+      terminated() {
+        dbPromise = null;
+      },
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;
@@ -106,20 +112,35 @@ export async function idbDeleteDocument(id: string): Promise<void> {
 }
 
 export async function idbSavePdfBytes(docId: string, bytes: Uint8Array): Promise<void> {
+  if (!bytes || bytes.byteLength === 0) {
+    throw new Error('Cannot save an empty PDF document.');
+  }
   const db = await getDb();
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  await db.put('pdfs', {
-    docId,
-    bytes: copy.buffer,
-    updatedAtMs: Date.now(),
-  });
+  try {
+    await db.put('pdfs', {
+      docId,
+      bytes: copy.buffer,
+      updatedAtMs: Date.now(),
+    });
+  } catch (err) {
+    const name = (err as { name?: string })?.name || '';
+    if (name === 'QuotaExceededError' || /quota/i.test(String(err))) {
+      throw new Error(
+        'Browser storage is full. Delete unused documents from your Library or free up disk space and try again.',
+      );
+    }
+    throw err;
+  }
 }
 
 export async function idbGetPdfBytes(docId: string): Promise<Uint8Array | null> {
   const db = await getDb();
   const record = await db.get('pdfs', docId);
-  if (!record) return null;
+  if (!record || !(record.bytes instanceof ArrayBuffer) || record.bytes.byteLength === 0) {
+    return null;
+  }
   return new Uint8Array(record.bytes);
 }
 

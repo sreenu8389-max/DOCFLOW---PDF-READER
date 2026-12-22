@@ -50,6 +50,9 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
   const usbTokens = useUsbTokenAutoDetect(true);
   const nativeBridge = getDocFlowNative();
   const isNativeDesktop = Boolean(nativeBridge?.isNativeDesktop);
+  const isAirGapped = Boolean(
+    nativeBridge?.policy?.airGapMode || nativeBridge?.policy?.disableWebHandoff,
+  );
   const isNativeAndroid = nativeBridge?.platform === 'android';
   const isChromeExtension = nativeBridge?.platform === 'chrome-extension';
 
@@ -126,14 +129,16 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               <FolderOpen className="w-4 h-4" />
               {isNativeAndroid ? 'Open PDF from Phone' : 'Open PDF from Computer'}
             </button>
-            <button
-              type="button"
-              onClick={onSwitchToFullStudio}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold"
-            >
-              <ExternalLink className="w-4 h-4 text-emerald-600" />
-              Open Online 123pdfworld.com Studio
-            </button>
+            {!isAirGapped && (
+              <button
+                type="button"
+                onClick={onSwitchToFullStudio}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold"
+              >
+                <ExternalLink className="w-4 h-4 text-emerald-600" />
+                Open Online 123pdfworld.com Studio
+              </button>
+            )}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
@@ -207,14 +212,21 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               title: 'USB DSC & Certificate Sign',
               desc: 'Auto-detect USB tokens (ePass2003, ProxKey, SafeNet, YubiKey), eSign, or .p12/.pfx certificates.',
             },
-            {
-              icon: CloudUpload,
-              iconClass: 'bg-emerald-100 text-emerald-700',
-              title: isNativeDesktop ? 'Open in Online Studio' : 'Upload to Drive',
-              desc: isNativeDesktop
-                ? 'Launch 123pdfworld.com in your browser anytime for Google Drive sync, OCR, Merge & Office Convert.'
-                : '1-click upload to Google Drive and open in 123pdfworld.com for OCR, Edit & Convert.',
-            },
+            isAirGapped
+              ? {
+                  icon: ShieldCheck,
+                  iconClass: 'bg-emerald-100 text-emerald-700',
+                  title: 'Air-Gapped & Local-Only',
+                  desc: 'Zero outbound network pings, zero cloud uploads — hardened for BOSS Linux, NICNET, and offline workstations.',
+                }
+              : {
+                  icon: CloudUpload,
+                  iconClass: 'bg-emerald-100 text-emerald-700',
+                  title: isNativeDesktop ? 'Open in Online Studio' : 'Upload to Drive',
+                  desc: isNativeDesktop
+                    ? 'Launch 123pdfworld.com in your browser anytime for Google Drive sync, OCR, Merge & Office Convert.'
+                    : '1-click upload to Google Drive and open in 123pdfworld.com for OCR, Edit & Convert.',
+                },
           ].map((card) => {
             const Icon = card.icon;
             return (

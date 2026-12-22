@@ -2,9 +2,34 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-let resolvedVersion = '1.2.3';
+let resolvedVersion = '1.2.5';
 try {
-  resolvedVersion = require('./package.json').version || '1.2.3';
+  resolvedVersion = require('./package.json').version || '1.2.5';
+} catch {
+  // fallback
+}
+
+let resolvedPolicy = {
+  airGapMode: false,
+  disableUpdates: false,
+  disableExternalLinks: false,
+  disableWebHandoff: false,
+  lowRamMode: false,
+  totalRamMb: 0,
+  policySource: 'default',
+};
+try {
+  const { resolveDesktopPolicy } = require('./policyEngine.cjs');
+  const p = resolveDesktopPolicy();
+  resolvedPolicy = {
+    airGapMode: Boolean(p.airGapMode),
+    disableUpdates: Boolean(p.disableUpdates),
+    disableExternalLinks: Boolean(p.disableExternalLinks),
+    disableWebHandoff: Boolean(p.disableWebHandoff),
+    lowRamMode: Boolean(p.lowRamMode),
+    totalRamMb: Number(p.totalRamMb) || 0,
+    policySource: String(p.policySource || 'default'),
+  };
 } catch {
   // fallback
 }
@@ -13,6 +38,8 @@ contextBridge.exposeInMainWorld('docflowNative', {
   isNativeDesktop: true,
   platform: process.platform,
   appVersion: resolvedVersion,
+  policy: resolvedPolicy,
+  getPolicy: () => ipcRenderer.invoke('docflow:getPolicy'),
 
   /** Retrieve any .pdf files passed via OS double-click / command line at startup */
   getPendingPdfs: () => ipcRenderer.invoke('docflow:getPendingPdfs'),

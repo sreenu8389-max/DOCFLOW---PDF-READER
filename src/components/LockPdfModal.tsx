@@ -5,6 +5,7 @@ import { encryptPdfOffline, type PdfLockOptions } from '../lib/pdfSecurity';
 interface LockPdfModalProps {
   open: boolean;
   docTitle: string;
+  existingPassword?: string;
   onClose: () => void;
   /** Returns latest flattened/signed PDF bytes before encryption is applied */
   getLatestPdfBytes: () => Promise<Uint8Array>;
@@ -15,6 +16,7 @@ interface LockPdfModalProps {
 export const LockPdfModal: React.FC<LockPdfModalProps> = ({
   open,
   docTitle,
+  existingPassword,
   onClose,
   getLatestPdfBytes,
   onLockedSave,
@@ -74,6 +76,7 @@ export const LockPdfModal: React.FC<LockPdfModalProps> = ({
       const opts: PdfLockOptions = {
         userPassword,
         ownerPassword: useSeparateOwner ? ownerPassword : userPassword,
+        existingPassword,
         permissions: {
           allowPrint,
           allowCopy,
@@ -123,7 +126,7 @@ export const LockPdfModal: React.FC<LockPdfModalProps> = ({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Lock PDF with Password</h3>
               <p className="text-xs text-slate-500">
-                128-bit offline encryption · Works in Adobe Reader, Chrome &amp; DocFlow
+                128-bit offline encryption · Works in Adobe Reader, Chrome &amp; 123PDFWORLD
               </p>
             </div>
           </div>
@@ -251,8 +254,8 @@ export const LockPdfModal: React.FC<LockPdfModalProps> = ({
           <div className="flex items-start gap-2 rounded-xl bg-blue-50 border border-blue-100 px-3 py-2.5 text-xs text-blue-900">
             <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
             <span>
-              Encryption runs 100% locally on your device. Remember your password — DocFlow never
-              stores or transmits passwords.
+              Encryption runs 100% locally on your device. Remember your password — 123PDFWORLD
+              never stores or transmits passwords.
             </span>
           </div>
 

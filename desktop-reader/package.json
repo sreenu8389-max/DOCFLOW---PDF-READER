@@ -13,6 +13,7 @@
     "dist:win": "npm run build:renderer && electron-builder --win nsis --x64",
     "dist:win:store": "npm run build:renderer && electron-builder --win appx --x64",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage deb --x64",
+    "dist:linux:boss": "npm run build:renderer && node -e \"require('fs').writeFileSync('airgap-profile.json', JSON.stringify({airGapMode:true,disableUpdates:true,disableExternalLinks:true,disableWebHandoff:true,disableUsbBridgeCors:true,lowRamMode:'auto'}, null, 2)+'\\n')\" && electron-builder --linux deb --x64 -c.deb.artifactName=123pdfworld-reader-boss-airgap_\\${version}_amd64.\\${ext} && node -e \"try{require('fs').unlinkSync('airgap-profile.json')}catch{}\"",
     "dist:all": "npm run build:renderer && electron-builder -wl"
   },
   "dependencies": {
@@ -34,10 +35,12 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "policyEngine.cjs",
       "usbTokenNative.cjs",
       "scannerNative.cjs",
       "shareNative.cjs",
       "update-config.json",
+      "airgap-profile*.json",
       "renderer-dist/**/*",
       "package.json"
     ],
@@ -53,6 +56,10 @@
       {
         "from": "build/icon.png",
         "to": "icons/icon.png"
+      },
+      {
+        "from": "linux-scripts/policy.json.example",
+        "to": "policy.json.example"
       }
     ],
     "fileAssociations": [
@@ -98,6 +105,10 @@
       "artifactName": "123PDFWORLD-Reader-Store-${version}-x64.${ext}"
     },
     "linux": {
+      "maintainer": "123pdfworld.com <ceo@123pdfworld.com>",
+      "vendor": "123PDFWORLD",
+      "synopsis": "100% Offline PDF Reader with 22 Indian Language OCR & USB DSC Signing",
+      "description": "Standalone offline PDF viewer, highlighter, 128-bit password lock, 22 scheduled Indian language OCR & Read Aloud, SANE hardware scanner bridge, and PKCS#11 USB DSC token digital signature tool designed for Debian, Ubuntu, and BOSS Linux desktops.",
       "target": [
         {
           "target": "AppImage",
@@ -110,15 +121,43 @@
       ],
       "icon": "build/icon.png",
       "category": "Office;Viewer;",
-      "mimeTypes": ["application/pdf"]
+      "mimeTypes": ["application/pdf"],
+      "desktop": {
+        "Name": "123PDFWORLD Reader",
+        "GenericName": "Offline PDF Reader & DSC Signer",
+        "Comment": "Offline PDF Viewer with 22 Indian Language OCR and USB DSC Token Signing",
+        "Keywords": "PDF;Reader;Viewer;DSC;Signature;OCR;BOSS;Linux;Indian Languages;",
+        "StartupWMClass": "123pdfworld-reader",
+        "MimeType": "application/pdf;"
+      }
     },
     "appImage": {
       "artifactName": "123PDFWORLD-Reader-${version}-x86_64.${ext}"
     },
     "deb": {
       "packageName": "docflow-pdf-reader",
-      "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils"],
-      "recommends": ["opensc", "pcscd", "libccid", "espeak-ng", "sane-utils", "sane-airscan"],
+      "priority": "optional",
+      "afterInstall": "linux-scripts/after-install.sh",
+      "afterRemove": "linux-scripts/after-remove.sh",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "libasound2 | libasound2t64",
+        "xdg-utils"
+      ],
+      "recommends": [
+        "opensc",
+        "pcscd",
+        "libccid",
+        "espeak-ng",
+        "sane-utils",
+        "sane-airscan",
+        "fonts-noto-core",
+        "fonts-indic"
+      ],
       "artifactName": "123pdfworld-reader_${version}_amd64.${ext}"
     }
   }

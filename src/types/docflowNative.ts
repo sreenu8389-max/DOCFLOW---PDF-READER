@@ -16,10 +16,22 @@ export type NativeMenuAction =
   | 'close-doc'
   | 'open-web-editor';
 
+export interface DesktopRuntimePolicy {
+  airGapMode: boolean;
+  disableUpdates: boolean;
+  disableExternalLinks: boolean;
+  disableWebHandoff: boolean;
+  lowRamMode: boolean;
+  totalRamMb: number;
+  policySource: string;
+}
+
 export interface DocFlowNativeBridge {
   isNativeDesktop: true;
   platform: string;
   appVersion: string;
+  policy?: DesktopRuntimePolicy;
+  getPolicy?: () => Promise<DesktopRuntimePolicy>;
   getPendingPdfs: () => Promise<NativePdfFilePayload[]>;
   onOpenPdf: (callback: (payload: NativePdfFilePayload) => void) => () => void;
   onMenuAction?: (callback: (action: NativeMenuAction) => void) => () => void;

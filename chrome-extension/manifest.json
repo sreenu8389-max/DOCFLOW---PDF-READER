@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "123PDFWORLD – Standalone Offline PDF Reader",
   "short_name": "123PDFWORLD",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "minimum_chrome_version": "102",
   "description": "Standalone 100% offline PDF reader with 500% zoom, in-place text edit, eSign, 128-bit password lock, offline OCR & Read Aloud.",
   "homepage_url": "https://123pdfworld.com/",
@@ -24,8 +24,7 @@
   },
   "permissions": [
     "contextMenus",
-    "activeTab",
-    "storage"
+    "activeTab"
   ],
   "background": {
     "service_worker": "background.js"

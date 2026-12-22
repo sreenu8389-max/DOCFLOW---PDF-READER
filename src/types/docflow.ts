@@ -161,6 +161,7 @@ export type WorkspaceSection =
   | 'viewer'
   | 'scanner'
   | 'organizer'
+  | 'tools'
   | 'ai-studio'
   | 'downloads';
 

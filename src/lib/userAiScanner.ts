@@ -32,6 +32,7 @@ import { orderRegionsInReadingOrder } from './readingOrder';
 import {
   destroyPdfProxy,
   loadPdfJsDocument,
+  loadReadablePdfDocument,
   makeRegionEditId,
   sampleRegionColorsFromCanvas,
   triggerDownload,
@@ -792,7 +793,7 @@ async function splitPdfIntoSafeChunks(
   maxPagesToScan: number,
 ): Promise<{ totalPages: number; scanPages: number; chunks: PdfChunkSlice[] } | null> {
   try {
-    const srcPdf = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+    const srcPdf = await loadReadablePdfDocument(pdfBytes);
     const totalPages = srcPdf.getPageCount();
     const scanPages = Math.min(totalPages, Math.max(1, maxPagesToScan));
     const chunks: PdfChunkSlice[] = [];

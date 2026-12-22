@@ -17,12 +17,12 @@
   function getAppVersion() {
     try {
       if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
-        return String(chrome.runtime.getManifest().version || '2.0.0');
+        return String(chrome.runtime.getManifest().version || '2.0.1');
       }
     } catch (_) {
       // ignore
     }
-    return '2.0.0';
+    return '2.0.1';
   }
 
   function openStagingDb() {

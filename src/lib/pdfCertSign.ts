@@ -8,6 +8,7 @@ import {
   PDFNumber,
   PDFString,
 } from 'pdf-lib';
+import { loadReadablePdfDocument } from './pdfEngine';
 
 export interface StoredDigitalIdentity {
   id: string;
@@ -452,7 +453,7 @@ function buildDnSequence(fields: { cn: string; email?: string; org?: string; cou
   if (fields.org?.trim()) {
     rdns.push(derSet(derSeq(derOid(OID_ORG), derUtf8(fields.org.trim()))));
   }
-  rdns.push(derSet(derSeq(derOid(OID_CN), derUtf8(fields.cn.trim() || 'DocFlow Signer'))));
+  rdns.push(derSet(derSeq(derOid(OID_CN), derUtf8(fields.cn.trim() || '123PDFWORLD Signer'))));
   if (fields.email?.trim()) {
     rdns.push(derSet(derSeq(derOid(OID_EMAIL), derIa5(fields.email.trim()))));
   }
@@ -801,6 +802,12 @@ function getCertDb(): Promise<IDBPDatabase> {
           db.createObjectStore(CERT_STORE, { keyPath: 'id' });
         }
       },
+      terminated() {
+        certDbPromise = null;
+      },
+    }).catch((err) => {
+      certDbPromise = null;
+      throw err;
     });
   }
   return certDbPromise;
@@ -920,6 +927,7 @@ export async function signPdfWithCertificate(
   req: CertificateSigningRequest,
   externalSignAttrsFn?: (signedAttrsDer: Uint8Array) => Promise<Uint8Array>,
   externalSignCmsDetachedFn?: (signedBytes: Uint8Array) => Promise<Uint8Array | null>,
+  pdfPassword?: string,
 ): Promise<Uint8Array> {
   const certDer = fromBase64(req.identity.certDerB64);
   const signDate = req.signedAtIso ? new Date(req.signedAtIso) : new Date();
@@ -934,9 +942,12 @@ export async function signPdfWithCertificate(
       return new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, copy.buffer));
     });
 
-  const pdfDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false, ignoreEncryption: true });
+  const pdfDoc = await loadReadablePdfDocument(pdfBytes, pdfPassword || '');
   const context = pdfDoc.context;
   const pages = pdfDoc.getPages();
+  if (pages.length === 0) {
+    throw new Error('Cannot digitally sign a PDF with zero pages.');
+  }
   const pageIdx = Math.max(0, Math.min(pages.length - 1, (req.pageNumber || 1) - 1));
   const targetPage = pages[pageIdx];
 
@@ -1203,7 +1214,10 @@ export function renderCertificateStampDataUrl(req: CertificateSigningRequest): s
     12,
   );
 
-  return canvas.toDataURL('image/png');
+  const dataUrl = canvas.toDataURL('image/png');
+  canvas.width = 0;
+  canvas.height = 0;
+  return dataUrl;
 }
 
 // ============================================================================

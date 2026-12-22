@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   Smartphone,
   Sparkles,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -39,6 +40,7 @@ import {
   uploadNewPdfToGoogleDrive,
 } from './lib/googleDrive';
 import { resetGoogleAiScannerCache } from './lib/userAiScanner';
+import { hasValidPdfHeader } from './lib/pdfSecurity';
 import {
   idbDeleteDocument,
   idbDeleteFolder,
@@ -87,6 +89,8 @@ import { MobileReaderAppMenu } from './components/MobileReaderAppMenu';
 import { parseSectionRoute, sectionToPath, usePageSeo } from './hooks/usePageSeo';
 import { getDocFlowNative, type NativePdfFilePayload } from './types/docflowNative';
 import { ThemeSelector } from './components/ThemeSelector';
+import { LanguageSelector } from './components/LanguageSelector';
+import { useI18n } from './lib/i18n';
 import {
   BackgroundTaskFloatingDock,
   BackgroundTaskHeaderButton,
@@ -101,6 +105,9 @@ const PhotoScanner = lazy(() =>
 );
 const PdfOrganizer = lazy(() =>
   import('./components/PdfOrganizer').then((m) => ({ default: m.PdfOrganizer })),
+);
+const PdfToolsSuite = lazy(() =>
+  import('./components/PdfToolsSuite').then((m) => ({ default: m.PdfToolsSuite })),
 );
 const AiStudio = lazy(() =>
   import('./components/AiStudio').then((m) => ({ default: m.AiStudio })),
@@ -220,6 +227,7 @@ function DocFlowShell() {
       viewer: initial === 'viewer',
       scanner: initial === 'scanner',
       organizer: initial === 'organizer',
+      tools: initial === 'tools',
       'ai-studio': initial === 'ai-studio',
       downloads: initial === 'downloads',
     };
@@ -273,6 +281,7 @@ function DocFlowShell() {
     });
   }, []);
   const [toast, setToast] = useState('');
+  const [showLaunchBuffBadge, setShowLaunchBuffBadge] = useState(true);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const currentDeviceId = getWebDeviceId();
 
@@ -283,11 +292,16 @@ function DocFlowShell() {
   const driveFolderUrl = driveConnected ? getDriveFolderUrl(driveFolderId) : null;
   const isOwner = Boolean(user?.email && user.email.toLowerCase() === OWNER_EMAIL);
 
+  const nativePolicy = getDocFlowNative()?.policy;
+  const isAirGapDesktop = Boolean(nativePolicy?.airGapMode || nativePolicy?.disableWebHandoff);
+
   useEffect(() => {
-    if (isOnline) {
+    if (isOnline && !isAirGapDesktop) {
       void ensureAdSenseScriptLoaded();
     }
-  }, [isOnline]);
+  }, [isOnline, isAirGapDesktop]);
+
+  const { t } = useI18n();
 
   usePageSeo(section, legalPage, readerMode, activeDoc?.title || null);
 
@@ -328,6 +342,7 @@ function DocFlowShell() {
     (targetSection?: WorkspaceSection) => {
       const native = getDocFlowNative();
       if (native) {
+        if (native.policy?.airGapMode || native.policy?.disableExternalLinks) return;
         void native.openExternal('https://123pdfworld.com/');
         return;
       }
@@ -343,6 +358,7 @@ function DocFlowShell() {
     if (!native?.onMenuAction) return;
     return native.onMenuAction((action) => {
       if (action === 'open-web-editor' && !readerWebHandoffTriggerRef.current) {
+        if (native.policy?.airGapMode || native.policy?.disableExternalLinks) return;
         void native.openExternal('https://123pdfworld.com/');
       }
     });
@@ -750,8 +766,16 @@ function DocFlowShell() {
       for (let i = 0; i < pdfFiles.length; i++) {
         const f = pdfFiles[i];
         try {
+          if (f.size === 0) {
+            showToast(`"${f.name}" is empty (0 bytes) and cannot be opened.`);
+            continue;
+          }
           const buf = await f.arrayBuffer();
           const bytes = new Uint8Array(buf);
+          if (!hasValidPdfHeader(bytes)) {
+            showToast(`"${f.name}" is not a valid PDF document (missing %PDF header).`);
+            continue;
+          }
           const created = await createAndStorePdfDocument(bytes, f.name.replace(/\.pdf$/i, ''), 'upload');
           const diskPath = nativePaths?.[i];
           if (diskPath) {
@@ -762,7 +786,7 @@ function DocFlowShell() {
           setActiveAnnotations([]);
           openedCount += 1;
         } catch (err) {
-          console.error('[DocFlow] Failed to open PDF:', err);
+          console.error('[123PDFWORLD] Failed to open PDF:', err);
           showToast(
             err instanceof Error
               ? `Could not open "${f.name}": ${err.message}`
@@ -782,29 +806,44 @@ function DocFlowShell() {
       setPendingScanFiles(imageFiles);
       navigateSection('scanner');
     } else if (imageFiles.length > 0) {
-      const dataUrls: string[] = [];
-      for (const imgFile of imageFiles) {
-        const url = await new Promise<string>((resolve) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result || ''));
-          r.readAsDataURL(imgFile);
-        });
-        dataUrls.push(url);
+      try {
+        const dataUrls: string[] = [];
+        for (const imgFile of imageFiles) {
+          if (imgFile.size === 0) continue;
+          const url = await new Promise<string>((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result || ''));
+            r.onerror = () => reject(new Error(`Could not read image "${imgFile.name}".`));
+            r.readAsDataURL(imgFile);
+          });
+          if (url) dataUrls.push(url);
+        }
+        if (dataUrls.length === 0) {
+          showToast('No readable images were found to convert.');
+          return;
+        }
+        const { createPdfFromScannedCanvases } = await import('./lib/pdfEngine');
+        const bytes = await createPdfFromScannedCanvases(dataUrls);
+        const created = await createAndStorePdfDocument(
+          bytes,
+          imageFiles[0].name.replace(/\.[^.]+$/, ''),
+          'scan',
+        );
+        setActiveDoc(created);
+        setActiveBytes(bytes);
+        setActiveAnnotations([]);
+        if (!readerModeRef.current) {
+          navigateSection('viewer');
+        }
+        showToast('Converted images to PDF — opened in View & Edit mode');
+      } catch (err) {
+        console.error('[123PDFWORLD] Failed to convert images to PDF:', err);
+        showToast(
+          err instanceof Error
+            ? `Could not convert images to PDF: ${err.message}`
+            : 'Could not convert images to PDF.',
+        );
       }
-      const { createPdfFromScannedCanvases } = await import('./lib/pdfEngine');
-      const bytes = await createPdfFromScannedCanvases(dataUrls);
-      const created = await createAndStorePdfDocument(
-        bytes,
-        imageFiles[0].name.replace(/\.[^.]+$/, ''),
-        'scan',
-      );
-      setActiveDoc(created);
-      setActiveBytes(bytes);
-      setActiveAnnotations([]);
-      if (!readerModeRef.current) {
-        navigateSection('viewer');
-      }
-      showToast('Converted images to PDF — opened in View & Edit mode');
     }
   };
 
@@ -1885,7 +1924,7 @@ function DocFlowShell() {
   }> = [
     {
       id: 'library',
-      label: 'Library',
+      label: t('nav.library'),
       icon: FolderOpen,
       iconBg: 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400',
       iconColor: 'text-blue-600 dark:text-[#60a5fa]',
@@ -1894,7 +1933,7 @@ function DocFlowShell() {
     },
     {
       id: 'viewer',
-      label: 'Viewer & Editor',
+      label: t('nav.viewer'),
       icon: BookOpen,
       iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400',
       iconColor: 'text-indigo-600 dark:text-[#818cf8]',
@@ -1903,7 +1942,7 @@ function DocFlowShell() {
     },
     {
       id: 'scanner',
-      label: 'Scanner',
+      label: t('nav.scanner'),
       icon: Camera,
       iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400',
       iconColor: 'text-emerald-600 dark:text-[#34d399]',
@@ -1912,7 +1951,7 @@ function DocFlowShell() {
     },
     {
       id: 'organizer',
-      label: 'Organize',
+      label: t('nav.organizer'),
       icon: Layers,
       iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400',
       iconColor: 'text-rose-600 dark:text-[#fb7185]',
@@ -1920,8 +1959,17 @@ function DocFlowShell() {
         'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
+      id: 'tools',
+      label: t('nav.tools'),
+      icon: Wrench,
+      iconBg: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300',
+      iconColor: 'text-cyan-700 dark:text-[#22d3ee]',
+      activeClass:
+        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+    },
+    {
       id: 'ai-studio',
-      label: 'OCR & Convert',
+      label: t('nav.ocrConvert'),
       icon: Sparkles,
       iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400',
       iconColor: 'text-amber-600 dark:text-[#fbbf24]',
@@ -2026,44 +2074,46 @@ function DocFlowShell() {
               onOpenDownloadsPage={() => navigateSection('downloads')}
             />
 
-            <button
-              type="button"
-              onClick={() => {
-                if (activeDoc && activeBytes) {
-                  if (readerWebHandoffTriggerRef.current) {
-                    readerWebHandoffTriggerRef.current();
-                  } else {
-                    void handleUploadReaderPdfToDrive(activeBytes, activeDoc.title);
+            {!isAirGapDesktop && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeDoc && activeBytes) {
+                    if (readerWebHandoffTriggerRef.current) {
+                      readerWebHandoffTriggerRef.current();
+                    } else {
+                      void handleUploadReaderPdfToDrive(activeBytes, activeDoc.title);
+                    }
+                    return;
                   }
-                  return;
+                  exitReaderModeToStudio();
+                }}
+                disabled={Boolean(activeDoc && activeBytes && uploadingReaderToDrive)}
+                title={
+                  activeDoc && activeBytes
+                    ? 'Directly upload and open this PDF in 123pdfworld.com for full Editing, OCR, Organizing & Conversion'
+                    : 'Switch to full 123pdfworld.com Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)'
                 }
-                exitReaderModeToStudio();
-              }}
-              disabled={Boolean(activeDoc && activeBytes && uploadingReaderToDrive)}
-              title={
-                activeDoc && activeBytes
-                  ? 'Directly upload and open this PDF in 123pdfworld.com for full Editing, OCR, Organizing & Conversion'
-                  : 'Switch to full 123pdfworld.com Studio (OCR, In-Place Edit, Scanner, Merge/Split, Office Convert)'
-              }
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
-            >
-              {activeDoc && activeBytes ? (
-                <>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>
-                    {uploadingReaderToDrive
-                      ? 'Opening in 123pdfworld.com...'
-                      : 'Open/Edit in 123pdfworld.com'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">123pdfworld.com Studio</span>
-                  <span className="md:hidden">Full Studio</span>
-                </>
-              )}
-            </button>
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+              >
+                {activeDoc && activeBytes ? (
+                  <>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingReaderToDrive
+                        ? 'Opening in 123pdfworld.com...'
+                        : 'Open/Edit in 123pdfworld.com'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">123pdfworld.com Studio</span>
+                    <span className="md:hidden">Full Studio</span>
+                  </>
+                )}
+              </button>
+            )}
 
             {!getDocFlowNative()?.isNativeDesktop &&
               (driveConnected && user ? (
@@ -2165,7 +2215,9 @@ function DocFlowShell() {
                   }
                   globalOpenInputRef.current?.click();
                 }}
-                onUploadToDriveAndOpenOnline={handleUploadReaderPdfToDrive}
+                onUploadToDriveAndOpenOnline={
+                  isAirGapDesktop ? undefined : handleUploadReaderPdfToDrive
+                }
                 onRegisterWebHandoffTrigger={(fn) => {
                   readerWebHandoffTriggerRef.current = fn;
                 }}
@@ -2451,6 +2503,7 @@ function DocFlowShell() {
             onNavigateSection={navigateSection}
             onShowToast={showToast}
           />
+          <LanguageSelector />
           <ThemeSelector />
           <button
             type="button"
@@ -2472,7 +2525,7 @@ function DocFlowShell() {
             }`}
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Downloads</span>
+            <span className="hidden sm:inline">{t('nav.downloads')}</span>
             <span className="sm:hidden">Apps</span>
           </button>
           {isOwner && !readerMode && (
@@ -2917,6 +2970,25 @@ function DocFlowShell() {
             </div>
           )}
 
+          {visitedSections.tools && (
+            <div className={section === 'tools' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+              <Suspense fallback={<ToolFallback />}>
+                <PdfToolsSuite
+                  documents={documents}
+                  activeDoc={activeDoc}
+                  activeBytes={activeBytes}
+                  onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'tools')}
+                  onSaveNewPdf={async (bytes, title, sourceType) => {
+                    const created = await createAndStorePdfDocument(bytes, title, sourceType);
+                    setActiveDoc(created);
+                    setActiveBytes(bytes);
+                    setActiveAnnotations([]);
+                  }}
+                />
+              </Suspense>
+            </div>
+          )}
+
           {visitedSections['ai-studio'] && (
             <div className={section === 'ai-studio' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
@@ -2952,7 +3024,7 @@ function DocFlowShell() {
             </div>
           )}
 
-          {(section === 'organizer' || section === 'ai-studio') && (
+          {(section === 'organizer' || section === 'tools' || section === 'ai-studio') && (
             <GoogleAdSlot
               placement="tool"
               isOnline={isOnline}
@@ -2966,7 +3038,7 @@ function DocFlowShell() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden h-14 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur-lg border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-5 shrink-0"
+        className="lg:hidden h-14 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur-lg border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-6 shrink-0"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -2996,6 +3068,36 @@ function DocFlowShell() {
       />
 
       <OfflineIndicator />
+
+      {showLaunchBuffBadge && !isAirGapDesktop && !getDocFlowNative()?.isNativeDesktop && isOnline && (
+        <div className="fixed bottom-16 lg:bottom-4 right-4 z-30 group flex items-start">
+          <a
+            href="https://launchbuff.com/products/123pdfworld-hot7tr"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Featured on LaunchBuff"
+            className="block rounded-xl overflow-hidden shadow-lg shadow-slate-900/20 ring-1 ring-slate-900/10 dark:ring-white/15 transition-transform duration-150 hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <img
+              src="https://launchbuff.com/badge-featured-dark.svg"
+              alt="Featured on LaunchBuff"
+              width={256}
+              height={80}
+              loading="lazy"
+              className="h-10 sm:h-11 w-auto block"
+            />
+          </a>
+          <button
+            type="button"
+            onClick={() => setShowLaunchBuffBadge(false)}
+            aria-label="Hide LaunchBuff badge"
+            title="Hide badge"
+            className="-ml-2 -mt-2 w-5 h-5 rounded-full bg-slate-900/90 text-slate-200 hover:bg-slate-800 hover:text-white border border-white/20 flex items-center justify-center shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-[#111c34] text-white text-xs font-medium shadow-2xl border border-slate-700 dark:border-blue-500/35">

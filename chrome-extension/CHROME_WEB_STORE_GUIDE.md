@@ -40,8 +40,6 @@ All PDF rendering, editing, OCR, Read Aloud speech synthesis, password encryptio
   `Adds a right-click context menu option ("Open PDF in 123PDFWORLD Offline Reader") on PDF links and open PDF pages so users can open them directly in the bundled standalone reader tab.`
 - **Why `activeTab` is needed**:
   `Reads the URL of the currently active tab only when the user clicks the extension toolbar icon, in order to show a one-click "Open Current Tab PDF in Offline Reader" button if the active tab is a PDF.`
-- **Why `storage` is needed**:
-  `Stores local reader preferences and extension state on the user's device.`
 - **Are you using remote code?**: `No, I am not using remote code.` (All JS and WASM files are bundled inside the extension package under strict MV3 CSP `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.)
 - **Data usage / Collection**: `This extension does not collect, transmit, or sell any user data.`
 

@@ -1,0 +1,9 @@
+{
+  "airGapMode": true,
+  "disableUpdates": true,
+  "disableExternalLinks": true,
+  "disableWebHandoff": true,
+  "disableUsbBridgeCors": true,
+  "lowRamMode": "auto",
+  "disableGpu": false
+}

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -20,6 +20,15 @@ const {
   stagePdfForSharing,
   launchWindowsBluetoothWizard,
 } = require('./shareNative.cjs');
+const {
+  resolveDesktopPolicy,
+  isAllowedAirGapUrl,
+  applyElectronRuntimeSwitches,
+} = require('./policyEngine.cjs');
+
+// Resolve BOSS Linux / NICNET Air-Gap & Low-RAM policy BEFORE app.whenReady()
+const RUNTIME_POLICY = resolveDesktopPolicy();
+applyElectronRuntimeSwitches(app, RUNTIME_POLICY);
 
 let autoUpdater = null;
 try {
@@ -145,6 +154,9 @@ function handleWebHandoffHttpRequest(req, res, reqUrl) {
  */
 function startUsbBridgeLoopbackServer() {
   if (usbBridgeServer) return;
+  // In strict Air-Gap mode (e.g. BOSS Linux on NICNET), skip exposing browser-facing loopback CORS bridge;
+  // Electron's native in-process IPC (usbTokens / scanners) already handles USB DSC & SANE scanners directly.
+  if (RUNTIME_POLICY.disableUsbBridgeCors) return;
   const server = http.createServer(async (req, res) => {
     const origin = String(req.headers.origin || '');
     const allowOrigin =
@@ -709,11 +721,15 @@ function buildNativeMenu() {
           accelerator: 'CmdOrCtrl+W',
           click: () => sendMenuAction('close-doc'),
         },
-        { type: 'separator' },
-        {
-          label: 'Open/Edit in 123pdfworld.com',
-          click: () => sendMenuAction('open-web-editor'),
-        },
+        ...(RUNTIME_POLICY.disableWebHandoff
+          ? []
+          : [
+              { type: 'separator' },
+              {
+                label: 'Open/Edit in 123pdfworld.com',
+                click: () => sendMenuAction('open-web-editor'),
+              },
+            ]),
         { type: 'separator' },
         { role: 'quit', label: 'Exit' },
       ],
@@ -745,14 +761,42 @@ function buildNativeMenu() {
     {
       label: 'Help',
       submenu: [
+        ...(!RUNTIME_POLICY.disableUpdates
+          ? [
+              {
+                label: 'Check for Updates...',
+                click: () => void checkForDesktopUpdates(true),
+              },
+              { type: 'separator' },
+            ]
+          : []),
+        ...(!RUNTIME_POLICY.disableExternalLinks
+          ? [
+              {
+                label: 'Visit 123pdfworld.com',
+                click: () => void shell.openExternal(ONLINE_STUDIO_URL),
+              },
+            ]
+          : []),
         {
-          label: 'Check for Updates...',
-          click: () => void checkForDesktopUpdates(true),
-        },
-        { type: 'separator' },
-        {
-          label: 'Visit 123pdfworld.com',
-          click: () => void shell.openExternal(ONLINE_STUDIO_URL),
+          label: RUNTIME_POLICY.airGapMode
+            ? 'About 123PDFWORLD Reader (Air-Gap Offline)'
+            : 'About 123PDFWORLD Reader',
+          click: () => {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            const modeLine = RUNTIME_POLICY.airGapMode
+              ? 'Security Mode: Strict Air-Gap (Zero outbound network traffic)'
+              : 'Security Mode: Standard Local Offline Reader';
+            const ramLine = RUNTIME_POLICY.lowRamMode
+              ? `Memory Profile: Low-RAM Optimized (${RUNTIME_POLICY.totalRamMb} MB system RAM)`
+              : `Memory Profile: Standard (${RUNTIME_POLICY.totalRamMb} MB system RAM)`;
+            void dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'About 123PDFWORLD Reader',
+              message: `123PDFWORLD Offline PDF Reader v${app.getVersion()}`,
+              detail: `${modeLine}\n${ramLine}\nLicense: MIT (Open-Source Standalone Reader)\nPolicy Source: ${RUNTIME_POLICY.policySource}`,
+            });
+          },
         },
       ],
     },
@@ -888,6 +932,19 @@ function initAutoUpdater() {
 }
 
 async function checkForDesktopUpdates(isManual = false) {
+  if (RUNTIME_POLICY.airGapMode || RUNTIME_POLICY.disableUpdates) {
+    if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Offline / Air-Gap Policy Active',
+        message: `123PDFWORLD Reader v${app.getVersion()}`,
+        detail:
+          'Online update checks are disabled by local Air-Gap / IT policy. Install upgrades via your local APT / dpkg repository.',
+      });
+    }
+    return;
+  }
+
   if (process.windowsStore) {
     if (isManual && mainWindow && !mainWindow.isDestroyed()) {
       void dialog.showMessageBox(mainWindow, {
@@ -1008,8 +1065,11 @@ function createMainWindow() {
     },
   });
 
-  // Route external links to the system default browser; allow Google/Firebase OAuth popups for Drive handoff
+  // Route external links to the system default browser unless blocked by Air-Gap policy
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (RUNTIME_POLICY.airGapMode || RUNTIME_POLICY.disableExternalLinks) {
+      return { action: 'deny' };
+    }
     if (isAllowedAuthPopupUrl(url)) {
       return { action: 'allow' };
     }
@@ -1021,6 +1081,10 @@ function createMainWindow() {
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (localServerOrigin && url.startsWith(localServerOrigin)) return;
+    if (RUNTIME_POLICY.airGapMode || RUNTIME_POLICY.disableExternalLinks) {
+      event.preventDefault();
+      return;
+    }
     if (isAllowedAuthPopupUrl(url)) return;
     event.preventDefault();
     if (/^https?:\/\//i.test(url)) {
@@ -1102,7 +1166,12 @@ function registerIpcHandlers() {
     return { saved: true, filePath: res.filePath };
   });
 
+  ipcMain.handle('docflow:getPolicy', async () => RUNTIME_POLICY);
+
   ipcMain.handle('docflow:openExternal', async (_event, url) => {
+    if (RUNTIME_POLICY.airGapMode || RUNTIME_POLICY.disableExternalLinks) {
+      return false;
+    }
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
       await shell.openExternal(url);
       return true;
@@ -1111,6 +1180,12 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('docflow:handoffPdfToWeb', async (_event, args) => {
+    if (RUNTIME_POLICY.airGapMode || RUNTIME_POLICY.disableWebHandoff) {
+      return {
+        ok: false,
+        error: 'External web handoff is disabled under Air-Gap / Offline IT policy.',
+      };
+    }
     try {
       const rawBytes = args?.bytes instanceof Uint8Array ? args.bytes : new Uint8Array(args?.bytes || []);
       if (!rawBytes.byteLength) {
@@ -1421,19 +1496,33 @@ function registerIpcHandlers() {
   });
 }
 
+function installAirGapNetworkFirewall() {
+  if (!RUNTIME_POLICY.airGapMode) return;
+  const defaultSess = session.defaultSession;
+  if (!defaultSess || !defaultSess.webRequest) return;
+  defaultSess.webRequest.onBeforeRequest((details, callback) => {
+    const allowed = isAllowedAirGapUrl(details.url, localServerOrigin);
+    callback({ cancel: !allowed });
+  });
+}
+
 app.setName('123PDFWORLD Reader');
 
 app.whenReady().then(async () => {
   await startLocalReaderServer();
+  installAirGapNetworkFirewall();
   startUsbBridgeLoopbackServer();
   registerIpcHandlers();
   buildNativeMenu();
   createMainWindow();
 
-  // Silently check for pushed Windows/Linux updates 6 seconds after launch (no-op when offline)
-  setTimeout(() => {
-    void checkForDesktopUpdates(false);
-  }, 6000);
+  // Silently check for pushed Windows/Linux updates 6 seconds after launch
+  // Completely skipped under Air-Gap / IT offline policies (zero outbound network calls)
+  if (!RUNTIME_POLICY.airGapMode && !RUNTIME_POLICY.disableUpdates) {
+    setTimeout(() => {
+      void checkForDesktopUpdates(false);
+    }, 6000);
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

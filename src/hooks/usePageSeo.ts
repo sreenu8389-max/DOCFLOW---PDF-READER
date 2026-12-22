@@ -37,6 +37,12 @@ const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
     description:
       'Combine multiple PDFs, split page ranges, drag to reorder or rotate pages, and compress large PDF files locally in your browser with zero uploads.',
   },
+  tools: {
+    path: '/tools',
+    title: 'All-in-One PDF Tools: Watermark, Crop, PDF/A, Forms, Compare & Office to PDF | 123PDFWORLD',
+    description:
+      'Add page numbers, watermarks, crop, unlock, repair, archive to ISO PDF/A-2b, convert Word, Excel, PowerPoint & HTML to PDF, fill PDF forms, compare PDFs, and permanently redact — 100% offline.',
+  },
   'ai-studio': {
     path: '/convert',
     title: 'Offline PDF OCR, Office & High-Res Image Converter | 123PDFWORLD',
@@ -87,6 +93,7 @@ export function parseSectionRoute(pathname: string): WorkspaceSection {
   if (normalized === '/editor' || normalized === '/viewer') return 'viewer';
   if (normalized === '/scanner' || normalized === '/scan') return 'scanner';
   if (normalized === '/organize' || normalized === '/organizer') return 'organizer';
+  if (normalized === '/tools' || normalized === '/pdf-tools') return 'tools';
   if (normalized === '/convert' || normalized === '/ocr') return 'ai-studio';
   if (normalized === '/downloads' || normalized === '/download') return 'downloads';
   return 'library';

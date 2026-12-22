@@ -1,12 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowRightLeft,
   Check,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Combine,
   Download,
   FileDown,
+  GripVertical,
   Layers,
   Minimize2,
   RotateCw,
@@ -14,6 +18,9 @@ import {
   Scissors,
   Square,
   Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { CompressionPreset, DocFlowDocument } from '../types/docflow';
 import {
@@ -22,6 +29,7 @@ import {
   loadPdfJsDocument,
   mergePdfs,
   organizePdf,
+  renderPdfPageToDataUrl,
   splitPdf,
   triggerDownload,
 } from '../lib/pdfEngine';
@@ -105,8 +113,31 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
   // Prevents our own save (which updates activeBytes/activeDoc in App.tsx) from clearing saved download state
   const lastInternalSavedBytesRef = useRef<Uint8Array | null>(null);
 
+  // Drag-and-drop reordering state
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+
+  // Inline "Move to Page No." popover state on a tile
+  const [movePromptTileId, setMovePromptTileId] = useState<string | null>(null);
+  const [moveTargetInput, setMoveTargetInput] = useState('');
+  const [moveFeedback, setMoveFeedback] = useState<{ type: 'info' | 'warn'; text: string } | null>(null);
+
+  // Popup Zoom View state (tracks tile by stable ID so moving it keeps preview locked on the same page)
+  const [zoomTileId, setZoomTileId] = useState<string | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [zoomHighResUrl, setZoomHighResUrl] = useState<string | null>(null);
+  const [zoomLoading, setZoomLoading] = useState(false);
+  const [zoomMoveInput, setZoomMoveInput] = useState('');
+  const [zoomMoveFeedback, setZoomMoveFeedback] = useState<{ type: 'info' | 'warn'; text: string } | null>(null);
+  const highResCacheRef = useRef<Map<number, string>>(new Map());
+
   useEffect(() => {
     const isOwnSave = Boolean(activeBytes && activeBytes === lastInternalSavedBytesRef.current);
+    highResCacheRef.current.clear();
+    setZoomTileId(null);
+    setMovePromptTileId(null);
+    setMoveFeedback(null);
+    setZoomMoveFeedback(null);
     if (!isOwnSave) {
       lastInternalSavedBytesRef.current = null;
       setCompressedResult(null);
@@ -125,41 +156,68 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     let cancelled = false;
     const load = async () => {
       setLoadingPages(true);
+      let proxy: Awaited<ReturnType<typeof loadPdfJsDocument>> | null = null;
       try {
-        const proxy = await loadPdfJsDocument(activeBytes);
+        proxy = await loadPdfJsDocument(activeBytes);
         const list: PageTile[] = [];
         for (let p = 1; p <= proxy.numPages; p++) {
           if (cancelled) break;
           const page = await proxy.getPage(p);
-          const vp = page.getViewport({ scale: 0.3 });
           const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.floor(vp.width));
-          canvas.height = Math.max(1, Math.floor(vp.height));
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+          try {
+            const vp1 = page.getViewport({ scale: 1.0 });
+            const thumbScale = Math.min(0.3, 600 / Math.max(1, vp1.width, vp1.height));
+            const vp = page.getViewport({ scale: Math.max(0.08, thumbScale) });
+            canvas.width = Math.max(1, Math.floor(vp.width));
+            canvas.height = Math.max(1, Math.floor(vp.height));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+            }
+            list.push({
+              id: `tile_${p}_${Date.now()}`,
+              originalPageIndex: p - 1,
+              pageNumber: p,
+              rotationDeg: 0,
+              thumbUrl: canvas.toDataURL('image/jpeg', 0.78),
+              selected: false,
+            });
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+            try {
+              page.cleanup();
+            } catch {
+              // ignore
+            }
           }
-          list.push({
-            id: `tile_${p}_${Date.now()}`,
-            originalPageIndex: p - 1,
-            pageNumber: p,
-            rotationDeg: 0,
-            thumbUrl: canvas.toDataURL('image/jpeg', 0.78),
-            selected: false,
-          });
         }
-        await destroyPdfProxy(proxy);
         if (!cancelled) {
           setTiles(list);
           setInitialPageCount(list.length);
         }
+      } catch (err) {
+        if (!cancelled) {
+          const name = (err as { name?: string })?.name || '';
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          setTiles([]);
+          setInitialPageCount(0);
+          if (name === 'PasswordException' || /password/i.test(msg)) {
+            setErrorMsg(
+              'This PDF is locked with an open password. Open and unlock it in View & Edit first before organizing pages.',
+            );
+          } else {
+            setErrorMsg('Could not load pages from this PDF. The file may be corrupted or unsupported.');
+          }
+        }
       } finally {
+        await destroyPdfProxy(proxy);
         if (!cancelled) setLoadingPages(false);
       }
     };
-    load();
+    void load();
     return () => {
       cancelled = true;
     };
@@ -179,6 +237,100 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     setTiles(copy);
   };
 
+  const reorderTile = useCallback((fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setTiles((prev) => {
+      if (fromIdx < 0 || fromIdx >= prev.length || toIdx < 0 || toIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [removed] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, removed);
+      return copy;
+    });
+  }, []);
+
+  /**
+   * Moves the page at `fromIdx` (0-based) to a user-specified page number:
+   * - Same page number -> warns user without moving
+   * - 0 (or <= 0) -> moves before Page 1 (position 1)
+   * - Greater than total pages -> moves to the end (position N)
+   * - 1..N -> moves to that page number, shifting the existing page at that slot forward
+   */
+  const executeMoveToPageNumber = (
+    fromIdx: number,
+    rawValue: string,
+  ): { ok: boolean; type: 'info' | 'warn'; text: string; newIdx: number } => {
+    const trimmed = rawValue.trim();
+    if (!trimmed || !/^-?\d+$/.test(trimmed)) {
+      return {
+        ok: false,
+        type: 'warn',
+        text: 'Please enter a valid page number (0 for start, or 1 to ' + tiles.length + ').',
+        newIdx: fromIdx,
+      };
+    }
+    const targetNum = Number.parseInt(trimmed, 10);
+    const currentPos = fromIdx + 1;
+    const total = tiles.length;
+
+    if (targetNum === currentPos) {
+      return {
+        ok: false,
+        type: 'warn',
+        text: `Existing page number and selected page number are the same (Page ${currentPos}).`,
+        newIdx: fromIdx,
+      };
+    }
+
+    let destIdx: number;
+    let desc: string;
+    if (targetNum <= 0) {
+      if (fromIdx === 0) {
+        return {
+          ok: false,
+          type: 'warn',
+          text: 'Selected page is already before Page 1 (currently Page 1).',
+          newIdx: 0,
+        };
+      }
+      destIdx = 0;
+      desc = `Moved Page ${currentPos} before Page 1 (now Page 1).`;
+    } else if (targetNum > total) {
+      if (fromIdx === total - 1) {
+        return {
+          ok: false,
+          type: 'warn',
+          text: `Selected page is already at the end of the document (Page ${total}).`,
+          newIdx: fromIdx,
+        };
+      }
+      destIdx = total - 1;
+      desc = `Moved Page ${currentPos} to the end of the document (now Page ${total}).`;
+    } else {
+      destIdx = targetNum - 1;
+      desc = `Moved Page ${currentPos} to Page ${targetNum}.`;
+    }
+
+    reorderTile(fromIdx, destIdx);
+    return {
+      ok: true,
+      type: 'info',
+      text: desc,
+      newIdx: destIdx,
+    };
+  };
+
+  const handleTileMoveSubmit = (idx: number) => {
+    const res = executeMoveToPageNumber(idx, moveTargetInput);
+    setMoveFeedback({ type: res.type, text: res.text });
+    if (res.ok) {
+      setMovePromptTileId(null);
+      setMoveTargetInput('');
+      setStatusMsg(res.text);
+      setErrorMsg('');
+      setTimeout(() => setStatusMsg(''), 3500);
+    }
+  };
+
   const rotateTile = (idx: number) => {
     setTiles((prev) =>
       prev.map((t, i) => (i === idx ? { ...t, rotationDeg: (t.rotationDeg + 90) % 360 } : t)),
@@ -187,13 +339,88 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
 
   const deleteTile = (idx: number) => {
     if (tiles.length <= 1) return;
-    setTiles((prev) => prev.filter((_, i) => i !== idx));
+    const deletedTile = tiles[idx];
+    const nextTiles = tiles.filter((_, i) => i !== idx);
+    setTiles(nextTiles);
+    if (deletedTile && zoomTileId === deletedTile.id) {
+      const replacement = nextTiles[Math.min(idx, nextTiles.length - 1)];
+      setZoomTileId(replacement ? replacement.id : null);
+      setZoomMoveFeedback(null);
+    }
+    if (deletedTile && movePromptTileId === deletedTile.id) {
+      setMovePromptTileId(null);
+    }
   };
 
   const toggleSelectTile = (idx: number) => {
     setTiles((prev) =>
       prev.map((t, i) => (i === idx ? { ...t, selected: !t.selected } : t)),
     );
+  };
+
+  const zoomTileIdx = zoomTileId ? tiles.findIndex((t) => t.id === zoomTileId) : -1;
+  const zoomTile = zoomTileIdx >= 0 ? tiles[zoomTileIdx] : null;
+
+  // Render crisp high-resolution page preview whenever the zoomed page changes
+  useEffect(() => {
+    if (!zoomTile || !activeBytes) {
+      setZoomHighResUrl(null);
+      setZoomLoading(false);
+      return;
+    }
+    const origPageNum = zoomTile.originalPageIndex + 1;
+    const cached = highResCacheRef.current.get(origPageNum);
+    if (cached) {
+      setZoomHighResUrl(cached);
+      setZoomLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setZoomHighResUrl(null);
+    setZoomLoading(true);
+    void (async () => {
+      try {
+        const rendered = await renderPdfPageToDataUrl(activeBytes, origPageNum, 2.0, 'image/jpeg');
+        if (!cancelled) {
+          highResCacheRef.current.set(origPageNum, rendered.dataUrl);
+          setZoomHighResUrl(rendered.dataUrl);
+        }
+      } catch {
+        // Keep tile thumbnail as fallback
+      } finally {
+        if (!cancelled) setZoomLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [zoomTile?.originalPageIndex, activeBytes]);
+
+  // Keyboard navigation for Popup Zoom View (Esc, ArrowLeft, ArrowRight)
+  useEffect(() => {
+    if (!zoomTileId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'Escape') {
+        setZoomTileId(null);
+      } else if (e.key === 'ArrowLeft' && zoomTileIdx > 0) {
+        setZoomTileId(tiles[zoomTileIdx - 1].id);
+        setZoomMoveFeedback(null);
+      } else if (e.key === 'ArrowRight' && zoomTileIdx >= 0 && zoomTileIdx < tiles.length - 1) {
+        setZoomTileId(tiles[zoomTileIdx + 1].id);
+        setZoomMoveFeedback(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomTileId, zoomTileIdx, tiles]);
+
+  const openZoomPreview = (tile: PageTile) => {
+    setZoomTileId(tile.id);
+    setZoomLevel(1);
+    setZoomMoveInput('');
+    setZoomMoveFeedback(null);
   };
 
   const handleApplyPageOrder = async () => {
@@ -252,10 +479,29 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
     try {
       const splitBytes = await splitPdf(activeBytes, selectedPages);
       const base = activeDoc.title.replace(/\.pdf$/i, '');
-      const splitTitle = `${base} (Pages ${selectedPages.join(',')})`;
+      const ranges: string[] = [];
+      let start = selectedPages[0];
+      let prev = selectedPages[0];
+      for (let i = 1; i < selectedPages.length; i++) {
+        const cur = selectedPages[i];
+        if (cur === prev + 1) {
+          prev = cur;
+        } else {
+          ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
+          start = cur;
+          prev = cur;
+        }
+      }
+      ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
+      const rangeSummary =
+        ranges.join(',').length <= 36
+          ? ranges.join(',')
+          : `${ranges.slice(0, 3).join(',')}_plus_${selectedPages.length}p`;
+      const rangeFileToken = rangeSummary.replace(/,/g, '_');
+      const splitTitle = `${base} (Pages ${rangeSummary})`;
       const savedExport: SavedPdfExport = {
         bytes: splitBytes,
-        filename: `${base}_pages_${selectedPages.join('-')}.pdf`,
+        filename: `${base.slice(0, 80)}_pages_${rangeFileToken}.pdf`,
       };
       lastInternalSavedBytesRef.current = splitBytes;
       await onSaveNewPdf(splitBytes, splitTitle, 'split');
@@ -345,12 +591,23 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
         beforeSize: activeBytes.byteLength,
         afterSize: out.byteLength,
       });
-      setStatusMsg('Compression complete — save changes to enable Download PDF.');
+      const savedBytes = Math.max(0, activeBytes.byteLength - out.byteLength);
+      const pct =
+        activeBytes.byteLength > 0
+          ? Math.round((savedBytes / activeBytes.byteLength) * 100)
+          : 0;
+      setStatusMsg(
+        savedBytes > 0
+          ? `Compression complete (${pct}% smaller) — save changes to enable Download PDF.`
+          : 'This PDF is already optimally compressed — save changes to export a clean ISO 32000-2 copy.',
+      );
       completeBackgroundTask(
         taskId,
-        `Compressed from ${formatBytes(activeBytes.byteLength)} to ${formatBytes(out.byteLength)}.`,
+        savedBytes > 0
+          ? `Compressed from ${formatBytes(activeBytes.byteLength)} to ${formatBytes(out.byteLength)} (${pct}% smaller).`
+          : `Already optimal at ${formatBytes(out.byteLength)}.`,
       );
-      setTimeout(() => setStatusMsg(''), 3500);
+      setTimeout(() => setStatusMsg(''), 4000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Compression failed.';
       setErrorMsg(msg);
@@ -516,84 +773,284 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
           ) : loadingPages ? (
             <p className="text-sm text-slate-500 py-6 text-center">Rendering page grid...</p>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-              {tiles.map((tile, idx) => (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2">
+                <span>
+                  Drag any page card to reorder, click a page thumbnail to open <strong>Popup Zoom View</strong>, or use <strong>Move to #</strong> to jump directly to a page number.
+                </span>
+                {selectedCount === 1 && (() => {
+                  const singleSelectedIdx = tiles.findIndex((t) => t.selected);
+                  const singleTile = singleSelectedIdx >= 0 ? tiles[singleSelectedIdx] : null;
+                  if (!singleTile) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-slate-700">
+                        Selected: Page {singleSelectedIdx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openZoomPreview(singleTile)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                      >
+                        <ZoomIn className="w-3 h-3" />
+                        Zoom View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMovePromptTileId(singleTile.id);
+                          setMoveTargetInput('');
+                          setMoveFeedback(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md"
+                      >
+                        <ArrowRightLeft className="w-3 h-3" />
+                        Move to Page...
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {moveFeedback && !movePromptTileId && (
                 <div
-                  key={tile.id}
-                  className={`border rounded-xl p-2.5 flex flex-col gap-2 transition-colors ${
-                    tile.selected ? 'border-blue-600 bg-blue-50/50' : 'border-slate-200 bg-slate-50'
+                  className={`px-3 py-2 rounded-lg text-xs font-medium border ${
+                    moveFeedback.type === 'warn'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
                   }`}
                 >
-                  <div className="flex items-center justify-between text-xs text-slate-600">
-                    <button
-                      type="button"
-                      onClick={() => toggleSelectTile(idx)}
-                      className="inline-flex items-center gap-1 font-mono tabular-nums hover:text-blue-600"
-                    >
-                      {tile.selected ? (
-                        <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
-                      ) : (
-                        <Square className="w-3.5 h-3.5 text-slate-400" />
-                      )}
-                      P{tile.pageNumber}
-                    </button>
-                    {tile.rotationDeg > 0 && (
-                      <span className="text-[11px] font-mono text-blue-700">{tile.rotationDeg}°</span>
-                    )}
-                  </div>
-
-                  <div className="aspect-[3/4] bg-white border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center">
-                    <img
-                      src={tile.thumbUrl}
-                      alt={`Page ${tile.pageNumber}`}
-                      className="max-w-full max-h-full object-contain transition-transform"
-                      style={{ transform: `rotate(${tile.rotationDeg}deg)` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => moveTile(idx, -1)}
-                        disabled={idx === 0}
-                        title="Move left"
-                        className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveTile(idx, 1)}
-                        disabled={idx === tiles.length - 1}
-                        title="Move right"
-                        className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded"
-                      >
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => rotateTile(idx)}
-                        title="Rotate 90°"
-                        className="p-1 text-slate-500 hover:text-blue-600 rounded"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteTile(idx)}
-                        disabled={tiles.length <= 1}
-                        title="Delete page"
-                        className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                  {moveFeedback.text}
                 </div>
-              ))}
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                {tiles.map((tile, idx) => {
+                  const isDragging = draggedIdx === idx;
+                  const isDropTarget = dragOverIdx === idx && draggedIdx !== null && draggedIdx !== idx;
+                  const isMoveOpen = movePromptTileId === tile.id;
+                  const wasMoved = tile.pageNumber !== idx + 1;
+
+                  return (
+                    <div
+                      key={tile.id}
+                      draggable={!isMoveOpen}
+                      onDragStart={(e) => {
+                        setDraggedIdx(idx);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', String(idx));
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverIdx !== idx) setDragOverIdx(idx);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverIdx === idx) setDragOverIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const fromRaw = e.dataTransfer.getData('text/plain');
+                        const from = draggedIdx !== null ? draggedIdx : Number.parseInt(fromRaw, 10);
+                        if (!Number.isNaN(from) && from !== idx) {
+                          reorderTile(from, idx);
+                          setStatusMsg(`Moved Page ${from + 1} to Page ${idx + 1}.`);
+                          setErrorMsg('');
+                          setTimeout(() => setStatusMsg(''), 3000);
+                        }
+                        setDraggedIdx(null);
+                        setDragOverIdx(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedIdx(null);
+                        setDragOverIdx(null);
+                      }}
+                      className={`relative border rounded-xl p-2.5 flex flex-col gap-2 transition-all select-none ${
+                        isDragging
+                          ? 'opacity-45 scale-95 border-blue-400 bg-blue-50/40'
+                          : isDropTarget
+                            ? 'ring-2 ring-blue-500 border-blue-500 bg-blue-50/80 shadow-md'
+                            : tile.selected
+                              ? 'border-blue-600 bg-blue-50/50'
+                              : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                      } ${!isMoveOpen ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                    >
+                      {isDropTarget && (
+                        <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-semibold whitespace-nowrap shadow-xs pointer-events-none">
+                          Drop → Page {idx + 1}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-xs text-slate-600 gap-1">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectTile(idx)}
+                            className="inline-flex items-center gap-1 font-mono tabular-nums hover:text-blue-600 truncate"
+                            title="Select page"
+                          >
+                            {tile.selected ? (
+                              <CheckSquare className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            ) : (
+                              <Square className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span className="font-semibold text-slate-800">P{idx + 1}</span>
+                            {wasMoved && (
+                              <span className="text-[10px] text-slate-400">(was {tile.pageNumber})</span>
+                            )}
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {tile.rotationDeg > 0 && (
+                            <span className="text-[10px] font-mono text-blue-700">{tile.rotationDeg}°</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openZoomPreview(tile)}
+                            title="Popup Zoom View"
+                            className="p-0.5 text-slate-500 hover:text-blue-600 rounded"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openZoomPreview(tile)}
+                        title="Click to open Popup Zoom View"
+                        className="group relative aspect-[3/4] bg-white border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <img
+                          src={tile.thumbUrl}
+                          alt={`Page ${idx + 1}`}
+                          draggable={false}
+                          className="max-w-full max-h-full object-contain transition-transform"
+                          style={{ transform: `rotate(${tile.rotationDeg}deg)` }}
+                        />
+                        <span className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/15 transition-colors flex items-center justify-center">
+                          <span className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900/80 text-white text-[10px] font-semibold shadow-xs">
+                            <ZoomIn className="w-3 h-3" />
+                            Zoom
+                          </span>
+                        </span>
+                      </button>
+
+                      {isMoveOpen ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleTileMoveSubmit(idx);
+                          }}
+                          className="space-y-1.5 pt-0.5"
+                        >
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              value={moveTargetInput}
+                              onChange={(e) => {
+                                setMoveTargetInput(e.target.value);
+                                setMoveFeedback(null);
+                              }}
+                              placeholder={`0–${tiles.length}`}
+                              autoFocus
+                              aria-label={`Move Page ${idx + 1} to page number`}
+                              className="w-full min-w-0 px-2 py-1 text-xs border border-blue-400 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
+                            />
+                            <button
+                              type="submit"
+                              className="px-2 py-1 text-[11px] font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md shrink-0"
+                            >
+                              Go
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovePromptTileId(null);
+                                setMoveTargetInput('');
+                                setMoveFeedback(null);
+                              }}
+                              title="Cancel"
+                              className="p-1 text-slate-400 hover:text-slate-700 rounded-md shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-slate-500 leading-tight">
+                            0 = before P1 · &gt;{tiles.length} = end
+                          </p>
+                          {moveFeedback && (
+                            <p
+                              className={`text-[10px] font-medium leading-tight ${
+                                moveFeedback.type === 'warn' ? 'text-amber-700' : 'text-blue-700'
+                              }`}
+                            >
+                              {moveFeedback.text}
+                            </p>
+                          )}
+                        </form>
+                      ) : (
+                        <div className="flex items-center justify-between pt-1">
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => moveTile(idx, -1)}
+                              disabled={idx === 0}
+                              title="Move 1 step left"
+                              className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded"
+                            >
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveTile(idx, 1)}
+                              disabled={idx === tiles.length - 1}
+                              title="Move 1 step right"
+                              className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded"
+                            >
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovePromptTileId(tile.id);
+                                setMoveTargetInput('');
+                                setMoveFeedback(null);
+                              }}
+                              disabled={tiles.length <= 1}
+                              title="Move to specific page number"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 disabled:opacity-30 rounded"
+                            >
+                              <ArrowRightLeft className="w-3 h-3" />
+                              Move
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => rotateTile(idx)}
+                              title="Rotate 90°"
+                              className="p-1 text-slate-500 hover:text-blue-600 rounded"
+                            >
+                              <RotateCw className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteTile(idx)}
+                              disabled={tiles.length <= 1}
+                              title="Delete page"
+                              className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </section>
@@ -751,6 +1208,225 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
           </section>
         </div>
       </div>
+
+      {/* Popup Zoom View Modal for inspecting a page before moving, rotating, or deleting */}
+      {zoomTile && zoomTileIdx >= 0 && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setZoomTileId(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-slate-900 tabular-nums">
+                  Page {zoomTileIdx + 1} of {tiles.length}
+                </span>
+                {zoomTile.pageNumber !== zoomTileIdx + 1 && (
+                  <span className="text-xs text-slate-500 font-mono">
+                    (Original P{zoomTile.pageNumber})
+                  </span>
+                )}
+                {zoomTile.rotationDeg > 0 && (
+                  <span className="text-xs font-mono text-blue-700 font-semibold">
+                    · {zoomTile.rotationDeg}°
+                  </span>
+                )}
+                {zoomLoading && (
+                  <span className="text-xs text-slate-500">· Enhancing preview...</span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (zoomTileIdx > 0) {
+                        setZoomTileId(tiles[zoomTileIdx - 1].id);
+                        setZoomMoveFeedback(null);
+                      }
+                    }}
+                    disabled={zoomTileIdx === 0}
+                    title="Previous page (Left arrow)"
+                    className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (zoomTileIdx < tiles.length - 1) {
+                        setZoomTileId(tiles[zoomTileIdx + 1].id);
+                        setZoomMoveFeedback(null);
+                      }
+                    }}
+                    disabled={zoomTileIdx >= tiles.length - 1}
+                    title="Next page (Right arrow)"
+                    className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 border-l border-slate-200"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setZoomLevel((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
+                    disabled={zoomLevel <= 0.75}
+                    title="Zoom out"
+                    className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                  >
+                    <ZoomOut className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomLevel(1)}
+                    title="Reset zoom to 100%"
+                    className="px-2 py-1 text-xs font-mono font-semibold text-slate-700 hover:bg-slate-100 border-x border-slate-200 tabular-nums"
+                  >
+                    {Math.round(zoomLevel * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomLevel((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                    disabled={zoomLevel >= 2.5}
+                    title="Zoom in"
+                    className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setZoomTileId(null)}
+                  title="Close zoom view (Esc)"
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+                  aria-label="Close popup zoom view"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Zoomable Page Viewport */}
+            <div className="flex-1 min-h-0 overflow-auto bg-slate-100 p-6 sm:p-10 flex">
+              <div
+                className="m-auto transition-all origin-center flex items-center justify-center shrink-0"
+                style={{
+                  width: `${Math.round(zoomLevel * 100)}%`,
+                  maxWidth: `${Math.round(zoomLevel * 680)}px`,
+                }}
+              >
+                <img
+                  src={zoomHighResUrl || zoomTile.thumbUrl}
+                  alt={`Zoom preview of Page ${zoomTileIdx + 1}`}
+                  className="w-full h-auto rounded-lg shadow-lg border border-slate-300 bg-white transition-transform"
+                  style={{ transform: `rotate(${zoomTile.rotationDeg}deg)` }}
+                />
+              </div>
+            </div>
+
+            {/* Action Bar: Move to Page No., Rotate, Select, Delete */}
+            <div className="px-4 py-3 border-t border-slate-200 bg-white space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const res = executeMoveToPageNumber(zoomTileIdx, zoomMoveInput);
+                    setZoomMoveFeedback({ type: res.type, text: res.text });
+                    if (res.ok) {
+                      setZoomMoveInput('');
+                      setStatusMsg(res.text);
+                      setErrorMsg('');
+                      setTimeout(() => setStatusMsg(''), 3500);
+                    }
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                    Move to Page No.
+                  </label>
+                  <input
+                    type="number"
+                    value={zoomMoveInput}
+                    onChange={(e) => {
+                      setZoomMoveInput(e.target.value);
+                      setZoomMoveFeedback(null);
+                    }}
+                    placeholder={`0 (start) or 1–${tiles.length}`}
+                    disabled={tiles.length <= 1}
+                    className="w-40 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 tabular-nums"
+                  />
+                  <button
+                    type="submit"
+                    disabled={tiles.length <= 1}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    Move Page
+                  </button>
+                  <span className="text-[11px] text-slate-400 hidden sm:inline">
+                    0 = before P1 · &gt;{tiles.length} = move to end
+                  </span>
+                </form>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleSelectTile(zoomTileIdx)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${
+                      zoomTile.selected
+                        ? 'text-blue-700 bg-blue-50 border-blue-300'
+                        : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {zoomTile.selected ? (
+                      <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                    {zoomTile.selected ? 'Selected' : 'Select'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => rotateTile(zoomTileIdx)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"
+                  >
+                    <RotateCw className="w-3.5 h-3.5 text-blue-600" />
+                    Rotate 90°
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteTile(zoomTileIdx)}
+                    disabled={tiles.length <= 1}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 disabled:opacity-40 rounded-lg"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Page
+                  </button>
+                </div>
+              </div>
+
+              {zoomMoveFeedback && (
+                <div
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                    zoomMoveFeedback.type === 'warn'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
+                  }`}
+                >
+                  {zoomMoveFeedback.text}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
