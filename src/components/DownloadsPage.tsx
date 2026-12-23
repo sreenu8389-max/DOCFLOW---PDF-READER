@@ -13,6 +13,7 @@ import {
   Laptop,
   Loader2,
   Lock,
+  PlayCircle,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -50,6 +51,7 @@ interface DownloadsPageProps {
   onOpenReaderMode: () => void;
   onConnectDrive: () => void;
   onNavigateLegal: (page: LegalPageKind) => void;
+  onOpenDemo?: () => void;
 }
 
 interface AdminBundleItem {
@@ -142,6 +144,7 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
   onOpenReaderMode,
   onConnectDrive,
   onNavigateLegal,
+  onOpenDemo,
 }) => {
   const detectedOs = useMemo(() => detectClientOs(), []);
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
@@ -582,6 +585,27 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
               <p className="text-sm sm:text-base text-slate-600 dark:text-[#94a3b8] leading-relaxed">
                 Install the native 123PDFWORLD Reader on Windows, Linux, or Android to view, highlight, digitally sign, run Indian &amp; World OCR, and listen to PDFs completely offline.
               </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {onOpenDemo && (
+                  <button
+                    type="button"
+                    onClick={onOpenDemo}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition-colors"
+                  >
+                    <PlayCircle className="w-4 h-4" />
+                    Watch Complete Demo Video (2m 51s)
+                  </button>
+                )}
+                <a
+                  href="/demo/123pdfworld-complete-demo.mp4"
+                  download="123pdfworld-complete-demo.mp4"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 dark:text-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-slate-200 dark:border-white/10 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Demo MP4 (6.6 MB)
+                </a>
+              </div>
             </div>
 
             {/* Recommended Download Action for Current Device */}

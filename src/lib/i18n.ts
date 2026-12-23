@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react';
+import {
+  applyFullWebsiteTranslation,
+  isDomTranslating,
+  seedDomTranslationGlossary,
+  subscribeDomTranslationStatus,
+} from './domTranslator';
 
 export type UiLanguageCode =
   | 'en'
@@ -743,9 +749,28 @@ function applyHtmlLangDir(code: UiLanguageCode): void {
   document.documentElement.dir = meta.dir;
 }
 
+function seedGlossaryForLang(code: UiLanguageCode): void {
+  if (code === 'en') return;
+  const dict = TRANSLATIONS[code];
+  if (!dict) return;
+  const pairs: Array<[string, string]> = [];
+  for (const key of Object.keys(EN_DICT) as TranslationKey[]) {
+    const enVal = EN_DICT[key];
+    const trVal = dict[key];
+    if (enVal && trVal && trVal !== enVal) {
+      pairs.push([enVal, trVal]);
+    }
+  }
+  seedDomTranslationGlossary(code, pairs);
+}
+
 export function initI18n(): void {
   currentLang = detectInitialLang();
   applyHtmlLangDir(currentLang);
+  if (currentLang !== 'en') {
+    seedGlossaryForLang(currentLang);
+    applyFullWebsiteTranslation(currentLang);
+  }
 }
 
 export function setUiLanguage(code: UiLanguageCode): void {
@@ -757,7 +782,11 @@ export function setUiLanguage(code: UiLanguageCode): void {
     // ignore
   }
   applyHtmlLangDir(code);
+  if (code !== 'en') {
+    seedGlossaryForLang(code);
+  }
   listeners.forEach((fn) => fn());
+  applyFullWebsiteTranslation(code);
 }
 
 export function translateKey(key: TranslationKey, code: UiLanguageCode = currentLang): string {
@@ -768,16 +797,20 @@ export function useI18n(): {
   lang: UiLanguageCode;
   meta: UiLanguageMeta;
   dir: 'ltr' | 'rtl';
+  isTranslating: boolean;
   setLang: (code: UiLanguageCode) => void;
   t: (key: TranslationKey) => string;
 } {
   const [lang, setState] = useState<UiLanguageCode>(currentLang);
+  const [isTranslating, setIsTranslating] = useState<boolean>(() => isDomTranslating());
 
   useEffect(() => {
     const onChange = () => setState(currentLang);
     listeners.add(onChange);
+    const unsubStatus = subscribeDomTranslationStatus(setIsTranslating);
     return () => {
       listeners.delete(onChange);
+      unsubStatus();
     };
   }, []);
 
@@ -786,6 +819,7 @@ export function useI18n(): {
     lang,
     meta,
     dir: meta.dir,
+    isTranslating,
     setLang: setUiLanguage,
     t: (key: TranslationKey) => translateKey(key, lang),
   };

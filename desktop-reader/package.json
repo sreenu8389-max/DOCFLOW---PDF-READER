@@ -123,12 +123,14 @@
       "category": "Office;Viewer;",
       "mimeTypes": ["application/pdf"],
       "desktop": {
-        "Name": "123PDFWORLD Reader",
-        "GenericName": "Offline PDF Reader & DSC Signer",
-        "Comment": "Offline PDF Viewer with 22 Indian Language OCR and USB DSC Token Signing",
-        "Keywords": "PDF;Reader;Viewer;DSC;Signature;OCR;BOSS;Linux;Indian Languages;",
-        "StartupWMClass": "123pdfworld-reader",
-        "MimeType": "application/pdf;"
+        "entry": {
+          "Name": "123PDFWORLD Reader",
+          "GenericName": "Offline PDF Reader & DSC Signer",
+          "Comment": "Offline PDF Viewer with 22 Indian Language OCR and USB DSC Token Signing",
+          "Keywords": "PDF;Reader;Viewer;DSC;Signature;OCR;BOSS;Linux;Indian Languages;",
+          "StartupWMClass": "123pdfworld-reader",
+          "MimeType": "application/pdf;"
+        }
       }
     },
     "appImage": {

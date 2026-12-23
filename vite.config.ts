@@ -128,6 +128,7 @@ export default defineConfig(() => {
             '**/og-card.jpg',
             '**/og-banner.png',
             '**/assets/aistudio/**',
+            '**/demo/**',
             '**/ocr/**',
             '**/tts/**',
             '**/assets/PhotoScanner-*.js',
@@ -138,6 +139,7 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [
             /^\/__\//,
             /^\/api\//,
+            /^\/demo\//,
             /^\/ads\.txt$/,
             /^\/app-ads\.txt$/,
             /^\/llms\.txt$/,

@@ -45,6 +45,7 @@ export function DownloadReaderButton() { return null; }
       'export const SITE_ADMIN_EMAIL = "";\nexport const OperationType = { CREATE: "create", UPDATE: "update", DELETE: "delete", LIST: "list", GET: "get", WRITE: "write" };\nexport function handleFirestoreError(err) { throw err; }\nexport function recordSiteTrafficHit() {}\nexport function isVerifiedFirebaseAdmin() { return false; }\nexport async function fetchAdminSiteTraffic() { throw new Error("OFFLINE"); }\n',
     'src/components/AdminTrafficModal.tsx': 'export function AdminTrafficModal() { return null; }\n',
     'src/components/SupportDonateModal.tsx': 'export function SupportDonateModal() { return null; }\n',
+    'src/components/DemoVideoModal.tsx': 'export const DEMO_VIDEO_URL = "";\nexport const DEMO_VIDEO_FILENAME = "";\nexport function DemoVideoModal() { return null; }\n',
     'src/lib/donations.ts': `
 export const BUY_ME_A_COFFEE_URL = 'https://buymeacoffee.com/123pdfworld';
 export const DONATION_UPI_ID = 'sreenu8389-9@okaxis';
@@ -322,6 +323,7 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',
+            'demo',
             'appx',
             'docflow-app.ico',
             'favicon.ico',

@@ -28,6 +28,7 @@ export default defineConfig(() => {
     'src/lib/siteTraffic.ts':
       'export const SITE_ADMIN_EMAIL = "";\nexport const OperationType = { CREATE: "create", UPDATE: "update", DELETE: "delete", LIST: "list", GET: "get", WRITE: "write" };\nexport function handleFirestoreError(err) { throw err; }\nexport function recordSiteTrafficHit() {}\nexport function isVerifiedFirebaseAdmin() { return false; }\nexport async function fetchAdminSiteTraffic() { throw new Error("OFFLINE"); }\n',
     'src/components/AdminTrafficModal.tsx': 'export function AdminTrafficModal() { return null; }\n',
+    'src/components/DemoVideoModal.tsx': 'export const DEMO_VIDEO_URL = "";\nexport const DEMO_VIDEO_FILENAME = "";\nexport function DemoVideoModal() { return null; }\n',
   };
 
   return {
@@ -147,6 +148,7 @@ export default defineConfig(() => {
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',
+            'demo',
             'appx',
           ]) {
             const target = path.join(outDir, rel);

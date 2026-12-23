@@ -15,6 +15,7 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  PlayCircle,
   Smartphone,
   Sparkles,
   Wrench,
@@ -91,6 +92,7 @@ import { getDocFlowNative, type NativePdfFilePayload } from './types/docflowNati
 import { ThemeSelector } from './components/ThemeSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { useI18n } from './lib/i18n';
+import { refreshFullWebsiteTranslation } from './lib/domTranslator';
 import {
   BackgroundTaskFloatingDock,
   BackgroundTaskHeaderButton,
@@ -134,6 +136,9 @@ const DownloadsPage = lazy(() =>
 );
 const SupportDonateModal = lazy(() =>
   import('./components/SupportDonateModal').then((m) => ({ default: m.SupportDonateModal })),
+);
+const DemoVideoModal = lazy(() =>
+  import('./components/DemoVideoModal').then((m) => ({ default: m.DemoVideoModal })),
 );
 
 const ToolFallback = () => (
@@ -272,6 +277,7 @@ function DocFlowShell() {
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showTrafficModal, setShowTrafficModal] = useState(false);
   const [showDonateModal, setShowDonateModal] = useState(false);
+  const [showDemoModal, setShowDemoModal] = useState(false);
   const [donatePromptReason, setDonatePromptReason] = useState<DonationPromptReason>('manual');
   const [donateTaskLabel, setDonateTaskLabel] = useState<string | null>(null);
   const showDonateModalRef = useRef(false);
@@ -322,9 +328,17 @@ function DocFlowShell() {
     }
   }, [isOnline, isAirGapDesktop]);
 
-  const { t } = useI18n();
+  const { t, lang: uiLang } = useI18n();
 
   usePageSeo(section, legalPage, readerMode, activeDoc?.title || null);
+
+  useEffect(() => {
+    if (uiLang === 'en') return;
+    const id = window.requestAnimationFrame(() => {
+      refreshFullWebsiteTranslation();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [section, legalPage, readerMode, uiLang]);
 
   const navigateSection = useCallback((nextSection: WorkspaceSection) => {
     setLegalPage(null);
@@ -2264,6 +2278,8 @@ function DocFlowShell() {
                 </button>
               ))}
 
+            <LanguageSelector compact />
+
             <MobileReaderAppMenu
               activeDocTitle={activeDoc?.title}
               activePdfBytes={activeBytes}
@@ -2640,6 +2656,17 @@ function DocFlowShell() {
           {!isAirGapDesktop && (
             <button
               type="button"
+              onClick={() => setShowDemoModal(true)}
+              title="Watch complete end-to-end HD Demo Video (Read Aloud, Audiobook, Sing Aloud & Offline Readers)"
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 hover:border-indigo-300 dark:text-indigo-200 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:border-indigo-500/30 rounded-[10px] transition-colors whitespace-nowrap shrink-0"
+            >
+              <PlayCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+              <span className="hidden lg:inline">Watch Demo</span>
+            </button>
+          )}
+          {!isAirGapDesktop && (
+            <button
+              type="button"
               onClick={openManualDonateModal}
               title="Support 123PDFWORLD — Help keep every PDF tool free forever"
               className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 dark:text-rose-200 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/30 rounded-[10px] transition-colors whitespace-nowrap shrink-0"
@@ -2690,7 +2717,10 @@ function DocFlowShell() {
                 ) : (
                   <GoogleDriveLogo className="w-4 h-4" />
                 )}
-                <span className="hidden xl:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[130px] truncate">
+                <span
+                  data-no-translate="true"
+                  className="hidden xl:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[130px] truncate"
+                >
                   {user.displayName || user.email}
                 </span>
               </button>
@@ -2841,6 +2871,29 @@ function DocFlowShell() {
                   <Laptop className={`w-4 h-4 shrink-0 ${section === 'downloads' ? 'text-white' : 'text-blue-600 dark:text-[#38bdf8]'}`} />
                   <span>Desktop &amp; Mobile Apps</span>
                 </button>
+              )}
+              {!isAirGapDesktop && (
+                sidebarCollapsed ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowDemoModal(true)}
+                    title="Watch Full HD Demo Video"
+                    aria-label="Watch Full HD Demo Video"
+                    className="w-12 h-12 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 hover:border-indigo-300 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20 flex items-center justify-center transition-colors"
+                  >
+                    <PlayCircle className="w-4 h-4 shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowDemoModal(true)}
+                    title="Watch or Download Complete HD Demo Video"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold border border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200 dark:hover:bg-indigo-500/20 transition-all whitespace-nowrap"
+                  >
+                    <PlayCircle className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                    <span>Watch Demo Video</span>
+                  </button>
+                )
               )}
               {!isAirGapDesktop && (
                 sidebarCollapsed ? (
@@ -3175,6 +3228,7 @@ function DocFlowShell() {
                   onOpenReaderMode={enterReaderMode}
                   onConnectDrive={handleOpenDriveConnect}
                   onNavigateLegal={navigateLegal}
+                  onOpenDemo={() => setShowDemoModal(true)}
                 />
               </Suspense>
             </div>
@@ -3300,6 +3354,15 @@ function DocFlowShell() {
             defaultName={user?.displayName || null}
             promptReason={donatePromptReason}
             taskLabel={donateTaskLabel}
+          />
+        </Suspense>
+      )}
+
+      {showDemoModal && !isAirGapDesktop && (
+        <Suspense fallback={null}>
+          <DemoVideoModal
+            open={showDemoModal}
+            onClose={() => setShowDemoModal(false)}
           />
         </Suspense>
       )}

@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { DocFlowLogo } from './DocFlowLogo';
 import { ThemeSelector } from './ThemeSelector';
+import { LanguageSelector } from './LanguageSelector';
 
 export type LegalPageKind = 'privacy-policy' | 'terms-and-conditions' | 'support' | 'about';
 
@@ -92,6 +93,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
             >
               Terms &amp; Conditions
             </a>
+            <LanguageSelector compact />
             <ThemeSelector compact />
             <a
               href="/"

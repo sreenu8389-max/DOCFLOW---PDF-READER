@@ -76,10 +76,24 @@ export async function requestBrowserNotificationPermission(): Promise<Notificati
     return 'granted';
   }
   try {
-    const result = await Notification.requestPermission();
+    const result = await new Promise<NotificationPermission>((resolve) => {
+      try {
+        const maybePromise = Notification.requestPermission((perm) => {
+          resolve(perm);
+        });
+        if (maybePromise && typeof (maybePromise as Promise<NotificationPermission>).then === 'function') {
+          (maybePromise as Promise<NotificationPermission>)
+            .then((perm) => resolve(perm))
+            .catch(() => resolve(Notification.permission));
+        }
+      } catch {
+        resolve(Notification.permission);
+      }
+    });
     emit();
     return result;
   } catch {
+    emit();
     return Notification.permission;
   }
 }

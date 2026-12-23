@@ -391,6 +391,15 @@ async function startServer() {
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.sendFile(filePath);
   });
+  app.use(
+    '/demo',
+    express.static(
+      process.env.NODE_ENV === 'production'
+        ? path.resolve(__dirname, 'dist', 'demo')
+        : path.resolve(__dirname, 'public', 'demo'),
+      { maxAge: '1d' },
+    ),
+  );
 
   // Server-side Admin Verification (Firebase ID Token or Google OAuth2 Access Token bound to this app)
   const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'sreenu8389@gmail.com').trim().toLowerCase();

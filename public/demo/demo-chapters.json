@@ -1,0 +1,61 @@
+{
+  "totalDurationSec": 171.36,
+  "chapters": [
+    {
+      "id": "intro",
+      "shortLabel": "Intro",
+      "title": "123PDFWORLD \u2014 The Complete Free PDF Suite",
+      "startSec": 0.0,
+      "durationSec": 14.75
+    },
+    {
+      "id": "tools",
+      "shortLabel": "25+ PDF Tools",
+      "title": "Every PDF Tool You Need in One Place",
+      "startSec": 14.75,
+      "durationSec": 18.58
+    },
+    {
+      "id": "editor",
+      "shortLabel": "Edit & DSC Sign",
+      "title": "Click-to-Edit Text, Images, Signatures & USB DSC",
+      "startSec": 33.33,
+      "durationSec": 17.85
+    },
+    {
+      "id": "readaloud",
+      "shortLabel": "Read Aloud (Live Telugu)",
+      "title": "22 Indian + 60+ World Languages \u2014 OCR, Translate & Read Aloud",
+      "startSec": 51.18,
+      "durationSec": 27.63
+    },
+    {
+      "id": "audiobook",
+      "shortLabel": "Audiobook (Live)",
+      "title": "Turn Any PDF Into a Studio Audiobook",
+      "startSec": 78.81,
+      "durationSec": 26.58
+    },
+    {
+      "id": "singing",
+      "shortLabel": "Sing Aloud (Live)",
+      "title": "Sing Aloud \u2014 Turn Poems, Hymns & Notes Into Songs",
+      "startSec": 105.39,
+      "durationSec": 30.27
+    },
+    {
+      "id": "offline",
+      "shortLabel": "Offline Readers",
+      "title": "100% Offline Readers \u2014 Zero Internet Needed",
+      "startSec": 135.66,
+      "durationSec": 21.5
+    },
+    {
+      "id": "finale",
+      "shortLabel": "Forever Free",
+      "title": "123pdfworld.com \u2014 Forever Free For Everyone",
+      "startSec": 157.16,
+      "durationSec": 14.2
+    }
+  ]
+}
