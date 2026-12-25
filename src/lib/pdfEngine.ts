@@ -415,6 +415,7 @@ export async function saveAsPdf20(
 
   const saved = await pdfDoc.save({
     useObjectStreams: true,
+    updateFieldAppearances: false,
     ...(opts?.addDefaultPage !== undefined ? { addDefaultPage: opts.addDefaultPage } : {}),
   });
 

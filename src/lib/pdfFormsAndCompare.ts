@@ -1,5 +1,6 @@
 import {
   PDFArray,
+  PDFBool,
   PDFCheckBox,
   PDFDict,
   PDFDocument,
@@ -64,8 +65,14 @@ export interface SignatureStampSpec {
 
 export const DOCFLOW_START_BUTTON_FIELD = 'DocFlow_Start_Button';
 export const DOCFLOW_TIMER_DISPLAY_FIELD = 'DocFlow_Timer_Display';
+export const DOCFLOW_TIMER_STATE_FIELD = 'DocFlow_Timer_State';
+export const DOCFLOW_FOOTER_TOOLS_URL = 'https://123pdfworld.com/tools';
+export const DOCFLOW_FOOTER_READER_URL =
+  'https://apps.microsoft.com/detail/9N0RB2RW6W5T?hl=en-us&gl=IN&ocid=pdpshare';
 
 export interface TimedFormSessionConfig {
+  /** Stable unique ID for this generated timed form (tracks elapsed time across reopens) */
+  sessionId?: string;
   /** Block core fillable fields until user clicks the Start button */
   requireStartButton: boolean;
   /** Optional timer that starts when the Start button is clicked */
@@ -78,9 +85,15 @@ export interface TimedFormSessionConfig {
   nonCoreFieldNames: string[];
   /** Custom Start button text (default: "Start Test / Form") */
   startButtonLabel?: string;
-  /** True once fixed time expired and the form was auto-saved & locked */
+  /** True once fixed time expired OR user clicked Save & Finish and locked core fields */
   lockedAfterExpiry?: boolean;
-  /** ISO timestamp when locked after expiry */
+  /** True when locked by the user confirming "Save & Finish" rather than timer expiry */
+  completedByUser?: boolean;
+  /** Remaining seconds saved in a Draft so reopening resumes the countdown accurately */
+  remainingSeconds?: number;
+  /** Elapsed seconds recorded when saving a Draft or finishing */
+  elapsedSeconds?: number;
+  /** ISO timestamp when locked */
   lockedAtIso?: string;
 }
 
@@ -129,6 +142,10 @@ export function parseTimedFormSessionFromKeywords(
     const parsed = JSON.parse(json) as Partial<TimedFormSessionConfig>;
     if (!parsed || typeof parsed !== 'object') return null;
     return {
+      sessionId:
+        typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
+          ? parsed.sessionId.trim()
+          : undefined,
       requireStartButton: Boolean(parsed.requireStartButton),
       enableTimer: Boolean(parsed.enableTimer),
       durationMinutes:
@@ -144,10 +161,80 @@ export function parseTimedFormSessionFromKeywords(
           ? parsed.startButtonLabel.trim()
           : 'Start Filling',
       lockedAfterExpiry: Boolean(parsed.lockedAfterExpiry),
+      completedByUser: Boolean(parsed.completedByUser),
+      remainingSeconds:
+        typeof parsed.remainingSeconds === 'number' && Number.isFinite(parsed.remainingSeconds)
+          ? Math.max(0, Math.round(parsed.remainingSeconds))
+          : undefined,
+      elapsedSeconds:
+        typeof parsed.elapsedSeconds === 'number' && Number.isFinite(parsed.elapsedSeconds)
+          ? Math.max(0, Math.round(parsed.elapsedSeconds))
+          : undefined,
       lockedAtIso: typeof parsed.lockedAtIso === 'string' ? parsed.lockedAtIso : undefined,
     };
   } catch {
     return null;
+  }
+}
+
+function mergeAcrobatTimerStateIntoSession(
+  pdfDoc: PDFDocument,
+  base: TimedFormSessionConfig | null,
+): TimedFormSessionConfig | null {
+  if (!base) return null;
+  try {
+    const form = pdfDoc.getForm();
+    const stateField = form.getFields().find((f) => f.getName() === DOCFLOW_TIMER_STATE_FIELD);
+    const displayField = form.getFields().find((f) => f.getName() === DOCFLOW_TIMER_DISPLAY_FIELD);
+    let stateRem: number | undefined;
+    let stateElap: number | undefined;
+    let stateLocked = false;
+    if (stateField instanceof PDFTextField) {
+      const raw = (stateField.getText() || '').trim();
+      if (raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw) as { rem?: number; elap?: number; locked?: number | boolean };
+          if (typeof parsed.rem === 'number' && Number.isFinite(parsed.rem)) {
+            stateRem = Math.max(0, Math.round(parsed.rem));
+          }
+          if (typeof parsed.elap === 'number' && Number.isFinite(parsed.elap)) {
+            stateElap = Math.max(0, Math.round(parsed.elap));
+          }
+          if (parsed.locked === 1 || parsed.locked === true) {
+            stateLocked = true;
+          }
+        } catch {
+          // Ignore malformed state JSON
+        }
+      }
+    }
+    if (displayField instanceof PDFTextField) {
+      const disp = (displayField.getText() || '').trim();
+      if (/TIME\s*UP|LOCKED/i.test(disp)) {
+        stateLocked = true;
+      }
+    }
+    const totalBudgetSec = base.enableTimer && base.durationMinutes > 0 ? Math.round(base.durationMinutes * 60) : 0;
+    let mergedRem = base.remainingSeconds;
+    if (typeof stateRem === 'number') {
+      mergedRem = typeof mergedRem === 'number' ? Math.min(mergedRem, stateRem) : stateRem;
+    }
+    let mergedElap = base.elapsedSeconds;
+    if (typeof stateElap === 'number') {
+      mergedElap = typeof mergedElap === 'number' ? Math.max(mergedElap, stateElap) : stateElap;
+    }
+    const expiredByRemaining =
+      totalBudgetSec > 0 && typeof mergedRem === 'number' && mergedRem <= 0 && base.autoSaveAndLockOnExpiry !== false;
+    const lockedAfterExpiry = Boolean(base.lockedAfterExpiry || stateLocked || expiredByRemaining);
+    return {
+      ...base,
+      lockedAfterExpiry,
+      requireStartButton: lockedAfterExpiry ? false : base.requireStartButton,
+      remainingSeconds: lockedAfterExpiry && !base.completedByUser ? 0 : mergedRem,
+      elapsedSeconds: mergedElap,
+    };
+  } catch {
+    return base;
   }
 }
 
@@ -157,7 +244,8 @@ export async function readTimedFormSessionFromPdfBytes(
 ): Promise<TimedFormSessionConfig | null> {
   try {
     const pdfDoc = await loadReadablePdfDocument(bytes, password);
-    return parseTimedFormSessionFromKeywords(pdfDoc.getKeywords());
+    const parsed = parseTimedFormSessionFromKeywords(pdfDoc.getKeywords());
+    return mergeAcrobatTimerStateIntoSession(pdfDoc, parsed);
   } catch {
     return null;
   }
@@ -709,7 +797,10 @@ export async function inspectPdfFormFields(
   const pageCount = pages.length;
   const fields: InspectedFormField[] = [];
   const editableSpecs: NewAcroFormFieldSpec[] = [];
-  const sessionConfig = parseTimedFormSessionFromKeywords(pdfDoc.getKeywords());
+  const sessionConfig = mergeAcrobatTimerStateIntoSession(
+    pdfDoc,
+    parseTimedFormSessionFromKeywords(pdfDoc.getKeywords()),
+  );
   const nonCoreSet = new Set(sessionConfig?.nonCoreFieldNames || []);
 
   try {
@@ -719,7 +810,11 @@ export async function inspectPdfFormFields(
 
     for (const f of allFields) {
       const name = f.getName();
-      if (name === DOCFLOW_START_BUTTON_FIELD || name === DOCFLOW_TIMER_DISPLAY_FIELD) {
+      if (
+        name === DOCFLOW_START_BUTTON_FIELD ||
+        name === DOCFLOW_TIMER_DISPLAY_FIELD ||
+        name === DOCFLOW_TIMER_STATE_FIELD
+      ) {
         continue;
       }
       const rawReadOnly = f.isReadOnly();
@@ -758,7 +853,7 @@ export async function inspectPdfFormFields(
       const maxWords = maxWordsMatch ? Math.max(1, parseInt(maxWordsMatch[1], 10)) : undefined;
       const disablePaste =
         /paste\s*disabled|no[- ]?paste|manual\s+typing\s+only/i.test(tuStr) ||
-        /event\.change\.length\s*>\s*1/i.test(keystrokeJs);
+        /event\.change\.length\s*>\s*(?:1|24)/i.test(keystrokeJs);
 
       const toTopLeftRect = (r: { x: number; y: number; width: number; height: number }) => ({
         x: Math.max(0, Math.round((r.x - crop.x) * 10) / 10),
@@ -1076,6 +1171,11 @@ function ensureAcroFormFontResources(
     if (!acroDict.has(PDFName.of('DA'))) {
       acroDict.set(PDFName.of('DA'), PDFString.of('/Helv 10 Tf 0.059 0.090 0.165 rg'));
     }
+    // CRITICAL FOR INDIC & UNICODE TEXT (Telugu, Hindi, Tamil, Kannada, Malayalam, etc.):
+    // Setting /NeedAppearances true instructs Adobe Acrobat, Chrome PDFium, Edge, Firefox PDF.js,
+    // and Foxit to render live field appearances with full OS Unicode / Indic font fallback instead
+    // of blocking or garbling non-WinAnsi Indic characters!
+    acroDict.set(PDFName.of('NeedAppearances'), PDFBool.True);
   } catch {
     // Non-fatal fallback
   }
@@ -1092,6 +1192,10 @@ function applyAcroFieldTextFormat(
   const colorHex = fmt.textColorHex || '#0f172a';
   const daStr = buildAcroDefaultAppearanceString(family, fs, colorHex);
   const matchedFont = embeddedFonts[family] || embeddedFonts.Helvetica;
+
+  // Check if field currently holds non-WinAnsi Unicode / Indic text
+  const rawV = decodePdfStringValue(field.acroField.dict.get(PDFName.of('V')));
+  const hasUnicodeText = hasNonWinAnsiChars(rawV);
 
   try {
     if (field instanceof PDFTextField || field instanceof PDFDropdown) {
@@ -1113,17 +1217,23 @@ function applyAcroFieldTextFormat(
         const q = fmt.textAlign === 'center' ? 1 : fmt.textAlign === 'right' ? 2 : 0;
         widget.dict.set(PDFName.of('Q'), PDFNumber.of(q));
       }
+      if (hasUnicodeText) {
+        // Remove stale WinAnsi /AP stream so Acrobat & browser viewers synthesize crisp Unicode/Indic glyphs from UTF-16BE /V
+        widget.dict.delete(PDFName.of('AP'));
+      }
     }
   } catch {
     // Keep going
   }
 
-  try {
-    if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList) {
-      field.defaultUpdateAppearances(matchedFont);
+  if (!hasUnicodeText) {
+    try {
+      if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList) {
+        field.defaultUpdateAppearances(matchedFont);
+      }
+    } catch {
+      // Fallback if field has no widgets yet or non-WinAnsi characters
     }
-  } catch {
-    // Fallback if field has no widgets yet or non-WinAnsi characters
   }
 
   // Re-assert exact custom /DA (with color & alias) after defaultUpdateAppearances
@@ -1133,6 +1243,9 @@ function applyAcroFieldTextFormat(
     field.acroField.dict.set(PDFName.of('DA'), PDFString.of(postDa));
     for (const widget of field.acroField.getWidgets()) {
       widget.dict.set(PDFName.of('DA'), PDFString.of(postDa));
+      if (hasUnicodeText) {
+        widget.dict.delete(PDFName.of('AP'));
+      }
     }
   } catch {
     // Ignore
@@ -1177,9 +1290,10 @@ function applyTextFieldKeystrokeGuards(
   // Build standards-compliant Acrobat JS Keystroke script (/AA -> /K)
   const jsParts: string[] = [];
   if (disablePaste) {
-    // Manual typing enters 0 or 1 character per keystroke; pasting enters >1 chars
+    // Allow single keystrokes AND Indic / Unicode phonetic IME syllable/word commits (e.g. Telugu/Hindi IME),
+    // while blocking multi-word, multi-line, or bulk clipboard pastes!
     jsParts.push(
-      'if (event.change && event.change.length > 1) { app.beep(0); event.rc = false; }',
+      'if (event.change && (event.change.length > 24 || /[\\r\\n]/.test(event.change) || (event.change.length > 1 && /\\s+\\S/.test(event.change.trim())))) { app.beep(0); event.rc = false; }',
     );
   }
   if (maxWords && maxWords > 0) {
@@ -1443,6 +1557,8 @@ export async function fillAndCreatePdfForm(
     password?: string;
     formTextFormat?: AcroFormTextFormatOptions;
     disablePaste?: boolean;
+    /** Stamp non-removable 123PDFWorld generator & Reader app footer with active clickable links on every page */
+    addGeneratorFooter?: boolean;
   },
 ): Promise<{ bytes: Uint8Array; fieldCount: number; textEditCount: number }> {
   const pdfDoc = await loadReadablePdfDocument(bytes, options.password || '');
@@ -1578,25 +1694,30 @@ export async function fillAndCreatePdfForm(
           textAlign: globalFmt?.textAlign,
         };
         if (hasNonWinAnsiChars(textVal)) {
+          // Store genuine UTF-16BE Unicode / Indic text in /V so Adobe Acrobat, Chrome, Edge, Firefox & 123PDFReader
+          // display and allow editing Indic scripts natively (with /NeedAppearances true)!
+          field.acroField.dict.set(PDFName.of('V'), PDFHexString.fromText(textVal));
           for (const widget of field.acroField.getWidgets()) {
-            const rect = widget.getRectangle();
-            const pageRef = widget.P();
-            const targetPage =
-              pages.find((p) => p.ref === pageRef) || pages[0];
-            if (targetPage && rect.width > 0 && rect.height > 0) {
-              unicodeOverlays.push({
-                page: targetPage,
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
-                text: textVal,
-                fontSize: effectiveFmt.fontSize,
-                colorHex: effectiveFmt.textColorHex,
-              });
+            widget.dict.delete(PDFName.of('AP'));
+            if (options.flatten) {
+              const rect = widget.getRectangle();
+              const pageRef = widget.P();
+              const targetPage =
+                pages.find((p) => p.ref === pageRef) || pages[0];
+              if (targetPage && rect.width > 0 && rect.height > 0) {
+                unicodeOverlays.push({
+                  page: targetPage,
+                  x: rect.x,
+                  y: rect.y,
+                  width: rect.width,
+                  height: rect.height,
+                  text: textVal,
+                  fontSize: effectiveFmt.fontSize,
+                  colorHex: effectiveFmt.textColorHex,
+                });
+              }
             }
           }
-          field.setText('');
         } else {
           field.setText(textVal);
         }
@@ -1998,16 +2119,19 @@ export async function fillAndCreatePdfForm(
 
       const defVal = spec.defaultValue || (spec.kind === 'date' && spec.placeholder ? spec.placeholder : '');
       if (defVal && hasNonWinAnsiChars(defVal)) {
-        unicodeOverlays.push({
-          page,
-          x: pdfX,
-          y: pdfY,
-          width: w,
-          height: h,
-          text: defVal,
-          fontSize: tfFmt.fontSize,
-          colorHex: tfFmt.textColorHex,
-        });
+        tf.acroField.dict.set(PDFName.of('V'), PDFHexString.fromText(defVal));
+        if (options.flatten) {
+          unicodeOverlays.push({
+            page,
+            x: pdfX,
+            y: pdfY,
+            width: w,
+            height: h,
+            text: defVal,
+            fontSize: tfFmt.fontSize,
+            colorHex: tfFmt.textColorHex,
+          });
+        }
       } else if (defVal) {
         tf.setText(defVal);
       }
@@ -2195,11 +2319,57 @@ export async function fillAndCreatePdfForm(
     }
   }
 
-  // 4. Apply optional Start-button gate, Countdown Timer, Auto-Lock & Acrobat JavaScript
+  // 4. Apply optional Start-button gate, Countdown Timer, Auto-Lock & Acrobat/Foxit Document-Level JavaScript
+  const setDocumentLevelJavaScript = (scriptName: string, jsCode: string | null) => {
+    try {
+      const catalog = pdfDoc.catalog;
+      let namesDict = catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
+      if (!namesDict) {
+        if (!jsCode) return;
+        namesDict = pdfDoc.context.obj({});
+        catalog.set(PDFName.of('Names'), namesDict);
+      }
+      let jsTree = namesDict.lookupMaybe(PDFName.of('JavaScript'), PDFDict);
+      if (!jsTree) {
+        if (!jsCode) return;
+        jsTree = pdfDoc.context.obj({ Names: pdfDoc.context.obj([]) });
+        namesDict.set(PDFName.of('JavaScript'), jsTree);
+      }
+      let jsArr = jsTree.lookupMaybe(PDFName.of('Names'), PDFArray);
+      if (!jsArr) {
+        jsArr = pdfDoc.context.obj([]);
+        jsTree.set(PDFName.of('Names'), jsArr);
+      }
+      // Remove any existing entry with matching scriptName (stored as [name, actionRef, ...])
+      for (let i = jsArr.size() - 2; i >= 0; i -= 2) {
+        const keyStr = decodePdfStringValue(jsArr.get(i));
+        if (keyStr === scriptName) {
+          jsArr.remove(i + 1);
+          jsArr.remove(i);
+        }
+      }
+      if (jsCode) {
+        const jsActionRef = pdfDoc.context.register(
+          pdfDoc.context.obj({
+            Type: PDFName.of('Action'),
+            S: PDFName.of('JavaScript'),
+            JS: PDFHexString.fromText(jsCode),
+          }),
+        );
+        jsArr.push(PDFString.of(scriptName));
+        jsArr.push(jsActionRef);
+      }
+    } catch {
+      // Non-fatal if catalog /Names cannot be updated
+    }
+  };
+
   if (options.sessionConfig !== undefined && !options.flatten) {
-    // Always remove old internal Acrobat Start/Timer controls first to prevent duplicates
+    // Always remove old internal Acrobat Start/Timer controls & doc-level timer JS first to prevent duplicates
     removeAcroFieldCompletely(pdfDoc, form, DOCFLOW_START_BUTTON_FIELD);
     removeAcroFieldCompletely(pdfDoc, form, DOCFLOW_TIMER_DISPLAY_FIELD);
+    removeAcroFieldCompletely(pdfDoc, form, DOCFLOW_TIMER_STATE_FIELD);
+    setDocumentLevelJavaScript('DocFlowTimerEngine', null);
 
     const cfg = options.sessionConfig;
     writeTimedFormSessionToPdf(pdfDoc, cfg);
@@ -2210,7 +2380,13 @@ export async function fillAndCreatePdfForm(
       // Lock all core fields (ReadOnly bit 1) while keeping non-core fields (Name, Date, Signature, etc.) editable
       for (const f of form.getFields()) {
         const fname = f.getName();
-        if (fname === DOCFLOW_START_BUTTON_FIELD || fname === DOCFLOW_TIMER_DISPLAY_FIELD) continue;
+        if (
+          fname === DOCFLOW_START_BUTTON_FIELD ||
+          fname === DOCFLOW_TIMER_DISPLAY_FIELD ||
+          fname === DOCFLOW_TIMER_STATE_FIELD
+        ) {
+          continue;
+        }
         const isNonCore = nonCoreSet.has(fname);
         if (isNonCore) {
           try {
@@ -2232,13 +2408,13 @@ export async function fillAndCreatePdfForm(
         }
       }
 
-      // If active (not yet expired), embed a real Acrobat-compatible Start Button + Timer Display + JS
+      // If active (not yet finalized/expired), embed a real clickable Start Button + Timer Display + hidden persistent State + Document-Level JS
       if (cfg.requireStartButton && !cfg.lockedAfterExpiry && pages[0]) {
         const p1 = pages[0];
         const crop1 = p1.getCropBox();
         const startLabel = (cfg.startButtonLabel || 'Start Filling').slice(0, 28);
-        const btnW = Math.min(138, Math.max(88, startLabel.length * 6.5 + 20));
-        const btnH = 20;
+        const btnW = Math.min(144, Math.max(92, startLabel.length * 6.5 + 22));
+        const btnH = 22;
         const btnX = Math.max(crop1.x + 8, crop1.x + crop1.width - btnW - 14);
         const btnY = Math.max(crop1.y + 8, crop1.y + crop1.height - btnH - 10);
 
@@ -2259,17 +2435,36 @@ export async function fillAndCreatePdfForm(
           PDFString.of('Click Start to unlock fillable fields and begin the timer'),
         );
 
-        let timerFieldCreated = false;
+        const effectiveTotalSecs =
+          cfg.enableTimer && cfg.durationMinutes > 0
+            ? typeof cfg.remainingSeconds === 'number' && cfg.remainingSeconds > 0
+              ? Math.round(cfg.remainingSeconds)
+              : Math.round(cfg.durationMinutes * 60)
+            : 0;
+        const initialElapsedSecs =
+          cfg.enableTimer && typeof cfg.elapsedSeconds === 'number'
+            ? Math.max(0, Math.round(cfg.elapsedSeconds))
+            : 0;
+
         if (cfg.enableTimer) {
-          const timerW = 112;
+          const timerW = 118;
           const timerX = Math.max(crop1.x + 8, btnX - timerW - 6);
           const timerTf = form.createTextField(DOCFLOW_TIMER_DISPLAY_FIELD);
           timerTf.enableReadOnly();
-          const initMins = Math.max(0, Math.round(cfg.durationMinutes || 0));
+          const fmtInit = (secs: number) => {
+            const h = Math.floor(secs / 3600);
+            const m = Math.floor((secs % 3600) / 60);
+            const s = secs % 60;
+            const mm = String(m).padStart(2, '0');
+            const ss = String(s).padStart(2, '0');
+            return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+          };
           const initStr =
-            initMins > 0
-              ? `Time: ${String(initMins).padStart(2, '0')}:00`
-              : 'Timer: Ready';
+            effectiveTotalSecs > 0
+              ? `Time: ${fmtInit(effectiveTotalSecs)}`
+              : initialElapsedSecs > 0
+                ? `Time: ${fmtInit(initialElapsedSecs)}`
+                : 'Timer: Ready';
           timerTf.setText(initStr);
           timerTf.addToPage(p1, {
             x: timerX,
@@ -2290,80 +2485,171 @@ export async function fillAndCreatePdfForm(
             },
             embeddedFonts,
           );
-          timerFieldCreated = true;
+
+          // Hidden persistent timer state field saved automatically by Acrobat/Foxit/123PDFReader on Save
+          // so reopening the PDF resumes ONLY from remaining time (and stays permanently locked once expired)!
+          const stateTf = form.createTextField(DOCFLOW_TIMER_STATE_FIELD);
+          stateTf.enableReadOnly();
+          stateTf.setText(
+            JSON.stringify({
+              rem: effectiveTotalSecs,
+              elap: initialElapsedSecs,
+              locked: 0,
+            }),
+          );
+          stateTf.addToPage(p1, {
+            x: crop1.x + 1,
+            y: crop1.y + 1,
+            width: 2,
+            height: 2,
+            borderWidth: 0,
+          });
+          for (const sw of stateTf.acroField.getWidgets()) {
+            // Bit 2 (value 2) = Hidden annotation flag (invisible in print & screen, value preserved on Save)
+            sw.dict.set(PDFName.of('F'), PDFNumber.of(2));
+          }
         }
 
-        // Embed Adobe Acrobat / Foxit JavaScript on MouseUp (/AA /U) of Start button
+        // Embed Document-Level JavaScript engine for Adobe Acrobat Reader (9/X/XI/DC), Foxit (9+), PDF-XChange (8+)
+        // Persists elapsed & remaining time into DocFlow_Timer_State every second and restores on reopen!
         const nonCoreJson = JSON.stringify(Array.from(nonCoreSet));
-        const totalSecs = cfg.enableTimer && cfg.durationMinutes > 0 ? Math.round(cfg.durationMinutes * 60) : 0;
         const autoLockFlag = cfg.autoSaveAndLockOnExpiry !== false ? 'true' : 'false';
-        const acrobatStartJs = [
-          `this._dfNonCore = ${nonCoreJson};`,
-          `this._dfIsNonCore = function(n) { for (var i = 0; i < this._dfNonCore.length; i++) { if (this._dfNonCore[i] === n) return true; } return false; };`,
-          `for (var i = 0; i < this.numFields; i++) {`,
-          `  var fn = this.getNthFieldName(i);`,
-          `  if (fn === "${DOCFLOW_START_BUTTON_FIELD}" || fn === "${DOCFLOW_TIMER_DISPLAY_FIELD}") continue;`,
-          `  var fld = this.getField(fn);`,
-          `  if (fld) fld.readonly = false;`,
+        const docLevelEngineJs = [
+          `var _dfDoc = this;`,
+          `var _dfTimer = null;`,
+          `var _dfStarted = false;`,
+          `var _dfLocked = false;`,
+          `var _dfNonCore = ${nonCoreJson};`,
+          `var _dfTotalSecs = ${effectiveTotalSecs};`,
+          `var _dfPriorElapsed = ${initialElapsedSecs};`,
+          `var _dfSessionElapsed = 0;`,
+          `var _dfAutoLock = ${autoLockFlag};`,
+          `function dfIsNonCore(n) {`,
+          `  for (var i = 0; i < _dfNonCore.length; i++) { if (_dfNonCore[i] === n) return true; }`,
+          `  return false;`,
           `}`,
-          `var sb = this.getField("${DOCFLOW_START_BUTTON_FIELD}");`,
-          `if (sb) sb.display = display.hidden;`,
+          `function dfFmtTime(s) {`,
+          `  var h = Math.floor(s / 3600);`,
+          `  var m = Math.floor((s % 3600) / 60);`,
+          `  var sec = s % 60;`,
+          `  var mm = (m < 10 ? "0" : "") + m;`,
+          `  var ss = (sec < 10 ? "0" : "") + sec;`,
+          `  return h > 0 ? h + ":" + mm + ":" + ss : mm + ":" + ss;`,
+          `}`,
+          `function dfWriteState(doc, rem, elap, lockedFlag) {`,
+          `  try {`,
+          `    var sf = doc ? doc.getField("${DOCFLOW_TIMER_STATE_FIELD}") : null;`,
+          `    if (sf) sf.value = '{"rem":' + Math.max(0, rem) + ',"elap":' + Math.max(0, elap) + ',"locked":' + (lockedFlag ? 1 : 0) + '}';`,
+          `  } catch (e) {}`,
+          `}`,
+          `function dfLockCoreFields(doc, labelText, alertMsg, triggerSave) {`,
+          `  if (!doc) return;`,
+          `  _dfLocked = true;`,
+          `  for (var k = 0; k < doc.numFields; k++) {`,
+          `    var nm = doc.getNthFieldName(k);`,
+          `    if (nm === "${DOCFLOW_START_BUTTON_FIELD}" || nm === "${DOCFLOW_TIMER_DISPLAY_FIELD}" || nm === "${DOCFLOW_TIMER_STATE_FIELD}") continue;`,
+          `    if (!dfIsNonCore(nm)) { var ff = doc.getField(nm); if (ff) ff.readonly = true; }`,
+          `  }`,
+          `  var td = doc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
+          `  if (td) td.value = labelText;`,
+          `  var sb = doc.getField("${DOCFLOW_START_BUTTON_FIELD}");`,
+          `  if (sb) sb.display = display.hidden;`,
+          `  dfWriteState(doc, 0, _dfPriorElapsed + _dfSessionElapsed, true);`,
+          `  if (alertMsg) { app.alert(alertMsg, 1); }`,
+          `  if (triggerSave) {`,
+          `    try { app.execMenuItem("Save"); } catch (e1) { try { app.execMenuItem("SaveAs"); } catch (e2) {} }`,
+          `  }`,
+          `}`,
+          `function dfInitOnOpen(doc) {`,
+          `  if (!doc) return;`,
+          `  try {`,
+          `    var sf = doc.getField("${DOCFLOW_TIMER_STATE_FIELD}");`,
+          `    if (sf && sf.value && String(sf.value).charAt(0) === "{") {`,
+          `      var raw = String(sf.value);`,
+          `      var rmM = raw.match(/"rem"\\s*:\\s*(\\d+)/);`,
+          `      var elM = raw.match(/"elap"\\s*:\\s*(\\d+)/);`,
+          `      var lkM = raw.match(/"locked"\\s*:\\s*(1|true)/);`,
+          `      if (rmM) { var rVal = parseInt(rmM[1], 10); if (!isNaN(rVal)) _dfTotalSecs = Math.min(_dfTotalSecs || rVal, rVal); }`,
+          `      if (elM) { var eVal = parseInt(elM[1], 10); if (!isNaN(eVal)) _dfPriorElapsed = Math.max(_dfPriorElapsed, eVal); }`,
+          `      if (lkM || (${effectiveTotalSecs} > 0 && _dfTotalSecs <= 0)) {`,
+          `        dfLockCoreFields(doc, "TIME UP - LOCKED", null, false);`,
+          `        return;`,
+          `      }`,
+          `      var td = doc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
+          `      if (td && _dfTotalSecs > 0) td.value = "Time: " + dfFmtTime(_dfTotalSecs);`,
+          `    }`,
+          `  } catch (e) {}`,
+          `}`,
+          `dfInitOnOpen(this);`,
+          `function dfTickSession() {`,
+          `  if (!_dfDoc || _dfLocked) return;`,
+          `  _dfSessionElapsed++;`,
+          `  var totalElap = _dfPriorElapsed + _dfSessionElapsed;`,
+          `  var td = _dfDoc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
+          `  if (_dfTotalSecs > 0) {`,
+          `    var rem = Math.max(0, _dfTotalSecs - _dfSessionElapsed);`,
+          `    if (td) td.value = "Left: " + dfFmtTime(rem);`,
+          `    dfWriteState(_dfDoc, rem, totalElap, rem <= 0);`,
+          `    try { _dfDoc.dirty = true; } catch (e) {}`,
+          `    if (rem <= 0) {`,
+          `      if (_dfTimer) { try { app.clearInterval(_dfTimer); } catch (e) {} _dfTimer = null; }`,
+          `      if (_dfAutoLock) {`,
+          `        dfLockCoreFields(_dfDoc, "TIME UP - LOCKED", "Time is up! Core answers are now locked. Non-core fields (e.g. Name, Date, Signature) remain editable. Please save your PDF now.", true);`,
+          `      }`,
+          `    }`,
+          `  } else {`,
+          `    if (td) td.value = "Time: " + dfFmtTime(totalElap);`,
+          `    dfWriteState(_dfDoc, 0, totalElap, false);`,
+          `    try { _dfDoc.dirty = true; } catch (e) {}`,
+          `  }`,
+          `}`,
+          `function dfStartSession(doc) {`,
+          `  _dfDoc = doc || this;`,
+          `  if (_dfLocked) {`,
+          `    app.alert("The allowed time for this form has expired and core fields are permanently locked.", 1);`,
+          `    return;`,
+          `  }`,
+          `  if (_dfStarted) return;`,
+          `  _dfStarted = true;`,
+          `  for (var i = 0; i < _dfDoc.numFields; i++) {`,
+          `    var fn = _dfDoc.getNthFieldName(i);`,
+          `    if (fn === "${DOCFLOW_START_BUTTON_FIELD}" || fn === "${DOCFLOW_TIMER_DISPLAY_FIELD}" || fn === "${DOCFLOW_TIMER_STATE_FIELD}") continue;`,
+          `    var fld = _dfDoc.getField(fn);`,
+          `    if (fld) fld.readonly = false;`,
+          `  }`,
+          `  var sb = _dfDoc.getField("${DOCFLOW_START_BUTTON_FIELD}");`,
+          `  if (sb) sb.display = display.hidden;`,
           cfg.enableTimer
             ? [
-                `this._dfTotalSecs = ${totalSecs};`,
-                `this._dfElapsed = 0;`,
-                `this._dfAutoLock = ${autoLockFlag};`,
-                `this._dfFmt = function(s) {`,
-                `  var h = Math.floor(s / 3600);`,
-                `  var m = Math.floor((s % 3600) / 60);`,
-                `  var sec = s % 60;`,
-                `  var mm = (m < 10 ? "0" : "") + m;`,
-                `  var ss = (sec < 10 ? "0" : "") + sec;`,
-                `  return h > 0 ? h + ":" + mm + ":" + ss : mm + ":" + ss;`,
-                `};`,
-                `this._dfTick = function() {`,
-                `  this._dfElapsed++;`,
-                `  var td = this.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
-                `  if (this._dfTotalSecs > 0) {`,
-                `    var rem = Math.max(0, this._dfTotalSecs - this._dfElapsed);`,
-                `    if (td) td.value = "Left: " + this._dfFmt(rem);`,
-                `    if (rem <= 0) {`,
-                `      try { app.clearInterval(this._dfTimer); } catch (e) {}`,
-                `      if (this._dfAutoLock) {`,
-                `        for (var k = 0; k < this.numFields; k++) {`,
-                `          var nm = this.getNthFieldName(k);`,
-                `          if (nm === "${DOCFLOW_START_BUTTON_FIELD}" || nm === "${DOCFLOW_TIMER_DISPLAY_FIELD}") continue;`,
-                `          if (!this._dfIsNonCore(nm)) { var ff = this.getField(nm); if (ff) ff.readonly = true; }`,
-                `        }`,
-                `        if (td) td.value = "TIME UP - LOCKED";`,
-                `        app.alert("Time is up! Core answers are now locked. Non-core fields (e.g. Name, Date, Signature) remain editable. Saving your form now.", 1);`,
-                `        try { app.execMenuItem("Save"); } catch (e) {}`,
-                `      }`,
-                `    }`,
-                `  } else {`,
-                `    if (td) td.value = "Time: " + this._dfFmt(this._dfElapsed);`,
-                `  }`,
-                `};`,
-                `if (this._dfTimer) { try { app.clearInterval(this._dfTimer); } catch (e) {} }`,
-                `this._dfTimer = app.setInterval("this._dfTick()", 1000);`,
+                `  var td = _dfDoc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
+                `  if (td) td.value = _dfTotalSecs > 0 ? ("Left: " + dfFmtTime(_dfTotalSecs)) : ("Time: " + dfFmtTime(_dfPriorElapsed));`,
+                `  if (_dfTimer) { try { app.clearInterval(_dfTimer); } catch (e) {} }`,
+                `  _dfTimer = app.setInterval("dfTickSession()", 1000);`,
               ].join('\n')
             : '',
+          `}`,
         ]
           .filter(Boolean)
           .join('\n');
 
-        const jsAction = pdfDoc.context.obj({
-          Type: PDFName.of('Action'),
-          S: PDFName.of('JavaScript'),
-          JS: PDFHexString.fromText(acrobatStartJs),
-        });
+        setDocumentLevelJavaScript('DocFlowTimerEngine', docLevelEngineJs);
+
+        // Attach BOTH primary /A click action AND /AA /U MouseUp action so every JS-enabled PDF reader triggers Start!
+        const buttonClickJs = `if (typeof dfStartSession === "function") { dfStartSession(this); }`;
+        const jsAction = pdfDoc.context.register(
+          pdfDoc.context.obj({
+            Type: PDFName.of('Action'),
+            S: PDFName.of('JavaScript'),
+            JS: PDFHexString.fromText(buttonClickJs),
+          }),
+        );
         const aaDict = pdfDoc.context.obj({ U: jsAction });
+        startBtn.acroField.dict.set(PDFName.of('A'), jsAction);
         startBtn.acroField.dict.set(PDFName.of('AA'), aaDict);
         for (const wgt of startBtn.acroField.getWidgets()) {
+          wgt.dict.set(PDFName.of('A'), jsAction);
           wgt.dict.set(PDFName.of('AA'), aaDict);
         }
-        // Keep timer field cleanly referenced (no unused var)
-        void timerFieldCreated;
       }
     } else if (cfg === null) {
       // User explicitly disabled the Start gate — ensure previously gated fields aren't stuck ReadOnly
@@ -2377,7 +2663,17 @@ export async function fillAndCreatePdfForm(
     }
   }
 
-  const fieldCount = form.getFields().length;
+  // Stamp non-removable branded generator footer with active clickable links on every page (idempotent)
+  if (options.addGeneratorFooter) {
+    stampGeneratorFooterOnPages(pdfDoc, pages, font, fontBold);
+  }
+
+  const fieldCount = form.getFields().filter(
+    (f) =>
+      f.getName() !== DOCFLOW_START_BUTTON_FIELD &&
+      f.getName() !== DOCFLOW_TIMER_DISPLAY_FIELD &&
+      f.getName() !== DOCFLOW_TIMER_STATE_FIELD,
+  ).length;
   if (options.flatten) {
     form.flatten();
     cleanDanglingPageAnnots(pdfDoc);
@@ -2385,7 +2681,7 @@ export async function fillAndCreatePdfForm(
     cleanDanglingPageAnnots(pdfDoc);
   }
 
-  // Render crisp 4x-DPI Unicode text into any fields containing non-Latin scripts
+  // Render crisp 4x-DPI Unicode text into flattened fields containing non-Latin scripts
   for (const ov of unicodeOverlays) {
     const fontSize = ov.fontSize ? clampAcroFontSize(ov.fontSize) : Math.max(8, Math.min(12, ov.height * 0.52));
     const color = hexToRgb01(ov.colorHex || '#0f172a');
@@ -2400,13 +2696,189 @@ export async function fillAndCreatePdfForm(
     });
   }
 
-  // Save editable forms with useObjectStreams: false for 100% universal compatibility across
-  // Adobe Acrobat, Foxit, macOS Preview, Chrome, Edge, PDF.js, and DocFlow re-editing!
+  // Save editable forms with useObjectStreams: false and updateFieldAppearances: false so
+  // pdf-lib never overwrites custom OMR/button appearances or crashes WinAnsi-encoding Indic UTF-16BE text!
   const outBytes = options.flatten
     ? await saveAsPdf20(pdfDoc)
-    : await pdfDoc.save({ useObjectStreams: false });
+    : await pdfDoc.save({ useObjectStreams: false, updateFieldAppearances: false });
 
   return { bytes: outBytes, fieldCount, textEditCount };
+}
+
+/**
+ * Stamps a non-removable footer directly into every page's immutable content stream,
+ * with active clickable PDF /Link /URI annotations for 123pdfworld.com/tools and
+ * a highlighted "123PDFWorld - Reader" link to the Microsoft Store reader app.
+ * Idempotent: skips any page that already contains the 123pdfworld.com/tools link.
+ */
+function stampGeneratorFooterOnPages(
+  pdfDoc: PDFDocument,
+  pages: ReturnType<PDFDocument['getPages']>,
+  fontRegular: PDFFont,
+  fontBold: PDFFont,
+): void {
+  const seg1 = 'This form is generated using ';
+  const segTools = DOCFLOW_FOOTER_TOOLS_URL;
+  const seg2 = ' and better works with ';
+  const segReader = '123PDFWorld - Reader';
+
+  const appendUriLinkAnnot = (
+    page: (typeof pages)[number],
+    rect: [number, number, number, number],
+    uri: string,
+  ) => {
+    const actionRef = pdfDoc.context.register(
+      pdfDoc.context.obj({
+        Type: PDFName.of('Action'),
+        S: PDFName.of('URI'),
+        URI: PDFString.of(uri),
+      }),
+    );
+    const linkRef = pdfDoc.context.register(
+      pdfDoc.context.obj({
+        Type: PDFName.of('Annot'),
+        Subtype: PDFName.of('Link'),
+        Rect: rect,
+        Border: [0, 0, 0],
+        F: PDFNumber.of(4), // Print flag; immutable link
+        A: actionRef,
+      }),
+    );
+    const existingAnnots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (existingAnnots) {
+      existingAnnots.push(linkRef);
+    } else {
+      page.node.set(PDFName.of('Annots'), pdfDoc.context.obj([linkRef]));
+    }
+  };
+
+  for (const page of pages) {
+    try {
+      // Idempotency guard: check if footer link is already present on this page
+      let alreadyStamped = false;
+      const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+      if (annots) {
+        for (let i = 0; i < annots.size(); i++) {
+          const dict = pdfDoc.context.lookupMaybe(annots.get(i), PDFDict);
+          const aDict = dict?.lookupMaybe(PDFName.of('A'), PDFDict);
+          const uriStr = aDict ? decodePdfStringValue(aDict.get(PDFName.of('URI'))) : '';
+          if (uriStr.includes('123pdfworld.com/tools')) {
+            alreadyStamped = true;
+            break;
+          }
+        }
+      }
+      if (alreadyStamped) continue;
+
+      const crop = page.getCropBox();
+      const maxFooterW = Math.max(180, crop.width - 28);
+      const baseFs = 7.2;
+      const pillPadX = 4.5;
+      const measureTotal = (fs: number) =>
+        fontRegular.widthOfTextAtSize(seg1, fs) +
+        fontBold.widthOfTextAtSize(segTools, fs) +
+        fontRegular.widthOfTextAtSize(seg2, fs) +
+        fontBold.widthOfTextAtSize(segReader, fs) +
+        pillPadX * 2;
+
+      let fs = baseFs;
+      const rawTotal = measureTotal(baseFs);
+      if (rawTotal > maxFooterW) {
+        fs = Math.max(5.2, baseFs * (maxFooterW / rawTotal));
+      }
+
+      const w1 = fontRegular.widthOfTextAtSize(seg1, fs);
+      const wTools = fontBold.widthOfTextAtSize(segTools, fs);
+      const w2 = fontRegular.widthOfTextAtSize(seg2, fs);
+      const wReader = fontBold.widthOfTextAtSize(segReader, fs);
+      const badgeW = wReader + pillPadX * 2;
+      const totalW = w1 + wTools + w2 + badgeW;
+
+      const startX = crop.x + Math.max(10, (crop.width - totalW) / 2);
+      const textY = crop.y + 8.5;
+      const lineY = textY + fs + 4.5;
+
+      // Subtle top divider hairline
+      page.drawLine({
+        start: { x: crop.x + 18, y: lineY },
+        end: { x: crop.x + crop.width - 18, y: lineY },
+        thickness: 0.45,
+        color: rgb(0.84, 0.87, 0.92),
+      });
+
+      let cursorX = startX;
+
+      // Segment 1: "This form is generated using "
+      page.drawText(seg1, {
+        x: cursorX,
+        y: textY,
+        size: fs,
+        font: fontRegular,
+        color: rgb(0.28, 0.34, 0.43),
+      });
+      cursorX += w1;
+
+      // Segment 2: Active underlined blue link "https://123pdfworld.com/tools"
+      const toolsX = cursorX;
+      page.drawText(segTools, {
+        x: toolsX,
+        y: textY,
+        size: fs,
+        font: fontBold,
+        color: rgb(0.11, 0.31, 0.85),
+      });
+      page.drawLine({
+        start: { x: toolsX, y: textY - 1.1 },
+        end: { x: toolsX + wTools, y: textY - 1.1 },
+        thickness: 0.55,
+        color: rgb(0.11, 0.31, 0.85),
+      });
+      appendUriLinkAnnot(
+        page,
+        [toolsX - 1, textY - 2.5, toolsX + wTools + 1, textY + fs + 2],
+        DOCFLOW_FOOTER_TOOLS_URL,
+      );
+      cursorX += wTools;
+
+      // Segment 3: " and better works with "
+      page.drawText(seg2, {
+        x: cursorX,
+        y: textY,
+        size: fs,
+        font: fontRegular,
+        color: rgb(0.28, 0.34, 0.43),
+      });
+      cursorX += w2;
+
+      // Segment 4: Highlighted badge & active Store link for "123PDFWorld - Reader"
+      const badgeX = cursorX;
+      const badgeY = textY - 2.4;
+      const badgeH = fs + 4.8;
+      page.drawRectangle({
+        x: badgeX,
+        y: badgeY,
+        width: badgeW,
+        height: badgeH,
+        color: rgb(0.996, 0.953, 0.78), // Warm highlight (#FEF3C7)
+        borderColor: rgb(0.851, 0.467, 0.024), // Crisp amber accent (#D97706)
+        borderWidth: 0.65,
+      });
+      page.drawText(segReader, {
+        x: badgeX + pillPadX,
+        y: textY,
+        size: fs,
+        font: fontBold,
+        color: rgb(0.573, 0.251, 0.055), // Rich contrast amber-brown (#92400E)
+      });
+      appendUriLinkAnnot(
+        page,
+        [badgeX, badgeY, badgeX + badgeW, badgeY + badgeH],
+        DOCFLOW_FOOTER_READER_URL,
+      );
+    } catch {
+      // Non-fatal fallback per page
+    }
+  }
 }
 
 // ============================================================================

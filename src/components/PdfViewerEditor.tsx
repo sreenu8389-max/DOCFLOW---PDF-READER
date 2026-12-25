@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
+  AlertTriangle,
   Award,
   Bold,
   Bookmark,
@@ -127,6 +128,7 @@ import {
   type SignatureStampSpec,
   type TimedFormSessionConfig,
 } from '../lib/pdfFormsAndCompare';
+import { INDIC_PHONETIC_LANGS, type IndicPhoneticLang } from '../lib/indicPhonetic';
 import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
 import { regionsToReadingOrderOutput } from '../lib/readingOrder';
 import {
@@ -486,6 +488,11 @@ interface PageCanvasProps {
   acroLockedFieldNames?: Set<string>;
   acroUnlockedFieldNames?: Set<string>;
   acroLockReason?: string;
+  timedSessionPhase?: 'idle' | 'running' | 'locked_expired' | 'completed_saved';
+  timedStartLabel?: string;
+  timedTimerText?: string;
+  onClickStartButton?: () => void;
+  acroIndicLang?: IndicPhoneticLang;
 }
 
 const PageSurface: React.FC<PageCanvasProps> = React.memo(({
@@ -566,6 +573,11 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   acroLockedFieldNames,
   acroUnlockedFieldNames,
   acroLockReason,
+  timedSessionPhase,
+  timedStartLabel,
+  timedTimerText,
+  onClickStartButton,
+  acroIndicLang = 'off',
 }) => {
   const wrapperElRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1917,6 +1929,11 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             lockedFieldNames={acroLockedFieldNames}
             unlockedFieldNames={acroUnlockedFieldNames}
             lockReason={acroLockReason}
+            timedSessionPhase={timedSessionPhase}
+            timedStartLabel={timedStartLabel}
+            timedTimerText={timedTimerText}
+            onClickStartButton={onClickStartButton}
+            indicPhoneticLang={acroIndicLang}
           />
         )}
 
@@ -3734,6 +3751,17 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     textColorHex: '#0f172a',
     textAlign: 'left',
   });
+  const [acroIndicLang, setAcroIndicLang] = useState<IndicPhoneticLang>(() => {
+    try {
+      const saved = window.localStorage.getItem('docflow_indic_phonetic_lang_v1');
+      if (saved && INDIC_PHONETIC_LANGS.some((l) => l.code === saved)) {
+        return saved as IndicPhoneticLang;
+      }
+    } catch {
+      // ignore storage access errors
+    }
+    return 'off';
+  });
   const [acroSignatureStamps, setAcroSignatureStamps] = useState<
     Record<string, SignatureStampSpec & AcroSignaturePreview>
   >({});
@@ -3745,8 +3773,18 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   >('idle');
   const [timedStartedAtMs, setTimedStartedAtMs] = useState<number | null>(null);
   const [timedElapsedSec, setTimedElapsedSec] = useState<number>(0);
+  const [timedInitialDurationSec, setTimedInitialDurationSec] = useState<number>(0);
+  const [timedBaseElapsedSec, setTimedBaseElapsedSec] = useState<number>(0);
   const [timedAutoSaving, setTimedAutoSaving] = useState<boolean>(false);
+  const [timedFinishSaving, setTimedFinishSaving] = useState<boolean>(false);
+  const [showFinishConfirmModal, setShowFinishConfirmModal] = useState<boolean>(false);
   const timedExpiryTriggeredRef = useRef<boolean>(false);
+  const preserveRunningSessionOnReloadRef = useRef<{
+    startedAtMs: number;
+    elapsedSec: number;
+    initialDurationSec: number;
+    baseElapsedSec: number;
+  } | null>(null);
 
   // Full-text Search (Ctrl+F) state
   const [showSearchBar, setShowSearchBar] = useState(false);
@@ -4042,8 +4080,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     const uniqueNames = new Set<string>();
     let totalWidgets = 0;
     for (const list of Object.values(acroWidgetsByPage)) {
-      totalWidgets += list.length;
-      for (const w of list) uniqueNames.add(w.fieldName);
+      for (const w of list) {
+        if (w.kind === 'start-button' || w.kind === 'timer-display') continue;
+        totalWidgets += 1;
+        uniqueNames.add(w.fieldName);
+      }
     }
     let filledCount = 0;
     uniqueNames.forEach((name) => {
@@ -4110,7 +4151,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }
     const allNames = new Set<string>();
     for (const list of Object.values(acroWidgetsByPage)) {
-      for (const w of list) allNames.add(w.fieldName);
+      for (const w of list) {
+        if (w.kind === 'start-button' || w.kind === 'timer-display') continue;
+        allNames.add(w.fieldName);
+      }
     }
     const nonCoreSet = new Set(timedSessionConfig.nonCoreFieldNames || []);
     if (timedSessionPhase === 'idle') {
@@ -4126,7 +4170,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         reason: `Click "${timedSessionConfig.startButtonLabel || 'Start Filling'}" to unlock this field`,
       };
     }
-    if (timedSessionPhase === 'locked_expired') {
+    if (timedSessionPhase === 'locked_expired' || timedSessionPhase === 'completed_saved') {
       const locked = new Set<string>();
       const unlocked = new Set<string>();
       allNames.forEach((n) => {
@@ -4136,10 +4180,13 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       return {
         locked,
         unlocked,
-        reason: 'Time expired — core fields are locked (non-core fields remain editable)',
+        reason:
+          timedSessionPhase === 'completed_saved'
+            ? 'Form saved & finished — core fields are locked (non-core fields remain editable)'
+            : 'Time expired — core fields are locked (non-core fields remain editable)',
       };
     }
-    // 'running' or 'completed_saved': unlock all form fields (overriding initial Acrobat ReadOnly gate)
+    // 'running': unlock all form fields (overriding initial Acrobat ReadOnly gate)
     return {
       locked: new Set<string>(),
       unlocked: allNames,
@@ -4147,13 +4194,127 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     };
   }, [timedSessionConfig, timedSessionPhase, acroWidgetsByPage]);
 
+  const timedTimerDisplayText = useMemo(() => {
+    if (!timedSessionConfig) return undefined;
+    const fmt = (totalSec: number) => {
+      const s = Math.max(0, Math.floor(totalSec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = s % 60;
+      const mm = String(m).padStart(2, '0');
+      const ss = String(sec).padStart(2, '0');
+      return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+    };
+    if (timedSessionPhase === 'locked_expired') return 'TIME UP - LOCKED';
+    if (timedSessionPhase === 'completed_saved') return 'SUBMITTED - LOCKED';
+    if (!timedSessionConfig.enableTimer) {
+      return timedSessionPhase === 'running' ? 'ACTIVE' : 'LOCKED';
+    }
+    const fixedSec = timedInitialDurationSec;
+    if (timedSessionPhase === 'running') {
+      if (fixedSec > 0) {
+        return `Left: ${fmt(Math.max(0, fixedSec - timedElapsedSec))}`;
+      }
+      return `Time: ${fmt(timedBaseElapsedSec + timedElapsedSec)}`;
+    }
+    if (fixedSec > 0) {
+      return `Time: ${fmt(fixedSec)}`;
+    }
+    return `Time: ${fmt(timedBaseElapsedSec)}`;
+  }, [
+    timedSessionConfig,
+    timedSessionPhase,
+    timedInitialDurationSec,
+    timedElapsedSec,
+    timedBaseElapsedSec,
+  ]);
+
+  const getTimedSessionStorageKey = useCallback(
+    (cfg?: TimedFormSessionConfig | null) => {
+      const id = cfg?.sessionId || docItem?.id || '';
+      return id ? `docflow_timed_session_v1_${id}` : '';
+    },
+    [docItem?.id],
+  );
+
+  const readLocalTimedSession = useCallback(
+    (cfg?: TimedFormSessionConfig | null): {
+      remainingSeconds?: number;
+      elapsedSeconds?: number;
+      lockedAfterExpiry?: boolean;
+      completedByUser?: boolean;
+      updatedAtMs?: number;
+    } | null => {
+      const key = getTimedSessionStorageKey(cfg);
+      if (!key) return null;
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        return parsed;
+      } catch {
+        return null;
+      }
+    },
+    [getTimedSessionStorageKey],
+  );
+
+  const writeLocalTimedSession = useCallback(
+    (
+      cfg: TimedFormSessionConfig | null,
+      rec: {
+        remainingSeconds?: number;
+        elapsedSeconds?: number;
+        lockedAfterExpiry?: boolean;
+        completedByUser?: boolean;
+      },
+    ) => {
+      const key = getTimedSessionStorageKey(cfg);
+      if (!key) return;
+      try {
+        const prev = readLocalTimedSession(cfg);
+        const merged = {
+          remainingSeconds:
+            typeof rec.remainingSeconds === 'number' && typeof prev?.remainingSeconds === 'number'
+              ? Math.min(rec.remainingSeconds, prev.remainingSeconds)
+              : rec.remainingSeconds ?? prev?.remainingSeconds,
+          elapsedSeconds: Math.max(rec.elapsedSeconds ?? 0, prev?.elapsedSeconds ?? 0),
+          lockedAfterExpiry: Boolean(rec.lockedAfterExpiry || prev?.lockedAfterExpiry),
+          completedByUser: Boolean(rec.completedByUser || prev?.completedByUser),
+          updatedAtMs: Date.now(),
+        };
+        window.localStorage.setItem(key, JSON.stringify(merged));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [getTimedSessionStorageKey, readLocalTimedSession],
+  );
+
   const handleStartTimedSession = useCallback(() => {
+    if (
+      timedSessionPhase === 'locked_expired' ||
+      timedSessionPhase === 'completed_saved' ||
+      timedSessionConfig?.lockedAfterExpiry
+    ) {
+      return;
+    }
+    if (
+      timedSessionConfig?.enableTimer &&
+      timedSessionConfig.durationMinutes > 0 &&
+      timedInitialDurationSec <= 0
+    ) {
+      timedExpiryTriggeredRef.current = true;
+      setTimedSessionPhase('locked_expired');
+      return;
+    }
     setActiveTool('select');
     timedExpiryTriggeredRef.current = false;
     setTimedStartedAtMs(Date.now());
     setTimedElapsedSec(0);
     setTimedSessionPhase('running');
-  }, []);
+  }, [timedSessionPhase, timedSessionConfig, timedInitialDurationSec]);
 
   const handleClearAllAcroFields = useCallback(() => {
     const lockedSet = acroSessionLocks.locked;
@@ -4161,6 +4322,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     const changedNames = new Set<string>(acroDirtyFields);
     for (const list of Object.values(acroWidgetsByPage)) {
       for (const w of list) {
+        if (w.kind === 'start-button' || w.kind === 'timer-display') continue;
         if (lockedSet?.has(w.fieldName)) continue;
         changedNames.add(w.fieldName);
         cleared[w.fieldName] = w.kind === 'checkbox' ? false : '';
@@ -4387,28 +4549,97 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             });
 
             // Detect optional Start-button gate & timed auto-lock session metadata from PDF
-            let detectedSession = parseTimedFormSessionFromKeywords(String(info.Keywords || ''));
-            if (!detectedSession && pdfBytes) {
+            // Always read full PDF bytes first so Acrobat-updated hidden DocFlow_Timer_State merges with Keywords!
+            let detectedSession: TimedFormSessionConfig | null = null;
+            if (pdfBytes) {
               detectedSession = await readTimedFormSessionFromPdfBytes(pdfBytes, pdfPassword || '');
             }
+            if (!detectedSession) {
+              detectedSession = parseTimedFormSessionFromKeywords(String(info.Keywords || ''));
+            }
             if (active) {
+              const preserved = preserveRunningSessionOnReloadRef.current;
+              preserveRunningSessionOnReloadRef.current = null;
               if (detectedSession && (detectedSession.requireStartButton || detectedSession.lockedAfterExpiry)) {
-                setTimedSessionConfig(detectedSession);
-                if (detectedSession.lockedAfterExpiry) {
+                // Merge conservatively with locally persisted timer state so reopening ALWAYS resumes
+                // from previous closing time (remaining seconds only) and NEVER unlocks expired/locked forms.
+                const localRec = readLocalTimedSession(detectedSession);
+                const fixedBudgetSec =
+                  detectedSession.enableTimer && detectedSession.durationMinutes > 0
+                    ? Math.round(detectedSession.durationMinutes * 60)
+                    : 0;
+                const pdfRemSec =
+                  typeof detectedSession.remainingSeconds === 'number'
+                    ? Math.max(0, Math.round(detectedSession.remainingSeconds))
+                    : fixedBudgetSec;
+                const localRemSec =
+                  typeof localRec?.remainingSeconds === 'number'
+                    ? Math.max(0, Math.round(localRec.remainingSeconds))
+                    : fixedBudgetSec;
+                const mergedRemSec =
+                  fixedBudgetSec > 0 ? Math.max(0, Math.min(pdfRemSec, localRemSec)) : 0;
+                const mergedElapSec = Math.max(
+                  Math.max(0, Math.round(detectedSession.elapsedSeconds || 0)),
+                  Math.max(0, Math.round(localRec?.elapsedSeconds || 0)),
+                  fixedBudgetSec > 0 ? Math.max(0, fixedBudgetSec - mergedRemSec) : 0,
+                );
+                const mergedCompleted = Boolean(
+                  detectedSession.completedByUser || localRec?.completedByUser,
+                );
+                const mergedLocked = Boolean(
+                  detectedSession.lockedAfterExpiry ||
+                    localRec?.lockedAfterExpiry ||
+                    (fixedBudgetSec > 0 &&
+                      mergedRemSec <= 0 &&
+                      detectedSession.autoSaveAndLockOnExpiry !== false),
+                );
+                const effectiveSession: TimedFormSessionConfig = {
+                  ...detectedSession,
+                  remainingSeconds: fixedBudgetSec > 0 ? mergedRemSec : detectedSession.remainingSeconds,
+                  elapsedSeconds: mergedElapSec,
+                  lockedAfterExpiry: mergedLocked,
+                  completedByUser: mergedCompleted,
+                };
+                setTimedSessionConfig(effectiveSession);
+                writeLocalTimedSession(effectiveSession, {
+                  remainingSeconds: fixedBudgetSec > 0 ? mergedRemSec : undefined,
+                  elapsedSeconds: mergedElapSec,
+                  lockedAfterExpiry: mergedLocked,
+                  completedByUser: mergedCompleted,
+                });
+
+                if (mergedLocked) {
                   timedExpiryTriggeredRef.current = true;
-                  setTimedSessionPhase('locked_expired');
+                  setTimedSessionPhase(mergedCompleted ? 'completed_saved' : 'locked_expired');
                   setTimedStartedAtMs(null);
+                  setTimedInitialDurationSec(0);
+                  setTimedBaseElapsedSec(mergedElapSec);
+                  setTimedElapsedSec(0);
+                } else if (preserved) {
+                  // Save Draft reloaded updated bytes: keep live timer running seamlessly without resetting to Start gate
+                  timedExpiryTriggeredRef.current = false;
+                  setTimedSessionPhase('running');
+                  setTimedStartedAtMs(preserved.startedAtMs);
+                  setTimedElapsedSec(preserved.elapsedSec);
+                  setTimedInitialDurationSec(preserved.initialDurationSec);
+                  setTimedBaseElapsedSec(preserved.baseElapsedSec);
                 } else {
                   timedExpiryTriggeredRef.current = false;
                   setTimedSessionPhase('idle');
                   setTimedStartedAtMs(null);
                   setTimedElapsedSec(0);
+                  setTimedBaseElapsedSec(mergedElapSec);
+                  setTimedInitialDurationSec(fixedBudgetSec > 0 ? mergedRemSec : 0);
+                  // Ensure Start button & non-core fields are immediately clickable even when opened in Web Editor
+                  setActiveTool('select');
                 }
               } else {
                 setTimedSessionConfig(null);
                 setTimedSessionPhase('idle');
                 setTimedStartedAtMs(null);
                 setTimedElapsedSec(0);
+                setTimedInitialDurationSec(0);
+                setTimedBaseElapsedSec(0);
                 timedExpiryTriggeredRef.current = false;
               }
             }
@@ -6866,7 +7097,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   );
 
   const buildFinalPdfBytes = useCallback(
-    async (opts?: { forceExpireLock?: boolean }): Promise<Uint8Array> => {
+    async (opts?: { mode?: 'draft' | 'finish_lock' | 'expire_lock' }): Promise<Uint8Array> => {
       if (!pdfBytes) {
         throw new Error('No PDF document loaded.');
       }
@@ -6877,23 +7108,66 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
       // Determine session lock metadata to embed when saving
       let sessionConfigForSave: TimedFormSessionConfig | null | undefined = undefined;
-      if (opts?.forceExpireLock && timedSessionConfig) {
-        sessionConfigForSave = {
-          ...timedSessionConfig,
-          requireStartButton: false,
-          lockedAfterExpiry: true,
-          lockedAtIso: new Date().toISOString(),
-        };
-      } else if (timedSessionConfig && timedSessionPhase === 'locked_expired') {
-        // Keep core fields permanently locked while saving subsequent non-core edits (Name, Date, Signature)
-        sessionConfigForSave = {
-          ...timedSessionConfig,
-          requireStartButton: false,
-          lockedAfterExpiry: true,
-        };
-      } else if (timedSessionConfig && timedSessionPhase === 'running') {
-        // User finished & saved within time: clear Start gate so saved answers are cleanly readable
-        sessionConfigForSave = null;
+      if (timedSessionConfig && (timedSessionConfig.requireStartButton || timedSessionConfig.lockedAfterExpiry)) {
+        const liveSessionElapsed =
+          timedSessionPhase === 'running' && timedStartedAtMs !== null
+            ? Math.max(timedElapsedSec, Math.floor((Date.now() - timedStartedAtMs) / 1000))
+            : timedElapsedSec;
+        const totalElapsed = Math.max(0, timedBaseElapsedSec + liveSessionElapsed);
+        const remainingNow =
+          timedSessionConfig.enableTimer && timedInitialDurationSec > 0
+            ? Math.max(0, timedInitialDurationSec - liveSessionElapsed)
+            : timedSessionConfig.enableTimer && timedSessionConfig.durationMinutes > 0
+              ? 0
+              : undefined;
+        if (opts?.mode === 'expire_lock' || (remainingNow === 0 && timedSessionConfig.autoSaveAndLockOnExpiry !== false)) {
+          sessionConfigForSave = {
+            ...timedSessionConfig,
+            requireStartButton: false,
+            lockedAfterExpiry: true,
+            completedByUser: false,
+            remainingSeconds: 0,
+            elapsedSeconds: totalElapsed,
+            lockedAtIso: new Date().toISOString(),
+          };
+        } else if (opts?.mode === 'finish_lock') {
+          sessionConfigForSave = {
+            ...timedSessionConfig,
+            requireStartButton: false,
+            lockedAfterExpiry: true,
+            completedByUser: true,
+            remainingSeconds: remainingNow ?? 0,
+            elapsedSeconds: totalElapsed,
+            lockedAtIso: new Date().toISOString(),
+          };
+        } else if (timedSessionPhase === 'locked_expired' || timedSessionPhase === 'completed_saved') {
+          // Keep core fields permanently locked while saving subsequent non-core edits (Name, Date, Signature)
+          sessionConfigForSave = {
+            ...timedSessionConfig,
+            requireStartButton: false,
+            lockedAfterExpiry: true,
+            completedByUser:
+              timedSessionPhase === 'completed_saved' || Boolean(timedSessionConfig.completedByUser),
+            remainingSeconds: 0,
+            elapsedSeconds: totalElapsed,
+          };
+        } else {
+          // Draft save while idle or running: preserve Start gate & exact remaining countdown WITHOUT stopping timer or locking core fields
+          sessionConfigForSave = {
+            ...timedSessionConfig,
+            requireStartButton: true,
+            lockedAfterExpiry: false,
+            completedByUser: false,
+            remainingSeconds: remainingNow,
+            elapsedSeconds: totalElapsed,
+          };
+        }
+        writeLocalTimedSession(sessionConfigForSave, {
+          remainingSeconds: sessionConfigForSave.remainingSeconds,
+          elapsedSeconds: sessionConfigForSave.elapsedSeconds,
+          lockedAfterExpiry: sessionConfigForSave.lockedAfterExpiry,
+          completedByUser: sessionConfigForSave.completedByUser,
+        });
       }
 
       // 1. Persist live filled AcroForm values, e-Signatures & user-selected text formatting (explicit fontSize, never giant!)
@@ -6972,18 +7246,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       acroTextFormat,
       timedSessionConfig,
       timedSessionPhase,
+      timedStartedAtMs,
+      timedBaseElapsedSec,
+      timedElapsedSec,
+      timedInitialDurationSec,
+      writeLocalTimedSession,
     ],
   );
 
   // Automatic save & lock when fixed timer reaches 00:00 before user completed/saved
   const handleAutoSaveAndLockOnExpiry = useCallback(async () => {
     if (!docItem || !pdfBytes) return;
+    setShowFinishConfirmModal(false);
     setEditingAnnId(null);
     setTimedAutoSaving(true);
     setSavingError('');
     setSavingStatus('Time up! Auto-saving & locking core fields...');
     try {
-      const lockedBytes = await buildFinalPdfBytes({ forceExpireLock: true });
+      const lockedBytes = await buildFinalPdfBytes({ mode: 'expire_lock' });
       const native = getDocFlowNative();
       let savedNative = false;
       if (native && nativeFilePath && native.savePdfDirect) {
@@ -7016,20 +7296,132 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }
   }, [docItem, pdfBytes, nativeFilePath, buildFinalPdfBytes, onSaveFlattenedPdf]);
 
+  // Save Draft: saves current answers, OMR bubbles, signatures & remaining timer WITHOUT stopping timer or locking core fields
+  const handleSaveTimedFormDraft = useCallback(async () => {
+    if (!docItem || !pdfBytes) return;
+    setEditingAnnId(null);
+    setSavingError('');
+    setSavingStatus('Saving form draft...');
+    try {
+      if (timedSessionPhase === 'running') {
+        preserveRunningSessionOnReloadRef.current = {
+          startedAtMs: timedStartedAtMs ?? Date.now(),
+          elapsedSec: timedElapsedSec,
+          initialDurationSec: timedInitialDurationSec,
+          baseElapsedSec: timedBaseElapsedSec,
+        };
+      }
+      const draftBytes = await buildFinalPdfBytes({ mode: 'draft' });
+      const native = getDocFlowNative();
+      if (native && nativeFilePath && native.savePdfDirect) {
+        await native.savePdfDirect(nativeFilePath, draftBytes);
+      }
+      await onSaveFlattenedPdf(docItem.id, draftBytes);
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setPageRotations({});
+      setAcroDirtyFields(new Set());
+      setAcroSignatureStamps({});
+      setActiveSigningAcroWidget(null);
+      setPendingCertRequest(null);
+      setCertPlacedPage(null);
+      setPendingImageUrl(null);
+      setSavingStatus(
+        timedSessionPhase === 'running'
+          ? 'Draft saved — timer still running, continue editing'
+          : 'Draft saved',
+      );
+      setTimeout(() => setSavingStatus(''), 3500);
+    } catch (err) {
+      preserveRunningSessionOnReloadRef.current = null;
+      const msg = err instanceof Error ? err.message : 'Unable to save draft.';
+      setSavingStatus('');
+      setSavingError(msg);
+    }
+  }, [
+    docItem,
+    pdfBytes,
+    nativeFilePath,
+    timedSessionPhase,
+    timedStartedAtMs,
+    timedElapsedSec,
+    timedInitialDurationSec,
+    timedBaseElapsedSec,
+    buildFinalPdfBytes,
+    onSaveFlattenedPdf,
+  ]);
+
+  // Save & Finish (confirmed via modal): permanently locks core fields, stops timer, keeps chosen Non-Core fields editable
+  const handleConfirmSaveAndFinish = useCallback(async () => {
+    if (!docItem || !pdfBytes) return;
+    setShowFinishConfirmModal(false);
+    setEditingAnnId(null);
+    setTimedFinishSaving(true);
+    setSavingError('');
+    setSavingStatus('Saving & locking core fields...');
+    try {
+      timedExpiryTriggeredRef.current = true;
+      preserveRunningSessionOnReloadRef.current = null;
+      const lockedBytes = await buildFinalPdfBytes({ mode: 'finish_lock' });
+      const native = getDocFlowNative();
+      let savedNative = false;
+      if (native && nativeFilePath && native.savePdfDirect) {
+        const res = await native.savePdfDirect(nativeFilePath, lockedBytes);
+        savedNative = Boolean(res?.saved);
+      }
+      await onSaveFlattenedPdf(docItem.id, lockedBytes);
+      if (!savedNative) {
+        const baseName = docItem.title.replace(/\.pdf$/i, '');
+        triggerDownload(lockedBytes, `${baseName}_submitted_locked.pdf`);
+      }
+      setTimedSessionPhase('completed_saved');
+      setTimedStartedAtMs(null);
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setPageRotations({});
+      setAcroDirtyFields(new Set());
+      setAcroSignatureStamps({});
+      setActiveSigningAcroWidget(null);
+      setPendingCertRequest(null);
+      setCertPlacedPage(null);
+      setPendingImageUrl(null);
+      setSavingStatus('Form saved & finished — core fields locked');
+      setTimeout(() => setSavingStatus(''), 4500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save & finish PDF.';
+      setSavingStatus('');
+      setSavingError(msg);
+    } finally {
+      setTimedFinishSaving(false);
+    }
+  }, [docItem, pdfBytes, nativeFilePath, buildFinalPdfBytes, onSaveFlattenedPdf]);
+
   const handleAutoSaveOnExpiryRef = useRef(handleAutoSaveAndLockOnExpiry);
   handleAutoSaveOnExpiryRef.current = handleAutoSaveAndLockOnExpiry;
 
-  // Live 1-second timer tick while timed form session is running
+  // Live 1-second timer tick while timed form session is running, persisting elapsed/remaining time continuously
   useEffect(() => {
     if (timedSessionPhase !== 'running' || !timedSessionConfig?.enableTimer || timedStartedAtMs === null) {
       return;
     }
-    const fixedDurationSec =
-      timedSessionConfig.durationMinutes > 0 ? Math.round(timedSessionConfig.durationMinutes * 60) : 0;
-    const tick = () => {
+    const fixedDurationSec = timedInitialDurationSec;
+    const persistProgress = () => {
       const elapsed = Math.max(0, Math.floor((Date.now() - timedStartedAtMs) / 1000));
+      const rem = fixedDurationSec > 0 ? Math.max(0, fixedDurationSec - elapsed) : undefined;
+      const expired = fixedDurationSec > 0 && elapsed >= fixedDurationSec;
+      writeLocalTimedSession(timedSessionConfig, {
+        remainingSeconds: rem,
+        elapsedSeconds: Math.max(0, timedBaseElapsedSec + elapsed),
+        lockedAfterExpiry: expired && timedSessionConfig.autoSaveAndLockOnExpiry !== false,
+      });
+      return { elapsed, expired };
+    };
+    const tick = () => {
+      const { elapsed, expired } = persistProgress();
       setTimedElapsedSec(elapsed);
-      if (fixedDurationSec > 0 && elapsed >= fixedDurationSec && !timedExpiryTriggeredRef.current) {
+      if (expired && !timedExpiryTriggeredRef.current) {
         timedExpiryTriggeredRef.current = true;
         setTimedSessionPhase('locked_expired');
         if (timedSessionConfig.autoSaveAndLockOnExpiry !== false) {
@@ -7039,8 +7431,23 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     };
     tick();
     const timerId = window.setInterval(tick, 500);
-    return () => window.clearInterval(timerId);
-  }, [timedSessionPhase, timedSessionConfig, timedStartedAtMs]);
+    const onBeforeUnload = () => {
+      persistProgress();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      persistProgress();
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.clearInterval(timerId);
+    };
+  }, [
+    timedSessionPhase,
+    timedSessionConfig,
+    timedStartedAtMs,
+    timedInitialDurationSec,
+    timedBaseElapsedSec,
+    writeLocalTimedSession,
+  ]);
 
   const handleSaveDraft = async () => {
     if (!docItem) return;
@@ -7068,16 +7475,17 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         : 'Preparing PDF download...',
     );
     try {
-      const baked = await buildFinalPdfBytes();
+      const baked = await buildFinalPdfBytes({ mode: 'draft' });
       const filename = docItem.title.toLowerCase().endsWith('.pdf')
         ? docItem.title
         : `${docItem.title}.pdf`;
       triggerDownload(baked, filename);
-      setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
       setSavingStatus(
         pendingCertRequest && certPlacedPage !== null
           ? 'Downloaded certificate-signed PDF'
-          : 'Downloaded PDF',
+          : timedSessionPhase === 'running'
+            ? 'Downloaded draft PDF (timer still running)'
+            : 'Downloaded PDF',
       );
       setTimeout(() => setSavingStatus(''), 3000);
     } catch (err) {
@@ -7097,13 +7505,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         : 'Saving changes locally...',
     );
     try {
-      const baked = await buildFinalPdfBytes();
+      if (timedSessionPhase === 'running') {
+        preserveRunningSessionOnReloadRef.current = {
+          startedAtMs: timedStartedAtMs ?? Date.now(),
+          elapsedSec: timedElapsedSec,
+          initialDurationSec: timedInitialDurationSec,
+          baseElapsedSec: timedBaseElapsedSec,
+        };
+      }
+      const baked = await buildFinalPdfBytes({ mode: 'draft' });
       const native = getDocFlowNative();
       if (native && nativeFilePath && native.savePdfDirect) {
         await native.savePdfDirect(nativeFilePath, baked);
       }
       await onSaveFlattenedPdf(docItem.id, baked);
-      setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
       setAnnotations([]);
       setUndoStack([]);
       setRedoStack([]);
@@ -7114,9 +7529,16 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setPendingCertRequest(null);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
-      setSavingStatus(native && nativeFilePath ? 'Saved to disk' : 'Saved locally');
+      setSavingStatus(
+        timedSessionPhase === 'running'
+          ? 'Draft saved — timer still running'
+          : native && nativeFilePath
+            ? 'Saved to disk'
+            : 'Saved locally',
+      );
       setTimeout(() => setSavingStatus(''), 3000);
     } catch (err) {
+      preserveRunningSessionOnReloadRef.current = null;
       const msg = err instanceof Error ? err.message : 'Unable to save PDF.';
       setSavingStatus('');
       setSavingError(msg);
@@ -7132,7 +7554,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         : 'Preparing Save As...',
     );
     try {
-      const baked = await buildFinalPdfBytes();
+      if (timedSessionPhase === 'running') {
+        preserveRunningSessionOnReloadRef.current = {
+          startedAtMs: timedStartedAtMs ?? Date.now(),
+          elapsedSec: timedElapsedSec,
+          initialDurationSec: timedInitialDurationSec,
+          baseElapsedSec: timedBaseElapsedSec,
+        };
+      }
+      const baked = await buildFinalPdfBytes({ mode: 'draft' });
       const filename = docItem.title.toLowerCase().endsWith('.pdf')
         ? docItem.title
         : `${docItem.title}.pdf`;
@@ -7141,7 +7571,6 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         const res = await native.savePdfAs(filename, baked);
         if (res.saved) {
           await onSaveFlattenedPdf(docItem.id, baked);
-          setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
           if (res.filePath) {
             onUpdateNativeFilePath?.(docItem.id, res.filePath);
           }
@@ -7155,18 +7584,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setPendingCertRequest(null);
           setCertPlacedPage(null);
           setPendingImageUrl(null);
-          setSavingStatus('Saved PDF to disk');
+          setSavingStatus(
+            timedSessionPhase === 'running' ? 'Draft saved to disk (timer active)' : 'Saved PDF to disk',
+          );
           setTimeout(() => setSavingStatus(''), 2500);
         } else {
+          preserveRunningSessionOnReloadRef.current = null;
           setSavingStatus('');
         }
         return;
       }
+      preserveRunningSessionOnReloadRef.current = null;
       triggerDownload(baked, filename);
-      setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
-      setSavingStatus('Downloaded PDF');
+      setSavingStatus(
+        timedSessionPhase === 'running' ? 'Downloaded draft PDF (timer active)' : 'Downloaded PDF',
+      );
       setTimeout(() => setSavingStatus(''), 2500);
     } catch (err) {
+      preserveRunningSessionOnReloadRef.current = null;
       const msg = err instanceof Error ? err.message : 'Unable to save PDF.';
       setSavingStatus('');
       setSavingError(msg);
@@ -7176,6 +7611,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     pdfBytes,
     pendingCertRequest,
     certPlacedPage,
+    timedSessionPhase,
+    timedStartedAtMs,
+    timedElapsedSec,
+    timedInitialDurationSec,
+    timedBaseElapsedSec,
     buildFinalPdfBytes,
     onSaveFlattenedPdf,
     onUpdateNativeFilePath,
@@ -7195,11 +7635,18 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     setEditingAnnId(null);
     setSavingStatus('Saving PDF...');
     try {
-      const baked = await buildFinalPdfBytes();
+      if (timedSessionPhase === 'running') {
+        preserveRunningSessionOnReloadRef.current = {
+          startedAtMs: timedStartedAtMs ?? Date.now(),
+          elapsedSec: timedElapsedSec,
+          initialDurationSec: timedInitialDurationSec,
+          baseElapsedSec: timedBaseElapsedSec,
+        };
+      }
+      const baked = await buildFinalPdfBytes({ mode: 'draft' });
       const res = await native.savePdfDirect(nativeFilePath, baked);
       if (res.saved) {
         await onSaveFlattenedPdf(docItem.id, baked);
-        setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
         setAnnotations([]);
         setUndoStack([]);
         setRedoStack([]);
@@ -7210,18 +7657,27 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setPendingCertRequest(null);
         setCertPlacedPage(null);
         setPendingImageUrl(null);
-        setSavingStatus('Saved to file');
+        setSavingStatus(
+          timedSessionPhase === 'running' ? 'Draft saved — timer still running' : 'Saved to file',
+        );
         setTimeout(() => setSavingStatus(''), 2500);
       } else {
+        preserveRunningSessionOnReloadRef.current = null;
         await handleSaveAsNative();
       }
     } catch (err) {
+      preserveRunningSessionOnReloadRef.current = null;
       setSavingStatus(err instanceof Error ? err.message : 'Unable to save PDF.');
     }
   }, [
     docItem,
     pdfBytes,
     nativeFilePath,
+    timedSessionPhase,
+    timedStartedAtMs,
+    timedElapsedSec,
+    timedInitialDurationSec,
+    timedBaseElapsedSec,
     buildFinalPdfBytes,
     onSaveFlattenedPdf,
     handleSaveAsNative,
@@ -9956,6 +10412,38 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
           <div className="h-4 w-px bg-blue-200 shrink-0" />
 
+          {/* Built-in Offline Indic Phonetic Typing Selector for Text & Description Boxes */}
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-[11px] font-medium text-indigo-900/80 whitespace-nowrap">Indic Typing:</span>
+            <select
+              value={acroIndicLang}
+              onChange={(e) => {
+                const nextLang = e.target.value as IndicPhoneticLang;
+                setAcroIndicLang(nextLang);
+                try {
+                  window.localStorage.setItem('docflow_indic_phonetic_lang_v1', nextLang);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              aria-label="Indic phonetic typing language"
+              title="Type phonetically in English letters (e.g. namaskaram + Space) to enter Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Gujarati or Marathi directly inside text & description boxes"
+              className={`px-2 py-1 text-[11px] font-semibold rounded border transition-colors ${
+                acroIndicLang !== 'off'
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-900'
+                  : 'border-blue-200 bg-white text-slate-700'
+              }`}
+            >
+              {INDIC_PHONETIC_LANGS.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.code === 'off' ? 'English (Standard)' : `${lang.label} (${lang.nativeLabel})`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="h-4 w-px bg-blue-200 shrink-0" />
+
           <label className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-950 cursor-pointer whitespace-nowrap shrink-0">
             <input
               type="checkbox"
@@ -9987,14 +10475,66 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             Clear Form
           </button>
 
-          <button
-            type="button"
-            onClick={handleSaveDirectNative}
-            className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
-          >
-            <Save className="w-3 h-3" />
-            Save Filled PDF
-          </button>
+          {timedSessionConfig && (timedSessionConfig.requireStartButton || timedSessionConfig.lockedAfterExpiry) ? (
+            <div className="ml-auto flex items-center gap-1.5 shrink-0">
+              {timedSessionPhase === 'running' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleSaveTimedFormDraft}
+                    disabled={timedFinishSaving}
+                    title="Save progress & remaining time without stopping the timer or locking core fields"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-300 bg-white hover:bg-blue-50 text-blue-800 text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
+                  >
+                    <Save className="w-3 h-3" />
+                    Save Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFinishConfirmModal(true)}
+                    disabled={timedFinishSaving}
+                    title="Finalize form, stop timer, and lock core fields (with confirmation)"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
+                  >
+                    <Lock className="w-3 h-3" />
+                    Save &amp; Finish
+                  </button>
+                </>
+              )}
+              {timedSessionPhase === 'idle' && (
+                <button
+                  type="button"
+                  onClick={handleSaveTimedFormDraft}
+                  title="Save non-core field progress while keeping Start gate active"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-300 bg-white hover:bg-blue-50 text-blue-800 text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
+                >
+                  <Save className="w-3 h-3" />
+                  Save Draft
+                </button>
+              )}
+              {(timedSessionPhase === 'locked_expired' || timedSessionPhase === 'completed_saved') && (
+                <button
+                  type="button"
+                  onClick={handleSaveDirectNative}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
+                >
+                  <Save className="w-3 h-3" />
+                  {(timedSessionConfig.nonCoreFieldNames?.length || 0) > 0
+                    ? 'Save Non-Core Fields'
+                    : 'Save Locked Copy'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSaveDirectNative}
+              className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
+            >
+              <Save className="w-3 h-3" />
+              Save Filled PDF
+            </button>
+          )}
         </div>
       )}
 
@@ -10009,12 +10549,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           const ss = String(sec).padStart(2, '0');
           return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
         };
-        const fixedTotalSec =
+        const fixedTotalSec = timedSessionConfig.enableTimer ? timedInitialDurationSec : 0;
+        const originalDurationSec =
           timedSessionConfig.enableTimer && timedSessionConfig.durationMinutes > 0
             ? Math.round(timedSessionConfig.durationMinutes * 60)
             : 0;
         const remainingSec = fixedTotalSec > 0 ? Math.max(0, fixedTotalSec - timedElapsedSec) : 0;
-        const pctLeft = fixedTotalSec > 0 ? Math.max(0, Math.min(100, (remainingSec / fixedTotalSec) * 100)) : 100;
+        const pctLeft =
+          originalDurationSec > 0
+            ? Math.max(0, Math.min(100, (remainingSec / originalDurationSec) * 100))
+            : fixedTotalSec > 0
+              ? Math.max(0, Math.min(100, (remainingSec / fixedTotalSec) * 100))
+              : 100;
+        const totalElapsedSoFar = timedBaseElapsedSec + timedElapsedSec;
+        const isResumedDraft = timedBaseElapsedSec > 0 && fixedTotalSec > 0 && fixedTotalSec < originalDurationSec;
         const isCritical = fixedTotalSec > 0 && timedSessionPhase === 'running' && remainingSec <= 60;
         const isWarning = fixedTotalSec > 0 && timedSessionPhase === 'running' && remainingSec > 60 && remainingSec <= 300;
         const nonCoreList = timedSessionConfig.nonCoreFieldNames || [];
@@ -10041,16 +10589,18 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
                       <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                      Core fields are locked until you click Start
+                      Core fields are locked until you click Start (on the PDF or here)
                     </span>
                     {timedSessionConfig.enableTimer && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-emerald-900 font-semibold tabular-nums text-[11px]">
                         <Clock className="w-3 h-3 text-emerald-700" />
-                        {fixedTotalSec > 0
-                          ? `Fixed Time: ${timedSessionConfig.durationMinutes} min${
-                              timedSessionConfig.autoSaveAndLockOnExpiry !== false ? ' (auto-save & lock)' : ''
-                            }`
-                          : 'Timer starts on Start'}
+                        {isResumedDraft
+                          ? `Draft Resumed: ${formatClock(fixedTotalSec)} left`
+                          : fixedTotalSec > 0
+                            ? `Fixed Time: ${timedSessionConfig.durationMinutes} min${
+                                timedSessionConfig.autoSaveAndLockOnExpiry !== false ? ' (auto-save & lock)' : ''
+                              }`
+                            : 'Timer starts on Start'}
                       </span>
                     )}
                     {nonCoreList.length > 0 && (
@@ -10066,7 +10616,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                     className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition cursor-pointer shrink-0"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    {timedSessionConfig.startButtonLabel || 'Start Filling'}
+                    {isResumedDraft
+                      ? 'Resume Filling'
+                      : timedSessionConfig.startButtonLabel || 'Start Filling'}
                   </button>
                 </>
               )}
@@ -10095,7 +10647,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                         <Clock className="w-3.5 h-3.5" />
                         {fixedTotalSec > 0
                           ? `${formatClock(remainingSec)} remaining`
-                          : `${formatClock(timedElapsedSec)} elapsed`}
+                          : `${formatClock(totalElapsedSoFar)} elapsed`}
                       </span>
                     )}
                     {fixedTotalSec > 0 && timedSessionConfig.autoSaveAndLockOnExpiry !== false && (
@@ -10104,18 +10656,36 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSaveDirectNative}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-bold text-xs shadow-sm shrink-0 ${
-                      isCritical
-                        ? 'bg-white text-rose-700 hover:bg-rose-50'
-                        : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                    }`}
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    Finish &amp; Save
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSaveTimedFormDraft}
+                      disabled={timedFinishSaving}
+                      title="Save progress now without stopping the timer or locking core fields"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-semibold text-xs border shadow-2xs transition cursor-pointer ${
+                        isCritical
+                          ? 'bg-rose-700/80 border-rose-300 text-white hover:bg-rose-800'
+                          : 'bg-white border-indigo-300 text-indigo-800 hover:bg-indigo-100'
+                      }`}
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFinishConfirmModal(true)}
+                      disabled={timedFinishSaving}
+                      title="Submit & permanently lock core fields (confirmation popup)"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-bold text-xs shadow-sm transition cursor-pointer ${
+                        isCritical
+                          ? 'bg-white text-rose-700 hover:bg-rose-50'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      }`}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      {timedFinishSaving ? 'Locking...' : 'Save & Finish'}
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -10151,17 +10721,37 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               )}
 
               {timedSessionPhase === 'completed_saved' && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
-                    <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    Completed &amp; Saved within time
-                  </span>
-                  {timedSessionConfig.enableTimer && (
-                    <span className="text-[11px] text-emerald-800 tabular-nums">
-                      Time taken: {formatClock(timedElapsedSec)}
+                <>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
+                      <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      Saved &amp; Finished — Core fields locked
                     </span>
+                    {timedSessionConfig.enableTimer && totalElapsedSoFar > 0 && (
+                      <span className="text-[11px] text-emerald-800 tabular-nums">
+                        Time taken: {formatClock(totalElapsedSoFar)}
+                      </span>
+                    )}
+                    {nonCoreList.length > 0 ? (
+                      <span className="text-[11px] text-emerald-800">
+                        Non-core fields still editable: <strong>{nonCoreList.slice(0, 5).join(', ')}</strong>
+                        {nonCoreList.length > 5 ? ` +${nonCoreList.length - 5} more` : ''}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-emerald-800">All fillable fields are locked.</span>
+                    )}
+                  </div>
+                  {nonCoreList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSaveDirectNative}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs shrink-0"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save Non-Core Fields
+                    </button>
                   )}
-                </div>
+                </>
               )}
             </div>
 
@@ -10764,6 +11354,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   acroLockedFieldNames={acroSessionLocks.locked}
                   acroUnlockedFieldNames={acroSessionLocks.unlocked}
                   acroLockReason={acroSessionLocks.reason}
+                  timedSessionPhase={timedSessionPhase}
+                  timedStartLabel={timedSessionConfig?.startButtonLabel}
+                  timedTimerText={timedTimerDisplayText}
+                  onClickStartButton={handleStartTimedSession}
+                  acroIndicLang={acroIndicLang}
                 />
               );
             })}
@@ -11119,6 +11714,119 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 <img src={src} alt={`Page ${idx + 1}`} className="w-full h-auto block" />
               </div>
             ))}
+          </div>
+        </div>
+      )}
+      {/* Save & Finish Confirmation Modal (prevents accidental locking of core fields) */}
+      {showFinishConfirmModal && timedSessionConfig && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => !timedFinishSaving && setShowFinishConfirmModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2 bg-amber-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Confirm Save &amp; Finish</h3>
+                  <p className="text-[11px] text-slate-600">Review before permanently locking core answers</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={timedFinishSaving}
+                onClick={() => setShowFinishConfirmModal(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs text-slate-700">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Fields Filled
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {acroFieldStats.filledCount} / {acroFieldStats.totalFields}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    {timedSessionConfig.enableTimer && timedInitialDurationSec > 0 ? 'Time Remaining' : 'Timer Status'}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {timedTimerDisplayText || 'Active'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-amber-950 space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  Core fields will be locked permanently
+                </div>
+                <p className="text-[11px] leading-relaxed text-amber-900">
+                  Clicking <strong>Confirm Save &amp; Finish</strong> saves your answers, stops the timer, and locks
+                  all core form fields against further editing.
+                </p>
+              </div>
+
+              {(timedSessionConfig.nonCoreFieldNames?.length || 0) > 0 && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-950 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <Unlock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    Non-Core fields remain editable after finishing:
+                  </div>
+                  <div className="text-[11px] text-emerald-900">
+                    {timedSessionConfig.nonCoreFieldNames!.join(', ')}
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500">
+                Want to save your progress and keep filling? Choose <strong>Save Draft Instead</strong> to save without
+                stopping the timer or locking fields.
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={timedFinishSaving}
+                onClick={() => setShowFinishConfirmModal(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                disabled={timedFinishSaving}
+                onClick={() => {
+                  setShowFinishConfirmModal(false);
+                  void handleSaveTimedFormDraft();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Save Draft Instead
+              </button>
+              <button
+                type="button"
+                disabled={timedFinishSaving}
+                onClick={() => void handleConfirmSaveAndFinish()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {timedFinishSaving ? 'Locking...' : 'Confirm Save & Finish'}
+              </button>
+            </div>
           </div>
         </div>
       )}

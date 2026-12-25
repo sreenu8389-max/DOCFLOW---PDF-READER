@@ -1,19 +1,34 @@
 import React from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { Check, PenTool, ShieldCheck, X } from 'lucide-react';
+import { Check, Clock, Lock, PenTool, Play, ShieldCheck, X } from 'lucide-react';
 import {
   DOCFLOW_START_BUTTON_FIELD,
   DOCFLOW_TIMER_DISPLAY_FIELD,
+  DOCFLOW_TIMER_STATE_FIELD,
   type AcroFormFontFamily,
   type AcroFormTextAlign,
   type AcroFormTextFormatOptions,
 } from '../lib/pdfFormsAndCompare';
+import {
+  applyPhoneticOnBoundary,
+  getActivePhoneticPreview,
+  transliteratePhoneticWord,
+  type IndicPhoneticLang,
+} from '../lib/indicPhonetic';
 
 export interface ExtractedPdfWidget {
   id: string;
   fieldName: string;
   pageNumber: number;
-  kind: 'text' | 'textarea' | 'checkbox' | 'radio' | 'dropdown' | 'signature';
+  kind:
+    | 'text'
+    | 'textarea'
+    | 'checkbox'
+    | 'radio'
+    | 'dropdown'
+    | 'signature'
+    | 'start-button'
+    | 'timer-display';
   // Normalized 0..1 page coordinates (matching current viewport rotation)
   x: number;
   y: number;
@@ -44,24 +59,45 @@ export interface AcroSignaturePreview {
   signerLabel?: string;
 }
 
+const INDIC_FALLBACK_FONTS =
+  '"Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Nirmala UI", "Kohinoor Telugu", "Gautami", "Latha", "Tunga", "Kartika"';
+
 export function acroFontFamilyToCss(family?: AcroFormFontFamily): {
   fontFamily: string;
   fontWeight: number;
 } {
   switch (family) {
     case 'Helvetica-Bold':
-      return { fontFamily: 'Helvetica, Arial, ui-sans-serif, system-ui, sans-serif', fontWeight: 700 };
+      return {
+        fontFamily: `Helvetica, Arial, ${INDIC_FALLBACK_FONTS}, ui-sans-serif, system-ui, sans-serif`,
+        fontWeight: 700,
+      };
     case 'Times-Roman':
-      return { fontFamily: '"Times New Roman", Times, Georgia, serif', fontWeight: 400 };
+      return {
+        fontFamily: `"Times New Roman", Times, Georgia, ${INDIC_FALLBACK_FONTS}, serif`,
+        fontWeight: 400,
+      };
     case 'Times-Bold':
-      return { fontFamily: '"Times New Roman", Times, Georgia, serif', fontWeight: 700 };
+      return {
+        fontFamily: `"Times New Roman", Times, Georgia, ${INDIC_FALLBACK_FONTS}, serif`,
+        fontWeight: 700,
+      };
     case 'Courier':
-      return { fontFamily: '"Courier New", Courier, ui-monospace, monospace', fontWeight: 400 };
+      return {
+        fontFamily: `"Courier New", Courier, ${INDIC_FALLBACK_FONTS}, ui-monospace, monospace`,
+        fontWeight: 400,
+      };
     case 'Courier-Bold':
-      return { fontFamily: '"Courier New", Courier, ui-monospace, monospace', fontWeight: 700 };
+      return {
+        fontFamily: `"Courier New", Courier, ${INDIC_FALLBACK_FONTS}, ui-monospace, monospace`,
+        fontWeight: 700,
+      };
     case 'Helvetica':
     default:
-      return { fontFamily: 'Helvetica, Arial, ui-sans-serif, system-ui, sans-serif', fontWeight: 400 };
+      return {
+        fontFamily: `Helvetica, Arial, ${INDIC_FALLBACK_FONTS}, ui-sans-serif, system-ui, sans-serif`,
+        fontWeight: 400,
+      };
   }
 }
 
@@ -142,20 +178,24 @@ export async function extractPageAcroFormWidgets(
       if (!a || a.subtype !== 'Widget' || !Array.isArray(a.rect) || a.rect.length < 4) {
         continue;
       }
-      if (a.pushButton) continue;
-
       const fieldType = a.fieldType;
       const rawFieldName = (a.fieldName || '').trim();
-      if (rawFieldName === DOCFLOW_START_BUTTON_FIELD || rawFieldName === DOCFLOW_TIMER_DISPLAY_FIELD) {
-        continue;
-      }
+      if (rawFieldName === DOCFLOW_TIMER_STATE_FIELD) continue;
+      const isEmbeddedStartBtn = rawFieldName === DOCFLOW_START_BUTTON_FIELD;
+      const isEmbeddedTimerBox = rawFieldName === DOCFLOW_TIMER_DISPLAY_FIELD;
+      if (a.pushButton && !isEmbeddedStartBtn) continue;
+
       const fieldName = rawFieldName || (fieldType === 'Sig' ? `Signature_P${pageNumber}_${i + 1}` : '');
       if (!fieldName) continue;
 
       const tooltip = typeof a.alternativeText === 'string' ? a.alternativeText.trim() : '';
       let kind: ExtractedPdfWidget['kind'] | null = null;
       let isNativeSig = false;
-      if (fieldType === 'Sig') {
+      if (isEmbeddedStartBtn) {
+        kind = 'start-button';
+      } else if (isEmbeddedTimerBox) {
+        kind = 'timer-display';
+      } else if (fieldType === 'Sig') {
         kind = 'signature';
         isNativeSig = true;
       } else if (fieldType === 'Tx') {
@@ -190,7 +230,7 @@ export async function extractPageAcroFormWidgets(
       const disablePaste =
         kind !== 'signature' &&
         (/paste\s*disabled|no[- ]?paste|manual\s+typing\s+only/i.test(tooltip) ||
-          /event\.change\.length\s*>\s*1/i.test(keystrokeJs));
+          /event\.change\.length\s*>\s*(?:1|24)/i.test(keystrokeJs));
 
       const rawDaFontSize = a.defaultAppearanceData?.fontSize;
       // Ignore 0 (auto-fit giant text) so the overlay defaults cleanly to 10pt
@@ -288,6 +328,11 @@ interface PdfAcroFormOverlayProps {
   lockedFieldNames?: Set<string>;
   unlockedFieldNames?: Set<string>;
   lockReason?: string;
+  timedSessionPhase?: 'idle' | 'running' | 'locked_expired' | 'completed_saved';
+  timedStartLabel?: string;
+  timedTimerText?: string;
+  onClickStartButton?: () => void;
+  indicPhoneticLang?: IndicPhoneticLang;
 }
 
 export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
@@ -308,8 +353,18 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
     lockedFieldNames,
     unlockedFieldNames,
     lockReason,
+    timedSessionPhase,
+    timedStartLabel,
+    timedTimerText,
+    onClickStartButton,
+    indicPhoneticLang = 'off',
   }) => {
     const [pasteBlockedId, setPasteBlockedId] = React.useState<string | null>(null);
+    const [phoneticHint, setPhoneticHint] = React.useState<{
+      widgetId: string;
+      latin: string;
+      indic: string;
+    } | null>(null);
     const pasteNoticeTimerRef = React.useRef<number | null>(null);
 
     const showPasteBlockedNotice = React.useCallback((widgetId: string) => {
@@ -323,12 +378,70 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
     }, []);
 
     React.useEffect(() => {
+      if (indicPhoneticLang === 'off') {
+        setPhoneticHint(null);
+      }
+    }, [indicPhoneticLang]);
+
+    React.useEffect(() => {
       return () => {
         if (pasteNoticeTimerRef.current !== null) {
           window.clearTimeout(pasteNoticeTimerRef.current);
         }
       };
     }, []);
+
+    const handlePhoneticTextChange = React.useCallback(
+      (
+        el: HTMLInputElement | HTMLTextAreaElement,
+        widget: ExtractedPdfWidget,
+      ) => {
+        let next = el.value;
+        let cursor = el.selectionStart ?? next.length;
+        if (indicPhoneticLang && indicPhoneticLang !== 'off') {
+          const applied = applyPhoneticOnBoundary(next, cursor, indicPhoneticLang);
+          if (applied.convertedWord) {
+            next = applied.nextValue;
+            cursor = applied.nextCursor;
+            window.requestAnimationFrame(() => {
+              try {
+                el.setSelectionRange(cursor, cursor);
+              } catch {
+                // ignore selection errors on unfocused inputs
+              }
+            });
+          }
+          const preview = getActivePhoneticPreview(next, cursor, indicPhoneticLang);
+          if (preview) {
+            setPhoneticHint({ widgetId: widget.id, latin: preview.latin, indic: preview.indic });
+          } else {
+            setPhoneticHint((cur) => (cur?.widgetId === widget.id ? null : cur));
+          }
+        }
+        if (widget.maxWords && countWords(next) > widget.maxWords) {
+          next = clampToMaxWords(next, widget.maxWords);
+        }
+        onChangeValue(widget.fieldName, next);
+      },
+      [indicPhoneticLang, onChangeValue],
+    );
+
+    const handlePhoneticBlur = React.useCallback(
+      (widget: ExtractedPdfWidget, currentVal: string) => {
+        setPhoneticHint((cur) => (cur?.widgetId === widget.id ? null : cur));
+        if (!indicPhoneticLang || indicPhoneticLang === 'off' || !currentVal) return;
+        const trailingLatin = currentVal.match(/([A-Za-z]+)$/);
+        if (!trailingLatin) return;
+        const converted = transliteratePhoneticWord(trailingLatin[1], indicPhoneticLang);
+        if (!converted || converted === trailingLatin[1]) return;
+        let next = currentVal.slice(0, currentVal.length - trailingLatin[1].length) + converted;
+        if (widget.maxWords && countWords(next) > widget.maxWords) {
+          next = clampToMaxWords(next, widget.maxWords);
+        }
+        onChangeValue(widget.fieldName, next);
+      },
+      [indicPhoneticLang, onChangeValue],
+    );
 
     if (!widgets || widgets.length === 0 || pageWidthPx <= 0 || pageHeightPx <= 0) {
       return null;
@@ -372,6 +485,106 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
           const stopAll = (e: React.SyntheticEvent) => {
             e.stopPropagation();
           };
+
+          if (w.kind === 'start-button') {
+            const isIdle = !timedSessionPhase || timedSessionPhase === 'idle';
+            const isLockedDone =
+              timedSessionPhase === 'locked_expired' || timedSessionPhase === 'completed_saved';
+            const btnLabel = timedStartLabel || 'Start Filling';
+            return isIdle ? (
+              <button
+                key={w.id}
+                type="button"
+                onPointerDown={stopAll}
+                onMouseDown={stopAll}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClickStartButton?.();
+                }}
+                title="Click Start to unlock fillable fields and begin the timer"
+                style={{
+                  left: leftPx,
+                  top: topPx,
+                  width: boxW,
+                  height: boxH,
+                  fontSize: `${Math.max(8, Math.min(13, boxH * 0.5))}px`,
+                }}
+                className="absolute pointer-events-auto cursor-pointer flex items-center justify-center gap-1 px-1.5 rounded-[3px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold border border-emerald-800 shadow-sm transition select-none"
+              >
+                <Play
+                  className="shrink-0 fill-current"
+                  style={{
+                    width: Math.max(8, Math.min(12, boxH * 0.45)),
+                    height: Math.max(8, Math.min(12, boxH * 0.45)),
+                  }}
+                />
+                <span className="truncate leading-none">{btnLabel}</span>
+              </button>
+            ) : (
+              <div
+                key={w.id}
+                style={{
+                  left: leftPx,
+                  top: topPx,
+                  width: boxW,
+                  height: boxH,
+                  fontSize: `${Math.max(8, Math.min(12, boxH * 0.48))}px`,
+                }}
+                className={`absolute pointer-events-none flex items-center justify-center gap-1 px-1.5 rounded-[3px] font-bold border select-none ${
+                  isLockedDone
+                    ? 'bg-rose-50 text-rose-800 border-rose-300'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                }`}
+              >
+                {isLockedDone ? (
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                ) : (
+                  <Check className="w-2.5 h-2.5 shrink-0" />
+                )}
+                <span className="truncate leading-none">
+                  {timedSessionPhase === 'completed_saved'
+                    ? 'Submitted'
+                    : timedSessionPhase === 'locked_expired'
+                      ? 'Time Up'
+                      : 'Active'}
+                </span>
+              </div>
+            );
+          }
+
+          if (w.kind === 'timer-display') {
+            const isLockedDone =
+              timedSessionPhase === 'locked_expired' || timedSessionPhase === 'completed_saved';
+            const displayStr = timedTimerText || String(w.initialValue || 'Timer: Ready');
+            return (
+              <div
+                key={w.id}
+                style={{
+                  left: leftPx,
+                  top: topPx,
+                  width: boxW,
+                  height: boxH,
+                  fontSize: `${Math.max(8, Math.min(12, boxH * 0.48))}px`,
+                }}
+                className={`absolute pointer-events-none flex items-center justify-center gap-1 px-1 rounded-[3px] font-mono font-bold border tabular-nums select-none ${
+                  isLockedDone
+                    ? 'bg-rose-100 text-rose-900 border-rose-400'
+                    : timedSessionPhase === 'running'
+                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                      : 'bg-blue-50 text-blue-900 border-blue-400'
+                }`}
+              >
+                <Clock
+                  className="shrink-0"
+                  style={{
+                    width: Math.max(8, Math.min(11, boxH * 0.42)),
+                    height: Math.max(8, Math.min(11, boxH * 0.42)),
+                  }}
+                />
+                <span className="truncate leading-none">{displayStr}</span>
+              </div>
+            );
+          }
 
           if (w.kind === 'radio') {
             const currentStr = String(values[w.fieldName] ?? '');
@@ -629,11 +842,11 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   }}
                   onChange={(e) => {
                     if (isReadOnly) return;
-                    let next = e.target.value;
-                    if (w.maxWords && countWords(next) > w.maxWords) {
-                      next = clampToMaxWords(next, w.maxWords);
-                    }
-                    onChangeValue(w.fieldName, next);
+                    handlePhoneticTextChange(e.target, w);
+                  }}
+                  onBlur={() => {
+                    if (isReadOnly) return;
+                    handlePhoneticBlur(w, currentVal);
                   }}
                   style={{
                     fontSize: `${scaledFontPx}px`,
@@ -656,6 +869,12 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 {pasteBlockedId === w.id && (
                   <div className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold whitespace-nowrap shadow z-30 pointer-events-none">
                     Paste disabled — please type manually
+                  </div>
+                )}
+                {phoneticHint && phoneticHint.widgetId === w.id && pasteBlockedId !== w.id && (
+                  <div className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap shadow z-30 pointer-events-none">
+                    {phoneticHint.latin} → {phoneticHint.indic}{' '}
+                    <span className="opacity-75 text-[9px]">(Space)</span>
                   </div>
                 )}
                 {w.maxWords && interactive && (currentVal.length > 0 || highlightFields) && (
@@ -846,7 +1065,11 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 }}
                 onChange={(e) => {
                   if (isReadOnly) return;
-                  onChangeValue(w.fieldName, e.target.value);
+                  handlePhoneticTextChange(e.target, w);
+                }}
+                onBlur={() => {
+                  if (isReadOnly) return;
+                  handlePhoneticBlur(w, currentVal);
                 }}
                 style={{
                   fontSize: `${scaledFontPx}px`,
@@ -869,6 +1092,12 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
               {pasteBlockedId === w.id && (
                 <div className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold whitespace-nowrap shadow z-30 pointer-events-none">
                   Paste disabled — please type manually
+                </div>
+              )}
+              {phoneticHint && phoneticHint.widgetId === w.id && pasteBlockedId !== w.id && (
+                <div className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap shadow z-30 pointer-events-none">
+                  {phoneticHint.latin} → {phoneticHint.indic}{' '}
+                  <span className="opacity-75 text-[9px]">(Space)</span>
                 </div>
               )}
             </div>

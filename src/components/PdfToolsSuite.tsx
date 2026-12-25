@@ -373,7 +373,6 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [selectedTextEditId, setSelectedTextEditId] = useState<string | null>(null);
   const [defaultMaxWords, setDefaultMaxWords] = useState<number>(100);
-  const [formFlatten, setFormFlatten] = useState(false);
   const [formDisablePaste, setFormDisablePaste] = useState(false);
   const [formWasFlattenedHint, setFormWasFlattenedHint] = useState(false);
   // Optional Start button gate, countdown timer & selective Non-Core field lock settings
@@ -477,8 +476,6 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
         setFormPageCount(res.pageCount);
         setFormFields(res.fields);
         setFormWasFlattenedHint(res.wasFlattenedHint);
-        // Always reset Flatten checkbox when loading a document so users never accidentally flatten an editable form
-        setFormFlatten(false);
         const initVals: Record<string, string | boolean> = {};
         res.fields.forEach((f) => {
           initVals[f.name] = f.value;
@@ -503,15 +500,31 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
         setSelectedFieldId(null);
 
         // Restore embedded Start-gate & Timer config if present in uploaded PDF
-        if (res.sessionConfig && res.sessionConfig.requireStartButton) {
+        if (res.sessionConfig && (res.sessionConfig.requireStartButton || res.sessionConfig.lockedAfterExpiry)) {
           hadImportedSessionRef.current = true;
-          setFormRequireStart(true);
-          setFormStartButtonLabel(res.sessionConfig.startButtonLabel || 'Start Test / Form');
-          setFormEnableTimer(Boolean(res.sessionConfig.enableTimer));
-          setFormUseFixedTime((res.sessionConfig.durationMinutes || 0) > 0);
-          setFormDurationMinutes(res.sessionConfig.durationMinutes > 0 ? res.sessionConfig.durationMinutes : 90);
-          setFormAutoSaveAndLock(res.sessionConfig.autoSaveAndLockOnExpiry !== false);
-          setFormNonCoreNames(res.sessionConfig.nonCoreFieldNames || []);
+          if (res.sessionConfig.requireStartButton && !res.sessionConfig.lockedAfterExpiry) {
+            setFormRequireStart(true);
+            setFormStartButtonLabel(res.sessionConfig.startButtonLabel || 'Start Test / Form');
+            setFormEnableTimer(Boolean(res.sessionConfig.enableTimer));
+            setFormUseFixedTime((res.sessionConfig.durationMinutes || 0) > 0);
+            setFormDurationMinutes(res.sessionConfig.durationMinutes > 0 ? res.sessionConfig.durationMinutes : 90);
+            setFormAutoSaveAndLock(res.sessionConfig.autoSaveAndLockOnExpiry !== false);
+            setFormNonCoreNames(res.sessionConfig.nonCoreFieldNames || []);
+          } else {
+            // Imported PDF was previously expired/locked — reset Start gate off so re-building unlocks cleanly
+            setFormRequireStart(false);
+            setFormEnableTimer(false);
+            setFormUseFixedTime(true);
+            setFormDurationMinutes(90);
+            setFormAutoSaveAndLock(true);
+            setFormNonCoreNames(
+              res.sessionConfig.nonCoreFieldNames?.length
+                ? res.sessionConfig.nonCoreFieldNames
+                : res.editableSpecs
+                    .filter((s) => isLikelyNonCoreFieldName(s.name, s.kind))
+                    .map((s) => s.name),
+            );
+          }
         } else {
           hadImportedSessionRef.current = false;
           setFormRequireStart(false);
@@ -676,41 +689,51 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
     setErrorMsg(null);
     setResultInfo(null);
     try {
-      if (officeFormDraft.kind === 'docx') {
-        const res = await renderEditableDocBlocksToPdf(officeFormDraft.blocks || [], {
-          ...(officeFormDraft.docOptions || {}),
-          title: officeFormDraft.title,
-          lang: uiLangMeta.bcp47,
-        });
-        setLocalPdfBytes(res.bytes);
-        setLocalPdfName(officeFormDraft.title);
-        setLocalConvertedFrom(`Docs Layout (${officeFormDraft.sourceFileName})`);
-        setFormLoadedForKey('');
-        setNewFormFields(res.generatedFields);
-        setTextEdits([]);
-        setSelectedFieldId(res.generatedFields[0]?.id || null);
-        setSelectedTextEditId(null);
-        setShowOfficeDraftEditor(false);
-        setPreviewPage(1);
-        setPreviewSource('input');
-      } else {
-        const res = await renderEditableSheetsToPdf(officeFormDraft.sheets || [], {
-          ...(officeFormDraft.sheetOptions || {}),
-          title: officeFormDraft.title,
-          lang: uiLangMeta.bcp47,
-        });
-        setLocalPdfBytes(res.bytes);
-        setLocalPdfName(officeFormDraft.title);
-        setLocalConvertedFrom(`Sheets Layout (${officeFormDraft.sourceFileName})`);
-        setFormLoadedForKey('');
-        setNewFormFields(res.generatedFields);
-        setTextEdits([]);
-        setSelectedFieldId(res.generatedFields[0]?.id || null);
-        setSelectedTextEditId(null);
-        setShowOfficeDraftEditor(false);
-        setPreviewPage(1);
-        setPreviewSource('input');
-      }
+      const res =
+        officeFormDraft.kind === 'docx'
+          ? await renderEditableDocBlocksToPdf(officeFormDraft.blocks || [], {
+              ...(officeFormDraft.docOptions || {}),
+              title: officeFormDraft.title,
+              lang: uiLangMeta.bcp47,
+            })
+          : await renderEditableSheetsToPdf(officeFormDraft.sheets || [], {
+              ...(officeFormDraft.sheetOptions || {}),
+              title: officeFormDraft.title,
+              lang: uiLangMeta.bcp47,
+            });
+
+      // CRITICAL: Compute exact effectiveKey & set formLoadedForKey to it so the auto-inspect
+      // useEffect does NOT overwrite res.generatedFields (OMR Bubbles, Line Bubbles, Text Box,
+      // Description Box, Signature, etc.) with [] from the freshly rendered base PDF!
+      const nextKey = `${officeFormDraft.title}_${res.bytes.byteLength}`;
+      importedFieldSnapshotsRef.current = {};
+      importedOriginalNamesRef.current = [];
+      hadImportedSessionRef.current = false;
+
+      setFormLoadedForKey(nextKey);
+      setLocalPdfBytes(res.bytes);
+      setLocalPdfName(officeFormDraft.title);
+      setLocalConvertedFrom(
+        officeFormDraft.kind === 'docx'
+          ? `Docs Layout (${officeFormDraft.sourceFileName})`
+          : `Sheets Layout (${officeFormDraft.sourceFileName})`,
+      );
+      setFormPageCount(res.pageCount);
+      setFormFields([]);
+      setFormValues({});
+      setFormWasFlattenedHint(false);
+      setNewFormFields(res.generatedFields);
+      setFormNonCoreNames(
+        res.generatedFields
+          .filter((f) => isLikelyNonCoreFieldName(f.name, f.kind))
+          .map((f) => f.name),
+      );
+      setTextEdits([]);
+      setSelectedFieldId(res.generatedFields[0]?.id || null);
+      setSelectedTextEditId(null);
+      setShowOfficeDraftEditor(false);
+      setPreviewPage(1);
+      setPreviewSource('input');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to convert Docs/Sheets layout into PDF form.');
     } finally {
@@ -763,6 +786,12 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
     if (!resultInfo?.pdfBytes || !resultInfo.suggestedFilename) return;
     setBusy(true);
     try {
+      // Pin current designer PDF locally before updating global Library activeDoc so saving
+      // never resets or reloads the Form Designer canvas!
+      if (selectedTool === 'forms' && !localPdfBytes && effectivePdfBytes) {
+        setLocalPdfBytes(effectivePdfBytes);
+        setLocalPdfName(effectivePdfTitle);
+      }
       const cleanTitle = resultInfo.suggestedFilename.replace(/\.pdf$/i, '');
       await onSaveNewPdf(resultInfo.pdfBytes, cleanTitle, 'upload');
       setResultInfo((prev) => (prev ? { ...prev, savedToLibrary: true } : null));
@@ -954,6 +983,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           const allFieldNames = new Set(newFormFields.map((f) => f.name));
           const nonCoreSelected = formNonCoreNames.filter((n) => allFieldNames.has(n));
           sessionConfigArg = {
+            sessionId: `df_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
             requireStartButton: true,
             enableTimer: formEnableTimer,
             durationMinutes:
@@ -964,10 +994,13 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
             nonCoreFieldNames: nonCoreSelected,
             startButtonLabel: formStartButtonLabel.trim() || 'Start Test / Form',
           };
-        } else if (hadImportedSessionRef.current) {
+        } else if (hadImportedSessionRef.current || formFields.some((f) => f.readOnly)) {
+          // Ensure preparing/saving a fillable PDF without Start gate NEVER leaves any fields locked/read-only
           sessionConfigArg = null;
         }
 
+        // Fillable PDF Designer ALWAYS outputs a live editable AcroForm PDF (flatten: false)
+        // so users can never accidentally lock/flatten fillable fields while preparing a form!
         const res = await fillAndCreatePdfForm(effectivePdfBytes, {
           updates: formValues,
           newFields: brandNewFields,
@@ -975,8 +1008,9 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           deletedFieldNames: deletedExistingNames,
           sessionConfig: sessionConfigArg,
           textEdits,
-          flatten: formFlatten,
+          flatten: false,
           disablePaste: formDisablePaste,
+          addGeneratorFooter: true,
           password: pdfPassword,
         });
         const editPart = res.textEditCount > 0 ? ` and ${res.textEditCount} direct text edit(s)` : '';
@@ -994,9 +1028,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                 : ` · Start gate enabled (${sessionConfigArg.nonCoreFieldNames.length} non-core)`
             : '';
         setResultInfo({
-          summary: formFlatten
-            ? `Filled and flattened ${res.fieldCount} form field(s)${editPart} (${formatBytes(res.bytes.byteLength)})`
-            : `Saved fillable AcroForm PDF with ${res.fieldCount} editable field(s)${modPart}${editPart}${pastePart}${startPart} (${formatBytes(res.bytes.byteLength)})`,
+          summary: `Ready! Editable Fillable PDF with ${res.fieldCount} fillable field(s)${modPart}${editPart}${pastePart}${startPart} (${formatBytes(res.bytes.byteLength)})`,
           pdfBytes: res.bytes,
           suggestedFilename: `${baseName}_fillable_form.pdf`,
         });
@@ -1980,6 +2012,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                             type="button"
                             onClick={handleSaveOutputToLibrary}
                             disabled={busy || resultInfo.savedToLibrary}
+                            title="Save editable fillable PDF to your Library (all fillable fields stay unlocked and editable)"
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 disabled:opacity-60"
                           >
                             {resultInfo.savedToLibrary ? (
@@ -1988,16 +2021,17 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                               <FolderPlus className="w-3.5 h-3.5" />
                             )}
                             <span className="hidden sm:inline">
-                              {resultInfo.savedToLibrary ? 'Saved' : 'Save'}
+                              {resultInfo.savedToLibrary ? 'Saved to Library' : 'Save Fillable'}
                             </span>
                           </button>
                           <button
                             type="button"
                             onClick={() => triggerDownload(resultInfo.pdfBytes!, resultInfo.suggestedFilename!)}
+                            title="Download editable fillable PDF (all fillable fields remain interactive)"
                             className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
                           >
                             <Download className="w-3.5 h-3.5" />
-                            Download PDF
+                            Download Fillable PDF
                           </button>
                         </>
                       )}
@@ -3620,26 +3654,13 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                               Disable text pasting (manual typing only)
                             </span>
                             <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                              Blocks copy-paste &amp; drag-drop in text and descriptive boxes in DocFlow Readers &amp; Acrobat.
+                              Blocks copy-paste &amp; drag-drop in text and descriptive boxes (Indic phonetic IME typing remains allowed).
                             </span>
                           </span>
                         </label>
-                        <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={formFlatten}
-                            onChange={(e) => setFormFlatten(e.target.checked)}
-                            className="mt-0.5 rounded border-slate-300"
-                          />
-                          <span>
-                            <span>Lock / Flatten all fields into non-editable PDF (only for final completed copy)</span>
-                            {formFlatten && (
-                              <span className="block text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
-                                Warning: Recipients will NOT be able to fill any fields if this is checked!
-                              </span>
-                            )}
-                          </span>
-                        </label>
+                        <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/20 px-2.5 py-1.5 text-[10px] text-blue-900 dark:text-blue-200 leading-relaxed">
+                          All generated fields remain <strong>live &amp; fillable</strong> (never flattened) with full Indic Unicode support and an embedded 123PDFWorld footer.
+                        </div>
                       </div>
                     </div>
 
