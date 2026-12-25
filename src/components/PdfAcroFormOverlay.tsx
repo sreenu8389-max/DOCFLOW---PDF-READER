@@ -1,17 +1,19 @@
 import React from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { Check } from 'lucide-react';
-import type {
-  AcroFormFontFamily,
-  AcroFormTextAlign,
-  AcroFormTextFormatOptions,
+import { Check, PenTool, ShieldCheck, X } from 'lucide-react';
+import {
+  DOCFLOW_START_BUTTON_FIELD,
+  DOCFLOW_TIMER_DISPLAY_FIELD,
+  type AcroFormFontFamily,
+  type AcroFormTextAlign,
+  type AcroFormTextFormatOptions,
 } from '../lib/pdfFormsAndCompare';
 
 export interface ExtractedPdfWidget {
   id: string;
   fieldName: string;
   pageNumber: number;
-  kind: 'text' | 'textarea' | 'checkbox' | 'radio' | 'dropdown';
+  kind: 'text' | 'textarea' | 'checkbox' | 'radio' | 'dropdown' | 'signature';
   // Normalized 0..1 page coordinates (matching current viewport rotation)
   x: number;
   y: number;
@@ -25,6 +27,7 @@ export interface ExtractedPdfWidget {
   exportValue?: string;
   bubbleCode?: string;
   isOmrStyle?: boolean;
+  isNativeSig?: boolean;
   options?: Array<{ exportValue: string; displayValue: string }>;
   initialValue?: string | boolean;
   maxLen?: number;
@@ -33,6 +36,12 @@ export interface ExtractedPdfWidget {
   tooltip?: string;
   fontSizePt?: number;
   textAlign?: AcroFormTextAlign;
+}
+
+export interface AcroSignaturePreview {
+  dataUrl: string;
+  isCertificate?: boolean;
+  signerLabel?: string;
 }
 
 export function acroFontFamilyToCss(family?: AcroFormFontFamily): {
@@ -130,15 +139,31 @@ export async function extractPageAcroFormWidgets(
     const widgets: ExtractedPdfWidget[] = [];
     for (let i = 0; i < rawAnnots.length; i++) {
       const a = rawAnnots[i];
-      if (!a || a.subtype !== 'Widget' || !a.fieldName || !Array.isArray(a.rect) || a.rect.length < 4) {
+      if (!a || a.subtype !== 'Widget' || !Array.isArray(a.rect) || a.rect.length < 4) {
         continue;
       }
       if (a.pushButton) continue;
 
       const fieldType = a.fieldType;
+      const rawFieldName = (a.fieldName || '').trim();
+      if (rawFieldName === DOCFLOW_START_BUTTON_FIELD || rawFieldName === DOCFLOW_TIMER_DISPLAY_FIELD) {
+        continue;
+      }
+      const fieldName = rawFieldName || (fieldType === 'Sig' ? `Signature_P${pageNumber}_${i + 1}` : '');
+      if (!fieldName) continue;
+
+      const tooltip = typeof a.alternativeText === 'string' ? a.alternativeText.trim() : '';
       let kind: ExtractedPdfWidget['kind'] | null = null;
-      if (fieldType === 'Tx') {
-        kind = a.multiLine ? 'textarea' : 'text';
+      let isNativeSig = false;
+      if (fieldType === 'Sig') {
+        kind = 'signature';
+        isNativeSig = true;
+      } else if (fieldType === 'Tx') {
+        const isSigText =
+          !a.multiLine &&
+          (/(?:^|[\s_-])(?:sign|signature)(?:$|[\s_-\d])/i.test(fieldName) ||
+            /sign\s*here|e-?sign|digital\s+signature/i.test(tooltip));
+        kind = isSigText ? 'signature' : a.multiLine ? 'textarea' : 'text';
       } else if (fieldType === 'Ch') {
         kind = 'dropdown';
       } else if (fieldType === 'Btn') {
@@ -159,13 +184,13 @@ export async function extractPageAcroFormWidgets(
       const width = Math.max(0.005, Math.min(1 - x, widthPt / viewport.width));
       const height = Math.max(0.005, Math.min(1 - y, heightPt / viewport.height));
 
-      const tooltip = typeof a.alternativeText === 'string' ? a.alternativeText.trim() : '';
       const maxWordsMatch = tooltip.match(/(?:Maximum|Max)\s+(\d+)\s+words?/i);
       const maxWords = maxWordsMatch ? Math.max(1, parseInt(maxWordsMatch[1], 10)) : undefined;
       const keystrokeJs = Array.isArray(a.actions?.Keystroke) ? a.actions!.Keystroke.join(' ') : '';
       const disablePaste =
-        /paste\s*disabled|no[- ]?paste|manual\s+typing\s+only/i.test(tooltip) ||
-        /event\.change\.length\s*>\s*1/i.test(keystrokeJs);
+        kind !== 'signature' &&
+        (/paste\s*disabled|no[- ]?paste|manual\s+typing\s+only/i.test(tooltip) ||
+          /event\.change\.length\s*>\s*1/i.test(keystrokeJs));
 
       const rawDaFontSize = a.defaultAppearanceData?.fontSize;
       // Ignore 0 (auto-fit giant text) so the overlay defaults cleanly to 10pt
@@ -184,7 +209,7 @@ export async function extractPageAcroFormWidgets(
         kind === 'radio' ||
         (kind === 'checkbox' &&
           isCompactSquare &&
-          /(?:omr|mcq|bubble|opt)/i.test(a.fieldName));
+          /(?:omr|mcq|bubble|opt)/i.test(a.fieldName || ''));
 
       let initialValue: string | boolean = '';
       if (kind === 'checkbox') {
@@ -213,8 +238,8 @@ export async function extractPageAcroFormWidgets(
         : undefined;
 
       widgets.push({
-        id: a.id || `w_p${pageNumber}_${i}_${a.fieldName}`,
-        fieldName: a.fieldName,
+        id: a.id || `w_p${pageNumber}_${i}_${fieldName}`,
+        fieldName,
         pageNumber,
         kind,
         x,
@@ -226,8 +251,9 @@ export async function extractPageAcroFormWidgets(
         readOnly: Boolean(a.readOnly),
         required: Boolean(a.required),
         exportValue: exportValue || undefined,
-        bubbleCode: isOmrStyle ? deriveBubbleCode(exportValue, a.fieldName) : undefined,
+        bubbleCode: isOmrStyle ? deriveBubbleCode(exportValue, fieldName) : undefined,
         isOmrStyle,
+        isNativeSig: isNativeSig || undefined,
         options,
         initialValue,
         maxLen: typeof a.maxLen === 'number' && a.maxLen > 0 ? a.maxLen : undefined,
@@ -256,6 +282,12 @@ interface PdfAcroFormOverlayProps {
   textFormat: AcroFormTextFormatOptions;
   useCustomFormat: boolean;
   interactive: boolean;
+  signaturePreviews?: Record<string, AcroSignaturePreview>;
+  onRequestSignField?: (widget: ExtractedPdfWidget) => void;
+  onClearSignField?: (fieldName: string) => void;
+  lockedFieldNames?: Set<string>;
+  unlockedFieldNames?: Set<string>;
+  lockReason?: string;
 }
 
 export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
@@ -270,6 +302,12 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
     textFormat,
     useCustomFormat,
     interactive,
+    signaturePreviews,
+    onRequestSignField,
+    onClearSignField,
+    lockedFieldNames,
+    unlockedFieldNames,
+    lockReason,
   }) => {
     const [pasteBlockedId, setPasteBlockedId] = React.useState<string | null>(null);
     const pasteNoticeTimerRef = React.useRef<number | null>(null);
@@ -323,6 +361,13 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
               : globalSizePt;
           const scaledFontPx = Math.max(8, Math.min(40, effectivePt * ptToPx));
           const align = useCustomFormat && textFormat.textAlign ? textFormat.textAlign : w.textAlign || 'left';
+          const isSessionLocked = Boolean(lockedFieldNames?.has(w.fieldName));
+          const isSessionUnlocked = Boolean(unlockedFieldNames?.has(w.fieldName));
+          const isReadOnly = isSessionLocked ? true : isSessionUnlocked ? false : w.readOnly;
+          const fieldTitle =
+            isSessionLocked && lockReason
+              ? `${w.fieldName} — ${lockReason}`
+              : w.tooltip || w.fieldName;
 
           const stopAll = (e: React.SyntheticEvent) => {
             e.stopPropagation();
@@ -339,13 +384,13 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
               <button
                 key={w.id}
                 type="button"
-                disabled={w.readOnly || !interactive}
-                title={w.tooltip || `${w.fieldName}${targetOpt ? ` (${targetOpt})` : ''}`}
+                disabled={isReadOnly || !interactive}
+                title={isSessionLocked && lockReason ? `${w.fieldName} — ${lockReason}` : w.tooltip || `${w.fieldName}${targetOpt ? ` (${targetOpt})` : ''}`}
                 onPointerDown={stopAll}
                 onMouseDown={stopAll}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (w.readOnly || !interactive) return;
+                  if (isReadOnly || !interactive) return;
                   onChangeValue(w.fieldName, isSelected ? '' : targetOpt);
                 }}
                 style={{
@@ -356,15 +401,23 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   fontSize: `${Math.max(7, Math.min(boxH * 0.56, 15))}px`,
                 }}
                 className={`absolute flex items-center justify-center rounded-full transition-all select-none ${
-                  interactive && !w.readOnly ? 'pointer-events-auto cursor-pointer hover:scale-105' : 'pointer-events-none'
+                  interactive && !isReadOnly
+                    ? 'pointer-events-auto cursor-pointer hover:scale-105'
+                    : isSessionLocked
+                      ? 'pointer-events-auto cursor-not-allowed'
+                      : 'pointer-events-none'
                 } ${
                   isSelected
-                    ? 'bg-slate-900 text-white ring-2 ring-blue-500/70 font-bold shadow-xs'
-                    : needsVisualCover
-                      ? 'bg-white text-slate-800 border-2 border-slate-700 font-bold hover:border-blue-600'
-                      : highlightFields
-                        ? 'bg-blue-500/15 ring-1 ring-blue-500/60 hover:bg-blue-500/30'
-                        : 'bg-transparent hover:bg-blue-500/20'
+                    ? isSessionLocked
+                      ? 'bg-slate-700 text-white ring-1 ring-slate-400 font-bold opacity-85'
+                      : 'bg-slate-900 text-white ring-2 ring-blue-500/70 font-bold shadow-xs'
+                    : isSessionLocked
+                      ? 'bg-slate-300/45 ring-1 ring-slate-400/70 opacity-75'
+                      : needsVisualCover
+                        ? 'bg-white text-slate-800 border-2 border-slate-700 font-bold hover:border-blue-600'
+                        : highlightFields
+                          ? 'bg-blue-500/15 ring-1 ring-blue-500/60 hover:bg-blue-500/30'
+                          : 'bg-transparent hover:bg-blue-500/20'
                 }`}
               >
                 {isSelected ? (
@@ -397,13 +450,13 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 type="button"
                 role="checkbox"
                 aria-checked={isChecked}
-                disabled={w.readOnly || !interactive}
-                title={w.tooltip || w.fieldName}
+                disabled={isReadOnly || !interactive}
+                title={fieldTitle}
                 onPointerDown={stopAll}
                 onMouseDown={stopAll}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (w.readOnly || !interactive) return;
+                  if (isReadOnly || !interactive) return;
                   onChangeValue(w.fieldName, !isChecked);
                 }}
                 style={{
@@ -415,17 +468,23 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 className={`absolute flex items-center justify-center transition-colors select-none ${
                   w.isOmrStyle ? 'rounded-full' : 'rounded-[3px]'
                 } ${
-                  interactive && !w.readOnly ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+                  interactive && !isReadOnly
+                    ? 'pointer-events-auto cursor-pointer'
+                    : isSessionLocked
+                      ? 'pointer-events-auto cursor-not-allowed'
+                      : 'pointer-events-none'
                 } ${
                   isChecked
                     ? w.isOmrStyle
                       ? 'bg-slate-900 text-white ring-2 ring-blue-500/60 font-bold'
                       : 'bg-blue-600 text-white border border-blue-700 shadow-2xs'
-                    : showSurface
-                      ? 'bg-white border-2 border-slate-500 hover:border-blue-600'
-                      : highlightFields
-                        ? 'bg-blue-50/75 border border-blue-500/75 hover:bg-blue-100/80'
-                        : 'bg-transparent border border-transparent hover:border-blue-500/70'
+                    : isSessionLocked
+                      ? 'bg-slate-200/70 border border-slate-400/80 opacity-75'
+                      : showSurface
+                        ? 'bg-white border-2 border-slate-500 hover:border-blue-600'
+                        : highlightFields
+                          ? 'bg-blue-50/75 border border-blue-500/75 hover:bg-blue-100/80'
+                          : 'bg-transparent border border-transparent hover:border-blue-500/70'
                 }`}
               >
                 {isChecked &&
@@ -458,8 +517,8 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
               <select
                 key={w.id}
                 value={currentVal}
-                disabled={w.readOnly || !interactive}
-                title={w.tooltip || w.fieldName}
+                disabled={isReadOnly || !interactive}
+                title={fieldTitle}
                 onPointerDown={stopAll}
                 onMouseDown={stopAll}
                 onClick={stopAll}
@@ -476,13 +535,19 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   color: globalColor,
                 }}
                 className={`absolute px-1 rounded-[2px] outline-none transition-colors ${
-                  interactive && !w.readOnly ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+                  interactive && !isReadOnly
+                    ? 'pointer-events-auto cursor-pointer'
+                    : isSessionLocked
+                      ? 'pointer-events-auto cursor-not-allowed'
+                      : 'pointer-events-none'
                 } ${
-                  isDirty || hasVal
-                    ? 'bg-white/95 border border-blue-400/80 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
-                    : highlightFields
-                      ? 'bg-blue-50/80 border border-blue-400/70 focus:bg-white focus:border-blue-600'
-                      : 'bg-transparent border border-transparent hover:border-blue-400/70 focus:bg-white'
+                  isSessionLocked
+                    ? 'bg-slate-200/70 border border-slate-400/75 text-slate-600'
+                    : isDirty || hasVal
+                      ? 'bg-white/95 border border-blue-400/80 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
+                      : highlightFields
+                        ? 'bg-blue-50/80 border border-blue-400/70 focus:bg-white focus:border-blue-600'
+                        : 'bg-transparent border border-transparent hover:border-blue-400/70 focus:bg-white'
                 }`}
               >
                 <option value="">-- Select --</option>
@@ -520,15 +585,17 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
               >
                 <textarea
                   value={currentVal}
-                  readOnly={w.readOnly || !interactive}
+                  readOnly={isReadOnly || !interactive}
                   maxLength={w.maxLen}
-                  title={w.tooltip || w.fieldName}
+                  title={fieldTitle}
                   placeholder={
-                    highlightFields && !currentVal
-                      ? w.disablePaste
-                        ? `${w.fieldName.replace(/_/g, ' ')} (type manually — paste disabled)`
-                        : w.fieldName.replace(/_/g, ' ')
-                      : ''
+                    isSessionLocked && !currentVal
+                      ? lockReason || 'Locked'
+                      : highlightFields && !currentVal
+                        ? w.disablePaste
+                          ? `${w.fieldName.replace(/_/g, ' ')} (type manually — paste disabled)`
+                          : w.fieldName.replace(/_/g, ' ')
+                        : ''
                   }
                   onPaste={(e) => {
                     if (w.disablePaste) {
@@ -561,6 +628,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                     }
                   }}
                   onChange={(e) => {
+                    if (isReadOnly) return;
                     let next = e.target.value;
                     if (w.maxWords && countWords(next) > w.maxWords) {
                       next = clampToMaxWords(next, w.maxWords);
@@ -576,11 +644,13 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                     textAlign: align,
                   }}
                   className={`w-full h-full px-1.5 py-1 rounded-[2px] resize-none outline-none overflow-y-auto transition-colors ${
-                    isDirty || currentVal.length > 0
-                      ? 'bg-white/95 border border-indigo-400/80 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
-                      : highlightFields
-                        ? 'bg-blue-50/75 border border-blue-400/75 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
-                        : 'bg-transparent border border-transparent hover:border-blue-400/60 focus:bg-white'
+                    isSessionLocked
+                      ? 'bg-slate-200/70 border border-slate-400/75 cursor-not-allowed text-slate-700'
+                      : isDirty || currentVal.length > 0
+                        ? 'bg-white/95 border border-indigo-400/80 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
+                        : highlightFields
+                          ? 'bg-blue-50/75 border border-blue-400/75 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
+                          : 'bg-transparent border border-transparent hover:border-blue-400/60 focus:bg-white'
                   }`}
                 />
                 {pasteBlockedId === w.id && (
@@ -603,7 +673,111 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
             );
           }
 
-          // Single-line Text / Date / Signature input
+          if (w.kind === 'signature') {
+            const sigPreview = signaturePreviews?.[w.fieldName];
+            const canClick = interactive && !isReadOnly && Boolean(onRequestSignField);
+            return (
+              <div
+                key={w.id}
+                style={{
+                  left: leftPx,
+                  top: topPx,
+                  width: boxW,
+                  height: boxH,
+                }}
+                onPointerDown={stopAll}
+                onMouseDown={stopAll}
+                onClick={stopAll}
+                className={`absolute group rounded-[3px] transition-all overflow-hidden ${
+                  canClick ? 'pointer-events-auto' : isSessionLocked ? 'pointer-events-auto cursor-not-allowed' : 'pointer-events-none'
+                } ${
+                  isSessionLocked
+                    ? 'bg-slate-200/70 border border-slate-400/75 opacity-75'
+                    : sigPreview
+                      ? sigPreview.isCertificate
+                        ? 'bg-white border-2 border-emerald-600 shadow-xs'
+                        : 'bg-white border border-blue-600 shadow-xs'
+                      : highlightFields
+                        ? 'bg-blue-50/90 border-2 border-dashed border-blue-600/80 hover:bg-blue-100/90 hover:border-blue-700'
+                        : 'bg-blue-50/40 border border-blue-400/70 hover:bg-blue-50/85 hover:border-blue-600'
+                }`}
+              >
+                {sigPreview ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!canClick}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (canClick) onRequestSignField?.(w);
+                      }}
+                      title="Click to change signature (Draw · Type · Upload · Digital Certificate)"
+                      className="w-full h-full flex items-center justify-center p-1 cursor-pointer bg-white"
+                    >
+                      <img
+                        src={sigPreview.dataUrl}
+                        alt={`Signature for ${w.fieldName}`}
+                        className="max-w-full max-h-full object-contain pointer-events-none select-none"
+                      />
+                    </button>
+                    {sigPreview.isCertificate && (
+                      <div className="absolute bottom-0.5 left-1 inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-emerald-600 text-white text-[8px] font-bold shadow pointer-events-none">
+                        <ShieldCheck className="w-2.5 h-2.5" />
+                        DSC
+                      </div>
+                    )}
+                    {canClick && onClearSignField && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearSignField(w.fieldName);
+                        }}
+                        title="Clear signature"
+                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center shadow"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!canClick}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (canClick) onRequestSignField?.(w);
+                    }}
+                    title={
+                      w.tooltip ||
+                      'Click to e-Sign (Draw, Type Full Name, Upload Image, or Digital Certificate)'
+                    }
+                    className="w-full h-full px-1.5 flex items-center justify-center gap-1.5 text-blue-900 hover:text-blue-700 cursor-pointer select-none"
+                  >
+                    <PenTool
+                      className="shrink-0 text-blue-600"
+                      style={{
+                        width: Math.max(11, Math.min(16, boxH * 0.42)),
+                        height: Math.max(11, Math.min(16, boxH * 0.42)),
+                      }}
+                    />
+                    <span
+                      className="font-semibold truncate leading-tight"
+                      style={{ fontSize: `${Math.max(9, Math.min(13, boxH * 0.34))}px` }}
+                    >
+                      {boxW >= 145
+                        ? 'Click to Sign (Draw · Type · Upload · Cert)'
+                        : boxW >= 78
+                          ? 'Click to Sign'
+                          : 'Sign'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          }
+
+          // Single-line Text / Date input
           const currentVal = String(values[w.fieldName] ?? '');
           return (
             <div
@@ -614,7 +788,13 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 width: boxW,
                 height: boxH,
               }}
-              className={`absolute ${interactive && !w.readOnly ? 'pointer-events-auto' : 'pointer-events-none'}`}
+              className={`absolute ${
+                interactive && !isReadOnly
+                  ? 'pointer-events-auto'
+                  : isSessionLocked
+                    ? 'pointer-events-auto cursor-not-allowed'
+                    : 'pointer-events-none'
+              }`}
               onPointerDown={stopAll}
               onMouseDown={stopAll}
               onClick={stopAll}
@@ -622,15 +802,17 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
               <input
                 type="text"
                 value={currentVal}
-                readOnly={w.readOnly || !interactive}
+                readOnly={isReadOnly || !interactive}
                 maxLength={w.maxLen}
-                title={w.tooltip || w.fieldName}
+                title={fieldTitle}
                 placeholder={
-                  highlightFields && !currentVal
-                    ? w.disablePaste
-                      ? `${w.fieldName.replace(/_/g, ' ')} (type manually)`
-                      : w.fieldName.replace(/_/g, ' ')
-                    : ''
+                  isSessionLocked && !currentVal
+                    ? lockReason || 'Locked'
+                    : highlightFields && !currentVal
+                      ? w.disablePaste
+                        ? `${w.fieldName.replace(/_/g, ' ')} (type manually)`
+                        : w.fieldName.replace(/_/g, ' ')
+                      : ''
                 }
                 onPaste={(e) => {
                   if (w.disablePaste) {
@@ -662,7 +844,10 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                     showPasteBlockedNotice(w.id);
                   }
                 }}
-                onChange={(e) => onChangeValue(w.fieldName, e.target.value)}
+                onChange={(e) => {
+                  if (isReadOnly) return;
+                  onChangeValue(w.fieldName, e.target.value);
+                }}
                 style={{
                   fontSize: `${scaledFontPx}px`,
                   lineHeight: 1.15,
@@ -672,11 +857,13 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   textAlign: align,
                 }}
                 className={`w-full h-full px-1.5 rounded-[2px] outline-none transition-colors ${
-                  isDirty || currentVal.length > 0
-                    ? 'bg-white/95 border border-blue-400/80 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
-                    : highlightFields
-                      ? 'bg-blue-50/75 border border-blue-400/75 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
-                      : 'bg-transparent border border-transparent hover:border-blue-400/60 focus:bg-white'
+                  isSessionLocked
+                    ? 'bg-slate-200/70 border border-slate-400/75 cursor-not-allowed text-slate-700'
+                    : isDirty || currentVal.length > 0
+                      ? 'bg-white/95 border border-blue-400/80 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
+                      : highlightFields
+                        ? 'bg-blue-50/75 border border-blue-400/75 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/30'
+                        : 'bg-transparent border border-transparent hover:border-blue-400/60 focus:bg-white'
                 }`}
               />
               {pasteBlockedId === w.id && (

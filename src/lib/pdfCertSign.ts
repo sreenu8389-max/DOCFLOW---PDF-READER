@@ -44,6 +44,10 @@ export interface CertificateSigningRequest {
   signedAtIso: string;
   pageNumber?: number;
   usbTokenMeta?: UsbTokenSigningMeta;
+  /** Optional target AcroForm signature field name (e.g. from PDF Forms) */
+  targetFieldName?: string;
+  /** Optional normalized 0..1 page box (top-left origin) to place the signature widget */
+  rectNorm?: { x: number; y: number; width: number; height: number };
 }
 
 export interface DetectedPdfSignature {
@@ -974,47 +978,88 @@ export async function signPdfWithCertificate(
   });
   const sigDictRef = context.register(sigDict);
 
-  const sigFieldName = `DocFlowSignature_${Date.now()}`;
-  const widgetDict = context.obj({
-    Type: PDFName.of('Annot'),
-    Subtype: PDFName.of('Widget'),
-    FT: PDFName.of('Sig'),
-    T: PDFString.of(sigFieldName),
-    Rect: [0, 0, 0, 0],
-    V: sigDictRef,
-    F: PDFNumber.of(132),
-    P: targetPage.ref,
-  });
-  const widgetRef = context.register(widgetDict);
-
-  const existingAnnots = targetPage.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-  if (existingAnnots) {
-    existingAnnots.push(widgetRef);
-  } else {
-    const annotsArr = PDFArray.withContext(context);
-    annotsArr.push(widgetRef);
-    targetPage.node.set(PDFName.of('Annots'), annotsArr);
+  const sigFieldName = (req.targetFieldName || '').trim() || `DocFlowSignature_${Date.now()}`;
+  const crop = targetPage.getCropBox();
+  let widgetRect: [number, number, number, number] = [0, 0, 0, 0];
+  if (req.rectNorm && req.rectNorm.width > 0 && req.rectNorm.height > 0) {
+    const x1 = crop.x + req.rectNorm.x * crop.width;
+    const wPt = req.rectNorm.width * crop.width;
+    const hPt = req.rectNorm.height * crop.height;
+    const y1 = crop.y + crop.height - (req.rectNorm.y + req.rectNorm.height) * crop.height;
+    widgetRect = [x1, y1, x1 + wPt, y1 + hPt];
   }
 
+  // If signing an existing unsigned /FT /Sig field with matching name, bind /V directly to it!
+  let boundExistingWidget = false;
   const existingAcro = pdfDoc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
-  if (!existingAcro) {
-    const fieldsArr = PDFArray.withContext(context);
-    fieldsArr.push(widgetRef);
-    const newAcro = context.obj({
-      Fields: fieldsArr,
-      SigFlags: PDFNumber.of(3),
-    });
-    pdfDoc.catalog.set(PDFName.of('AcroForm'), context.register(newAcro));
-  } else {
+  if (req.targetFieldName && existingAcro) {
     const fieldsArr = existingAcro.lookupMaybe(PDFName.of('Fields'), PDFArray);
     if (fieldsArr) {
-      fieldsArr.push(widgetRef);
-    } else {
-      const fresh = PDFArray.withContext(context);
-      fresh.push(widgetRef);
-      existingAcro.set(PDFName.of('Fields'), fresh);
+      for (let i = 0; i < fieldsArr.size(); i++) {
+        const fRef = fieldsArr.get(i);
+        const fDict = context.lookup(fRef);
+        if (!(fDict instanceof PDFDict)) continue;
+        const ftObj = fDict.get(PDFName.of('FT'));
+        const tObj = fDict.get(PDFName.of('T'));
+        const tStr =
+          tObj instanceof PDFString || tObj instanceof PDFHexString
+            ? tObj.decodeText()
+            : '';
+        if (ftObj?.toString() === '/Sig' && tStr === req.targetFieldName) {
+          fDict.set(PDFName.of('V'), sigDictRef);
+          fDict.set(PDFName.of('F'), PDFNumber.of(132));
+          if (widgetRect[2] > widgetRect[0] && widgetRect[3] > widgetRect[1]) {
+            fDict.set(PDFName.of('Rect'), context.obj(widgetRect));
+          }
+          existingAcro.set(PDFName.of('SigFlags'), PDFNumber.of(3));
+          boundExistingWidget = true;
+          break;
+        }
+      }
     }
-    existingAcro.set(PDFName.of('SigFlags'), PDFNumber.of(3));
+  }
+
+  if (!boundExistingWidget) {
+    const widgetDict = context.obj({
+      Type: PDFName.of('Annot'),
+      Subtype: PDFName.of('Widget'),
+      FT: PDFName.of('Sig'),
+      T: PDFString.of(sigFieldName),
+      Rect: widgetRect,
+      V: sigDictRef,
+      F: PDFNumber.of(132),
+      P: targetPage.ref,
+    });
+    const widgetRef = context.register(widgetDict);
+
+    const existingAnnots = targetPage.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (existingAnnots) {
+      existingAnnots.push(widgetRef);
+    } else {
+      const annotsArr = PDFArray.withContext(context);
+      annotsArr.push(widgetRef);
+      targetPage.node.set(PDFName.of('Annots'), annotsArr);
+    }
+
+    if (!existingAcro) {
+      const fieldsArr = PDFArray.withContext(context);
+      fieldsArr.push(widgetRef);
+      const newAcro = context.obj({
+        Fields: fieldsArr,
+        SigFlags: PDFNumber.of(3),
+      });
+      pdfDoc.catalog.set(PDFName.of('AcroForm'), context.register(newAcro));
+    } else {
+      const fieldsArr = existingAcro.lookupMaybe(PDFName.of('Fields'), PDFArray);
+      if (fieldsArr) {
+        fieldsArr.push(widgetRef);
+      } else {
+        const fresh = PDFArray.withContext(context);
+        fresh.push(widgetRef);
+        existingAcro.set(PDFName.of('Fields'), fresh);
+      }
+      existingAcro.set(PDFName.of('SigFlags'), PDFNumber.of(3));
+    }
   }
 
   const rawPdf = await pdfDoc.save({ useObjectStreams: false });

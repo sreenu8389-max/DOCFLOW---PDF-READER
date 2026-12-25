@@ -10,6 +10,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CloudUpload,
   Columns2,
   Copy,
@@ -113,13 +114,18 @@ import { PdfFlipBookView } from './PdfFlipBookView';
 import {
   PdfAcroFormOverlay,
   extractPageAcroFormWidgets,
+  type AcroSignaturePreview,
   type ExtractedPdfWidget,
 } from './PdfAcroFormOverlay';
 import {
   fillAndCreatePdfForm,
+  parseTimedFormSessionFromKeywords,
+  readTimedFormSessionFromPdfBytes,
   type AcroFormFontFamily,
   type AcroFormTextAlign,
   type AcroFormTextFormatOptions,
+  type SignatureStampSpec,
+  type TimedFormSessionConfig,
 } from '../lib/pdfFormsAndCompare';
 import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
 import { regionsToReadingOrderOutput } from '../lib/readingOrder';
@@ -474,6 +480,12 @@ interface PageCanvasProps {
   acroHighlightFields?: boolean;
   acroTextFormat?: AcroFormTextFormatOptions;
   acroUseCustomFormat?: boolean;
+  acroSignaturePreviews?: Record<string, AcroSignaturePreview>;
+  onRequestSignAcroField?: (widget: ExtractedPdfWidget) => void;
+  onClearAcroSignField?: (fieldName: string) => void;
+  acroLockedFieldNames?: Set<string>;
+  acroUnlockedFieldNames?: Set<string>;
+  acroLockReason?: string;
 }
 
 const PageSurface: React.FC<PageCanvasProps> = React.memo(({
@@ -548,6 +560,12 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   acroHighlightFields = true,
   acroTextFormat,
   acroUseCustomFormat = false,
+  acroSignaturePreviews,
+  onRequestSignAcroField,
+  onClearAcroSignField,
+  acroLockedFieldNames,
+  acroUnlockedFieldNames,
+  acroLockReason,
 }) => {
   const wrapperElRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1893,6 +1911,12 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
             }
             useCustomFormat={acroUseCustomFormat}
             interactive={isSelectMode}
+            signaturePreviews={acroSignaturePreviews}
+            onRequestSignField={onRequestSignAcroField}
+            onClearSignField={onClearAcroSignField}
+            lockedFieldNames={acroLockedFieldNames}
+            unlockedFieldNames={acroUnlockedFieldNames}
+            lockReason={acroLockReason}
           />
         )}
 
@@ -3710,6 +3734,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     textColorHex: '#0f172a',
     textAlign: 'left',
   });
+  const [acroSignatureStamps, setAcroSignatureStamps] = useState<
+    Record<string, SignatureStampSpec & AcroSignaturePreview>
+  >({});
+  const [activeSigningAcroWidget, setActiveSigningAcroWidget] = useState<ExtractedPdfWidget | null>(null);
+  // Optional Start button gate, countdown timer & auto-save/lock session state
+  const [timedSessionConfig, setTimedSessionConfig] = useState<TimedFormSessionConfig | null>(null);
+  const [timedSessionPhase, setTimedSessionPhase] = useState<
+    'idle' | 'running' | 'locked_expired' | 'completed_saved'
+  >('idle');
+  const [timedStartedAtMs, setTimedStartedAtMs] = useState<number | null>(null);
+  const [timedElapsedSec, setTimedElapsedSec] = useState<number>(0);
+  const [timedAutoSaving, setTimedAutoSaving] = useState<boolean>(false);
+  const timedExpiryTriggeredRef = useRef<boolean>(false);
 
   // Full-text Search (Ctrl+F) state
   const [showSearchBar, setShowSearchBar] = useState(false);
@@ -3961,6 +3998,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setAcroWidgetsByPage({});
       setAcroFormValues({});
       setAcroDirtyFields(new Set());
+      setAcroSignatureStamps({});
+      setActiveSigningAcroWidget(null);
       return;
     }
     let cancelled = false;
@@ -4008,6 +4047,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     }
     let filledCount = 0;
     uniqueNames.forEach((name) => {
+      if (acroSignatureStamps[name]) {
+        filledCount++;
+        return;
+      }
       const v = acroFormValues[name];
       if (typeof v === 'boolean') {
         if (v) filledCount++;
@@ -4020,7 +4063,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       totalFields: uniqueNames.size,
       filledCount,
     };
-  }, [acroWidgetsByPage, acroFormValues]);
+  }, [acroWidgetsByPage, acroFormValues, acroSignatureStamps]);
 
   const handleChangeAcroField = useCallback((fieldName: string, value: string | boolean) => {
     setAcroFormValues((prev) => ({ ...prev, [fieldName]: value }));
@@ -4032,18 +4075,114 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     });
   }, []);
 
-  const handleClearAllAcroFields = useCallback(() => {
-    const cleared: Record<string, string | boolean> = {};
+  const handleRequestSignAcroField = useCallback((widget: ExtractedPdfWidget) => {
+    setActiveSigningAcroWidget(widget);
+    setSigModalInitialMode('draw');
+    setShowSigModal(true);
+  }, []);
+
+  const handleClearAcroSignField = useCallback((fieldName: string) => {
+    setAcroSignatureStamps((prev) => {
+      if (!prev[fieldName]) return prev;
+      const next = { ...prev };
+      delete next[fieldName];
+      return next;
+    });
+    setPendingCertRequest((prev) => {
+      if (prev?.targetFieldName === fieldName) {
+        setCertPlacedPage(null);
+        return null;
+      }
+      return prev;
+    });
+  }, []);
+
+  const acroSessionLocks = useMemo(() => {
+    if (
+      !timedSessionConfig ||
+      (!timedSessionConfig.requireStartButton && !timedSessionConfig.lockedAfterExpiry)
+    ) {
+      return {
+        locked: undefined as Set<string> | undefined,
+        unlocked: undefined as Set<string> | undefined,
+        reason: undefined as string | undefined,
+      };
+    }
     const allNames = new Set<string>();
     for (const list of Object.values(acroWidgetsByPage)) {
+      for (const w of list) allNames.add(w.fieldName);
+    }
+    const nonCoreSet = new Set(timedSessionConfig.nonCoreFieldNames || []);
+    if (timedSessionPhase === 'idle') {
+      const locked = new Set<string>();
+      const unlocked = new Set<string>();
+      allNames.forEach((n) => {
+        if (nonCoreSet.has(n)) unlocked.add(n);
+        else locked.add(n);
+      });
+      return {
+        locked,
+        unlocked,
+        reason: `Click "${timedSessionConfig.startButtonLabel || 'Start Filling'}" to unlock this field`,
+      };
+    }
+    if (timedSessionPhase === 'locked_expired') {
+      const locked = new Set<string>();
+      const unlocked = new Set<string>();
+      allNames.forEach((n) => {
+        if (nonCoreSet.has(n)) unlocked.add(n);
+        else locked.add(n);
+      });
+      return {
+        locked,
+        unlocked,
+        reason: 'Time expired — core fields are locked (non-core fields remain editable)',
+      };
+    }
+    // 'running' or 'completed_saved': unlock all form fields (overriding initial Acrobat ReadOnly gate)
+    return {
+      locked: new Set<string>(),
+      unlocked: allNames,
+      reason: undefined,
+    };
+  }, [timedSessionConfig, timedSessionPhase, acroWidgetsByPage]);
+
+  const handleStartTimedSession = useCallback(() => {
+    setActiveTool('select');
+    timedExpiryTriggeredRef.current = false;
+    setTimedStartedAtMs(Date.now());
+    setTimedElapsedSec(0);
+    setTimedSessionPhase('running');
+  }, []);
+
+  const handleClearAllAcroFields = useCallback(() => {
+    const lockedSet = acroSessionLocks.locked;
+    const cleared: Record<string, string | boolean> = { ...acroFormValues };
+    const changedNames = new Set<string>(acroDirtyFields);
+    for (const list of Object.values(acroWidgetsByPage)) {
       for (const w of list) {
-        allNames.add(w.fieldName);
+        if (lockedSet?.has(w.fieldName)) continue;
+        changedNames.add(w.fieldName);
         cleared[w.fieldName] = w.kind === 'checkbox' ? false : '';
       }
     }
     setAcroFormValues(cleared);
-    setAcroDirtyFields(allNames);
-  }, [acroWidgetsByPage]);
+    setAcroDirtyFields(changedNames);
+    setAcroSignatureStamps((prev) => {
+      const next: typeof prev = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (lockedSet?.has(k)) next[k] = v;
+      }
+      return next;
+    });
+    setPendingCertRequest((prev) => {
+      if (prev?.targetFieldName && !lockedSet?.has(prev.targetFieldName)) {
+        setCertPlacedPage(null);
+        return null;
+      }
+      return prev;
+    });
+  }, [acroWidgetsByPage, acroFormValues, acroDirtyFields, acroSessionLocks.locked]);
 
   const handleFitFullPage = useCallback(() => {
     const sc = scrollContainerRef.current;
@@ -4216,6 +4355,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setAcroWidgetsByPage({});
         setAcroFormValues({});
         setAcroDirtyFields(new Set());
+        setAcroSignatureStamps({});
+        setActiveSigningAcroWidget(null);
         setAcroUseCustomFormat(false);
         setSelectionTranslatePopup(null);
         setThumbs({});
@@ -4244,6 +4385,33 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               pageWidthPt: vp1.width,
               pageHeightPt: vp1.height,
             });
+
+            // Detect optional Start-button gate & timed auto-lock session metadata from PDF
+            let detectedSession = parseTimedFormSessionFromKeywords(String(info.Keywords || ''));
+            if (!detectedSession && pdfBytes) {
+              detectedSession = await readTimedFormSessionFromPdfBytes(pdfBytes, pdfPassword || '');
+            }
+            if (active) {
+              if (detectedSession && (detectedSession.requireStartButton || detectedSession.lockedAfterExpiry)) {
+                setTimedSessionConfig(detectedSession);
+                if (detectedSession.lockedAfterExpiry) {
+                  timedExpiryTriggeredRef.current = true;
+                  setTimedSessionPhase('locked_expired');
+                  setTimedStartedAtMs(null);
+                } else {
+                  timedExpiryTriggeredRef.current = false;
+                  setTimedSessionPhase('idle');
+                  setTimedStartedAtMs(null);
+                  setTimedElapsedSec(0);
+                }
+              } else {
+                setTimedSessionConfig(null);
+                setTimedSessionPhase('idle');
+                setTimedStartedAtMs(null);
+                setTimedElapsedSec(0);
+                timedExpiryTriggeredRef.current = false;
+              }
+            }
 
             if (Array.isArray(rawOutline) && rawOutline.length > 0) {
               const flattened: OutlineItemFlat[] = [];
@@ -6697,83 +6865,182 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     [annotations, detectedRegions],
   );
 
-  const buildFinalPdfBytes = useCallback(async (): Promise<Uint8Array> => {
-    if (!pdfBytes) {
-      throw new Error('No PDF document loaded.');
-    }
-    const hydrated = getHydratedAnnotations();
-    const hasRotations = Object.values(pageRotations).some((deg) => ((deg % 360) + 360) % 360 !== 0);
-    let result: Uint8Array = pdfBytes;
-    const activePwd = pdfPassword || undefined;
+  const buildFinalPdfBytes = useCallback(
+    async (opts?: { forceExpireLock?: boolean }): Promise<Uint8Array> => {
+      if (!pdfBytes) {
+        throw new Error('No PDF document loaded.');
+      }
+      const hydrated = getHydratedAnnotations();
+      const hasRotations = Object.values(pageRotations).some((deg) => ((deg % 360) + 360) % 360 !== 0);
+      let result: Uint8Array = pdfBytes;
+      const activePwd = pdfPassword || undefined;
 
-    // 1. Persist live filled AcroForm values & user-selected text formatting (explicit fontSize, never giant!)
-    const hasFormChanges =
-      acroDirtyFields.size > 0 ||
-      (acroFieldStats.totalFields > 0 && (acroUseCustomFormat || acroFlattenOnSave));
-    if (hasFormChanges) {
-      const filledRes = await fillAndCreatePdfForm(result, {
-        updates: acroFormValues,
-        flatten: acroFlattenOnSave,
-        formTextFormat: acroTextFormat,
-        password: activePwd,
-      });
-      result = filledRes.bytes;
-    }
+      // Determine session lock metadata to embed when saving
+      let sessionConfigForSave: TimedFormSessionConfig | null | undefined = undefined;
+      if (opts?.forceExpireLock && timedSessionConfig) {
+        sessionConfigForSave = {
+          ...timedSessionConfig,
+          requireStartButton: false,
+          lockedAfterExpiry: true,
+          lockedAtIso: new Date().toISOString(),
+        };
+      } else if (timedSessionConfig && timedSessionPhase === 'locked_expired') {
+        // Keep core fields permanently locked while saving subsequent non-core edits (Name, Date, Signature)
+        sessionConfigForSave = {
+          ...timedSessionConfig,
+          requireStartButton: false,
+          lockedAfterExpiry: true,
+        };
+      } else if (timedSessionConfig && timedSessionPhase === 'running') {
+        // User finished & saved within time: clear Start gate so saved answers are cleanly readable
+        sessionConfigForSave = null;
+      }
 
-    // 2. Apply annotations, text edits, shapes, stamps, redactions, images & page rotations
-    if (hydrated.length > 0 || hasRotations) {
-      result = await flattenAnnotationsToPdf(
-        result,
-        hydrated,
-        hasRotations ? pageRotations : undefined,
-        activePwd,
-      );
-    }
-    if (pendingCertRequest && certPlacedPage !== null) {
-      const requestWithPage: CertificateSigningRequest = {
-        ...pendingCertRequest,
-        pageNumber: certPlacedPage,
-      };
-      if (requestWithPage.usbTokenMeta) {
-        const meta = requestWithPage.usbTokenMeta;
-        result = await signPdfWithCertificate(
+      // 1. Persist live filled AcroForm values, e-Signatures & user-selected text formatting (explicit fontSize, never giant!)
+      const sigStampsList = Object.values(acroSignatureStamps);
+      const hasFormChanges =
+        acroDirtyFields.size > 0 ||
+        sigStampsList.length > 0 ||
+        sessionConfigForSave !== undefined ||
+        (acroFieldStats.totalFields > 0 && (acroUseCustomFormat || acroFlattenOnSave));
+      if (hasFormChanges) {
+        const filledRes = await fillAndCreatePdfForm(result, {
+          updates: acroFormValues,
+          flatten: acroFlattenOnSave,
+          formTextFormat: acroTextFormat,
+          signatureStamps: sigStampsList,
+          sessionConfig: sessionConfigForSave,
+          password: activePwd,
+        });
+        result = filledRes.bytes;
+      }
+
+      // 2. Apply annotations, text edits, shapes, stamps, redactions, images & page rotations
+      if (hydrated.length > 0 || hasRotations) {
+        result = await flattenAnnotationsToPdf(
           result,
-          requestWithPage,
-          (signedAttrsDer) =>
-            signAttrsWithUsbTokenBridge({
-              thumbprint: meta.thumbprint,
-              dataToSign: signedAttrsDer,
-              pin: meta.pin,
-              slotId: meta.slotId,
-              keyId: meta.keyId,
-            }),
-          (signedBytes) =>
-            signCmsDetachedWithUsbTokenBridge({
-              thumbprint: meta.thumbprint,
-              signedBytes,
-              pin: meta.pin,
-            }),
+          hydrated,
+          hasRotations ? pageRotations : undefined,
           activePwd,
         );
-      } else {
-        result = await signPdfWithCertificate(result, requestWithPage, undefined, undefined, activePwd);
       }
+      if (pendingCertRequest && certPlacedPage !== null) {
+        const requestWithPage: CertificateSigningRequest = {
+          ...pendingCertRequest,
+          pageNumber: certPlacedPage,
+        };
+        if (requestWithPage.usbTokenMeta) {
+          const meta = requestWithPage.usbTokenMeta;
+          result = await signPdfWithCertificate(
+            result,
+            requestWithPage,
+            (signedAttrsDer) =>
+              signAttrsWithUsbTokenBridge({
+                thumbprint: meta.thumbprint,
+                dataToSign: signedAttrsDer,
+                pin: meta.pin,
+                slotId: meta.slotId,
+                keyId: meta.keyId,
+              }),
+            (signedBytes) =>
+              signCmsDetachedWithUsbTokenBridge({
+                thumbprint: meta.thumbprint,
+                signedBytes,
+                pin: meta.pin,
+              }),
+            activePwd,
+          );
+        } else {
+          result = await signPdfWithCertificate(result, requestWithPage, undefined, undefined, activePwd);
+        }
+      }
+      return result;
+    },
+    [
+      pdfBytes,
+      pdfPassword,
+      getHydratedAnnotations,
+      pageRotations,
+      pendingCertRequest,
+      certPlacedPage,
+      acroDirtyFields,
+      acroSignatureStamps,
+      acroFieldStats.totalFields,
+      acroUseCustomFormat,
+      acroFlattenOnSave,
+      acroFormValues,
+      acroTextFormat,
+      timedSessionConfig,
+      timedSessionPhase,
+    ],
+  );
+
+  // Automatic save & lock when fixed timer reaches 00:00 before user completed/saved
+  const handleAutoSaveAndLockOnExpiry = useCallback(async () => {
+    if (!docItem || !pdfBytes) return;
+    setEditingAnnId(null);
+    setTimedAutoSaving(true);
+    setSavingError('');
+    setSavingStatus('Time up! Auto-saving & locking core fields...');
+    try {
+      const lockedBytes = await buildFinalPdfBytes({ forceExpireLock: true });
+      const native = getDocFlowNative();
+      let savedNative = false;
+      if (native && nativeFilePath && native.savePdfDirect) {
+        const res = await native.savePdfDirect(nativeFilePath, lockedBytes);
+        savedNative = Boolean(res?.saved);
+      }
+      await onSaveFlattenedPdf(docItem.id, lockedBytes);
+      if (!savedNative) {
+        const baseName = docItem.title.replace(/\.pdf$/i, '');
+        triggerDownload(lockedBytes, `${baseName}_autosaved_locked.pdf`);
+      }
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setPageRotations({});
+      setAcroDirtyFields(new Set());
+      setAcroSignatureStamps({});
+      setActiveSigningAcroWidget(null);
+      setPendingCertRequest(null);
+      setCertPlacedPage(null);
+      setPendingImageUrl(null);
+      setSavingStatus('Time up! Auto-saved & locked core fields');
+      setTimeout(() => setSavingStatus(''), 5000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to auto-save PDF on time expiry.';
+      setSavingStatus('');
+      setSavingError(msg);
+    } finally {
+      setTimedAutoSaving(false);
     }
-    return result;
-  }, [
-    pdfBytes,
-    pdfPassword,
-    getHydratedAnnotations,
-    pageRotations,
-    pendingCertRequest,
-    certPlacedPage,
-    acroDirtyFields,
-    acroFieldStats.totalFields,
-    acroUseCustomFormat,
-    acroFlattenOnSave,
-    acroFormValues,
-    acroTextFormat,
-  ]);
+  }, [docItem, pdfBytes, nativeFilePath, buildFinalPdfBytes, onSaveFlattenedPdf]);
+
+  const handleAutoSaveOnExpiryRef = useRef(handleAutoSaveAndLockOnExpiry);
+  handleAutoSaveOnExpiryRef.current = handleAutoSaveAndLockOnExpiry;
+
+  // Live 1-second timer tick while timed form session is running
+  useEffect(() => {
+    if (timedSessionPhase !== 'running' || !timedSessionConfig?.enableTimer || timedStartedAtMs === null) {
+      return;
+    }
+    const fixedDurationSec =
+      timedSessionConfig.durationMinutes > 0 ? Math.round(timedSessionConfig.durationMinutes * 60) : 0;
+    const tick = () => {
+      const elapsed = Math.max(0, Math.floor((Date.now() - timedStartedAtMs) / 1000));
+      setTimedElapsedSec(elapsed);
+      if (fixedDurationSec > 0 && elapsed >= fixedDurationSec && !timedExpiryTriggeredRef.current) {
+        timedExpiryTriggeredRef.current = true;
+        setTimedSessionPhase('locked_expired');
+        if (timedSessionConfig.autoSaveAndLockOnExpiry !== false) {
+          void handleAutoSaveOnExpiryRef.current();
+        }
+      }
+    };
+    tick();
+    const timerId = window.setInterval(tick, 500);
+    return () => window.clearInterval(timerId);
+  }, [timedSessionPhase, timedSessionConfig, timedStartedAtMs]);
 
   const handleSaveDraft = async () => {
     if (!docItem) return;
@@ -6806,6 +7073,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         ? docItem.title
         : `${docItem.title}.pdf`;
       triggerDownload(baked, filename);
+      setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
       setSavingStatus(
         pendingCertRequest && certPlacedPage !== null
           ? 'Downloaded certificate-signed PDF'
@@ -6835,11 +7103,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         await native.savePdfDirect(nativeFilePath, baked);
       }
       await onSaveFlattenedPdf(docItem.id, baked);
+      setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
       setAnnotations([]);
       setUndoStack([]);
       setRedoStack([]);
       setPageRotations({});
       setAcroDirtyFields(new Set());
+      setAcroSignatureStamps({});
+      setActiveSigningAcroWidget(null);
       setPendingCertRequest(null);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
@@ -6870,6 +7141,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         const res = await native.savePdfAs(filename, baked);
         if (res.saved) {
           await onSaveFlattenedPdf(docItem.id, baked);
+          setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
           if (res.filePath) {
             onUpdateNativeFilePath?.(docItem.id, res.filePath);
           }
@@ -6878,6 +7150,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setRedoStack([]);
           setPageRotations({});
           setAcroDirtyFields(new Set());
+          setAcroSignatureStamps({});
+          setActiveSigningAcroWidget(null);
           setPendingCertRequest(null);
           setCertPlacedPage(null);
           setPendingImageUrl(null);
@@ -6889,6 +7163,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         return;
       }
       triggerDownload(baked, filename);
+      setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
       setSavingStatus('Downloaded PDF');
       setTimeout(() => setSavingStatus(''), 2500);
     } catch (err) {
@@ -6924,11 +7199,14 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       const res = await native.savePdfDirect(nativeFilePath, baked);
       if (res.saved) {
         await onSaveFlattenedPdf(docItem.id, baked);
+        setTimedSessionPhase((p) => (p === 'running' ? 'completed_saved' : p));
         setAnnotations([]);
         setUndoStack([]);
         setRedoStack([]);
         setPageRotations({});
         setAcroDirtyFields(new Set());
+        setAcroSignatureStamps({});
+        setActiveSigningAcroWidget(null);
         setPendingCertRequest(null);
         setCertPlacedPage(null);
         setPendingImageUrl(null);
@@ -9720,6 +9998,187 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
+      {/* Frozen Optional Start-Button Gate & Live Countdown Timer Banner (Web & Standalone Readers) */}
+      {timedSessionConfig && (timedSessionConfig.requireStartButton || timedSessionConfig.lockedAfterExpiry) && (() => {
+        const formatClock = (totalSec: number) => {
+          const s = Math.max(0, Math.floor(totalSec));
+          const h = Math.floor(s / 3600);
+          const m = Math.floor((s % 3600) / 60);
+          const sec = s % 60;
+          const mm = String(m).padStart(2, '0');
+          const ss = String(sec).padStart(2, '0');
+          return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+        };
+        const fixedTotalSec =
+          timedSessionConfig.enableTimer && timedSessionConfig.durationMinutes > 0
+            ? Math.round(timedSessionConfig.durationMinutes * 60)
+            : 0;
+        const remainingSec = fixedTotalSec > 0 ? Math.max(0, fixedTotalSec - timedElapsedSec) : 0;
+        const pctLeft = fixedTotalSec > 0 ? Math.max(0, Math.min(100, (remainingSec / fixedTotalSec) * 100)) : 100;
+        const isCritical = fixedTotalSec > 0 && timedSessionPhase === 'running' && remainingSec <= 60;
+        const isWarning = fixedTotalSec > 0 && timedSessionPhase === 'running' && remainingSec > 60 && remainingSec <= 300;
+        const nonCoreList = timedSessionConfig.nonCoreFieldNames || [];
+
+        return (
+          <div
+            className={`shrink-0 border-b px-4 py-2 text-xs transition-colors ${
+              timedSessionPhase === 'locked_expired'
+                ? 'bg-rose-50 border-rose-200 text-rose-950'
+                : timedSessionPhase === 'completed_saved'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : isCritical
+                    ? 'bg-rose-600 border-rose-700 text-white'
+                    : isWarning
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : timedSessionPhase === 'running'
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {timedSessionPhase === 'idle' && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
+                      <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      Core fields are locked until you click Start
+                    </span>
+                    {timedSessionConfig.enableTimer && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-emerald-900 font-semibold tabular-nums text-[11px]">
+                        <Clock className="w-3 h-3 text-emerald-700" />
+                        {fixedTotalSec > 0
+                          ? `Fixed Time: ${timedSessionConfig.durationMinutes} min${
+                              timedSessionConfig.autoSaveAndLockOnExpiry !== false ? ' (auto-save & lock)' : ''
+                            }`
+                          : 'Timer starts on Start'}
+                      </span>
+                    )}
+                    {nonCoreList.length > 0 && (
+                      <span className="text-[11px] text-emerald-800/90">
+                        Editable anytime: {nonCoreList.slice(0, 4).join(', ')}
+                        {nonCoreList.length > 4 ? ` +${nonCoreList.length - 4} more` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStartTimedSession}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition cursor-pointer shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    {timedSessionConfig.startButtonLabel || 'Start Filling'}
+                  </button>
+                </>
+              )}
+
+              {timedSessionPhase === 'running' && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-bold ${
+                        isCritical ? 'text-white' : isWarning ? 'text-amber-900' : 'text-indigo-900'
+                      }`}
+                    >
+                      <Unlock className="w-3.5 h-3.5 shrink-0" />
+                      Form Active — All fields unlocked
+                    </span>
+                    {timedSessionConfig.enableTimer && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono font-bold text-xs tabular-nums ${
+                          isCritical
+                            ? 'bg-white text-rose-700 animate-pulse'
+                            : isWarning
+                              ? 'bg-amber-200 text-amber-950'
+                              : 'bg-indigo-600 text-white'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        {fixedTotalSec > 0
+                          ? `${formatClock(remainingSec)} remaining`
+                          : `${formatClock(timedElapsedSec)} elapsed`}
+                      </span>
+                    )}
+                    {fixedTotalSec > 0 && timedSessionConfig.autoSaveAndLockOnExpiry !== false && (
+                      <span className={`text-[11px] ${isCritical ? 'text-rose-100' : 'text-slate-600'}`}>
+                        Auto-saves &amp; locks core fields at 00:00
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveDirectNative}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-bold text-xs shadow-sm shrink-0 ${
+                      isCritical
+                        ? 'bg-white text-rose-700 hover:bg-rose-50'
+                        : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                    }`}
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Finish &amp; Save
+                  </button>
+                </>
+              )}
+
+              {timedSessionPhase === 'locked_expired' && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-rose-900">
+                      <Lock className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      {timedAutoSaving
+                        ? 'Time Up — Auto-saving & locking core answers...'
+                        : 'Time Up — Core Answers Auto-Saved & Locked'}
+                    </span>
+                    {nonCoreList.length > 0 ? (
+                      <span className="text-[11px] text-rose-800">
+                        Non-core fields remain editable: <strong>{nonCoreList.slice(0, 5).join(', ')}</strong>
+                        {nonCoreList.length > 5 ? ` +${nonCoreList.length - 5} more` : ''}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-rose-800">All fillable fields are locked.</span>
+                    )}
+                  </div>
+                  {nonCoreList.length > 0 && !timedAutoSaving && (
+                    <button
+                      type="button"
+                      onClick={handleSaveDirectNative}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold text-xs shrink-0"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save Non-Core Fields
+                    </button>
+                  )}
+                </>
+              )}
+
+              {timedSessionPhase === 'completed_saved' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
+                    <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    Completed &amp; Saved within time
+                  </span>
+                  {timedSessionConfig.enableTimer && (
+                    <span className="text-[11px] text-emerald-800 tabular-nums">
+                      Time taken: {formatClock(timedElapsedSec)}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {timedSessionPhase === 'running' && fixedTotalSec > 0 && (
+              <div className="mt-1.5 h-1 w-full rounded-full bg-black/10 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-500 ${
+                    isCritical ? 'bg-white' : isWarning ? 'bg-amber-500' : 'bg-indigo-600'
+                  }`}
+                  style={{ width: `${pctLeft}%` }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Embedded Digital Signatures Verification Drawer */}
       {showSigDetails && detectedSignatures.length > 0 && (
         <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2.5 text-xs text-emerald-950 space-y-2">
@@ -9764,11 +10223,21 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             <Award className="w-4 h-4 text-indigo-600 shrink-0" />
             {certPlacedPage === null
               ? `Click anywhere on a PDF page to place your "${pendingCertRequest.identity.commonName}" certificate seal.`
-              : `Certificate seal placed on Page ${certPlacedPage}. Click Save Local, Download PDF, or Upload to Drive to embed the PKCS#7 digital signature.`}
+              : pendingCertRequest.targetFieldName
+                ? `Digital Certificate "${pendingCertRequest.identity.commonName}" attached to signature box "${pendingCertRequest.targetFieldName}" on Page ${certPlacedPage}. Click Save or Download PDF to embed the PKCS#7 digital signature.`
+                : `Certificate seal placed on Page ${certPlacedPage}. Click Save Local, Download PDF, or Upload to Drive to embed the PKCS#7 digital signature.`}
           </span>
           <button
             type="button"
             onClick={() => {
+              const targetName = pendingCertRequest.targetFieldName;
+              if (targetName) {
+                setAcroSignatureStamps((prev) => {
+                  const next = { ...prev };
+                  delete next[targetName];
+                  return next;
+                });
+              }
               setPendingCertRequest(null);
               setCertPlacedPage(null);
               setPendingImageUrl(null);
@@ -10289,6 +10758,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   acroHighlightFields={acroHighlightFields}
                   acroTextFormat={acroTextFormat}
                   acroUseCustomFormat={acroUseCustomFormat}
+                  acroSignaturePreviews={acroSignatureStamps}
+                  onRequestSignAcroField={handleRequestSignAcroField}
+                  onClearAcroSignField={handleClearAcroSignField}
+                  acroLockedFieldNames={acroSessionLocks.locked}
+                  acroUnlockedFieldNames={acroSessionLocks.unlocked}
+                  acroLockReason={acroSessionLocks.reason}
                 />
               );
             })}
@@ -10497,8 +10972,60 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         defaultSignerName={userDisplayName || undefined}
         defaultSignerEmail={userEmail || undefined}
         usbTokens={usbTokens}
-        onClose={() => setShowSigModal(false)}
+        onClose={() => {
+          setShowSigModal(false);
+          setActiveSigningAcroWidget(null);
+        }}
         onApply={(dataUrl, certReq) => {
+          if (activeSigningAcroWidget) {
+            const target = activeSigningAcroWidget;
+            setAcroSignatureStamps((prev) => ({
+              ...prev,
+              [target.fieldName]: {
+                fieldName: target.fieldName,
+                pageNumber: target.pageNumber,
+                x: target.x,
+                y: target.y,
+                width: target.width,
+                height: target.height,
+                dataUrl,
+                preserveField: Boolean(certReq),
+                isCertificate: Boolean(certReq),
+                signerLabel: certReq?.identity?.commonName || userDisplayName || undefined,
+              },
+            }));
+            setAcroDirtyFields((prev) => {
+              const next = new Set(prev);
+              next.add(target.fieldName);
+              return next;
+            });
+            if (certReq) {
+              setPendingCertRequest({
+                ...certReq,
+                pageNumber: target.pageNumber,
+                targetFieldName: target.fieldName,
+                rectNorm: {
+                  x: target.x,
+                  y: target.y,
+                  width: target.width,
+                  height: target.height,
+                },
+              });
+              setCertPlacedPage(target.pageNumber);
+            } else {
+              // If user switched from certificate to Draw/Type/Upload for this same field, clear prior cert targeting it
+              setPendingCertRequest((prev) => {
+                if (prev?.targetFieldName === target.fieldName) {
+                  setCertPlacedPage(null);
+                  return null;
+                }
+                return prev;
+              });
+            }
+            setActiveSigningAcroWidget(null);
+            setShowSigModal(false);
+            return;
+          }
           setPendingImageUrl(dataUrl);
           if (certReq) {
             setPendingCertRequest(certReq);

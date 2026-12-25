@@ -622,6 +622,7 @@ export const PdfToolLivePreview: React.FC<PdfToolLivePreviewProps> = ({
       placeholder: meta.kind === 'date' ? 'YYYY-MM-DD' : '',
       maxWords: meta.kind === 'textarea' ? defaultMaxWords : undefined,
       options: meta.kind === 'dropdown' ? ['Option 1', 'Option 2', 'Option 3'] : undefined,
+      signatureMode: meta.kind === 'signature' ? 'native-sig' : undefined,
       fontFamily: 'Helvetica',
       fontSize: 10,
       textColorHex: '#0f172a',
@@ -1774,19 +1775,32 @@ export const PdfToolLivePreview: React.FC<PdfToolLivePreviewProps> = ({
                 const isOmr = field.kind === 'omr';
                 const omrLayout = isOmr ? computeOmrBubbleLayout(field) : null;
                 const omrColor = field.omrColorHex || '#0f172a';
+                const isExisting = Boolean(field.isExisting);
                 const colorStyles = isOmr
                   ? isSelected
                     ? 'bg-violet-50/45 border-violet-500 border-dashed text-slate-900'
-                    : 'bg-transparent border-transparent hover:border-violet-400/70 hover:border-dashed text-slate-900'
+                    : isExisting
+                      ? 'bg-teal-50/20 border-teal-500/60 border-dashed hover:border-violet-500 text-slate-900'
+                      : 'bg-transparent border-transparent hover:border-violet-400/70 hover:border-dashed text-slate-900'
                   : field.kind === 'dropdown'
-                    ? 'bg-emerald-50/95 border-emerald-600 text-emerald-950'
+                    ? isExisting
+                      ? 'bg-emerald-50/55 border-emerald-600/80 border-dashed text-emerald-950'
+                      : 'bg-emerald-50/95 border-emerald-600 text-emerald-950'
                     : field.kind === 'textarea'
-                      ? 'bg-indigo-50/95 border-indigo-600 text-indigo-950'
+                      ? isExisting
+                        ? 'bg-indigo-50/45 border-indigo-600/80 border-dashed text-indigo-950'
+                        : 'bg-indigo-50/95 border-indigo-600 text-indigo-950'
                       : field.kind === 'signature'
-                        ? 'bg-amber-50/95 border-amber-600 text-amber-950'
+                        ? isExisting
+                          ? 'bg-amber-50/60 border-amber-600/85 border-dashed text-amber-950'
+                          : 'bg-amber-50/95 border-amber-600 text-amber-950'
                         : field.kind === 'checkbox'
-                          ? 'bg-sky-50/95 border-sky-600 text-sky-950'
-                          : 'bg-blue-50/95 border-blue-600 text-blue-950';
+                          ? isExisting
+                            ? 'bg-sky-50/55 border-sky-600/80 border-dashed text-sky-950'
+                            : 'bg-sky-50/95 border-sky-600 text-sky-950'
+                          : isExisting
+                            ? 'bg-teal-50/45 border-teal-600/80 border-dashed text-teal-950'
+                            : 'bg-blue-50/95 border-blue-600 text-blue-950';
 
                 const toggleOmrBubbleOption = (optionVal: string) => {
                   if (!onChangeNewFields) return;
@@ -1845,12 +1859,22 @@ export const PdfToolLivePreview: React.FC<PdfToolLivePreviewProps> = ({
                   >
                     {/* Tiny floating name label above field when selected */}
                     {isSelected && (
-                      <div className="absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-semibold whitespace-nowrap pointer-events-none shadow">
-                        {field.name}
-                        {field.kind === 'textarea' && field.maxWords ? ` · Max ${field.maxWords}w` : ''}
-                        {field.kind === 'omr'
-                          ? ` · OMR ${field.omrMultiSelect ? 'Multi' : 'Single'}`
-                          : ''}
+                      <div className="absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-semibold whitespace-nowrap pointer-events-none shadow flex items-center gap-1">
+                        {field.isExisting && (
+                          <span className="px-1 rounded bg-teal-500/90 text-white text-[8px] uppercase">
+                            Existing
+                          </span>
+                        )}
+                        <span>
+                          {field.name}
+                          {field.kind === 'textarea' && field.maxWords ? ` · Max ${field.maxWords}w` : ''}
+                          {field.kind === 'omr'
+                            ? ` · OMR ${field.omrMultiSelect ? 'Multi' : 'Single'}`
+                            : ''}
+                          {field.kind === 'signature'
+                            ? ` · ${field.signatureMode === 'text-box' ? 'Text Sig' : 'e-Sign / Cert'}`
+                            : ''}
+                        </span>
                       </div>
                     )}
 
@@ -1991,12 +2015,15 @@ export const PdfToolLivePreview: React.FC<PdfToolLivePreviewProps> = ({
                                 fontFamily: fCss.fontFamily,
                                 fontWeight: fCss.fontWeight,
                                 fontSize: `${fPx}px`,
-                                color: field.textColorHex || '#0f172a',
+                                color: field.textColorHex || '#1e3a8a',
                                 textAlign: field.textAlign || 'left',
-                                opacity: field.defaultValue ? 0.95 : 0.75,
+                                opacity: field.defaultValue ? 0.95 : 0.85,
                               }}
                             >
-                              {field.defaultValue || 'Sign here'}
+                              {field.defaultValue ||
+                                (field.signatureMode === 'text-box'
+                                  ? 'Sign here (Typed / e-Sign)'
+                                  : 'Click to Sign (Draw · Type · Upload · Cert)')}
                             </div>
                             <div className="h-px bg-amber-700/60 w-full mt-0.5" />
                           </div>

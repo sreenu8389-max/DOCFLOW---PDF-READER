@@ -7,6 +7,7 @@ import {
   CheckSquare,
   ChevronDown,
   CircleDot,
+  Clock,
   Code2,
   Copy,
   Crop,
@@ -22,6 +23,7 @@ import {
   Hash,
   ListChecks,
   Loader2,
+  Lock,
   Maximize2,
   Minimize2,
   MousePointer2,
@@ -30,6 +32,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   PenTool,
+  Play,
   Presentation,
   ShieldAlert,
   TextCursorInput,
@@ -77,12 +80,14 @@ import {
   fillAndCreatePdfForm,
   getOmrBubbleCode,
   inspectPdfFormFields,
+  isLikelyNonCoreFieldName,
   type AcroFormFontFamily,
   type AcroFormTextAlign,
   type DirectTextEditSpec,
   type InspectedFormField,
   type NewAcroFormFieldSpec,
   type PdfComparisonReport,
+  type TimedFormSessionConfig,
 } from '../lib/pdfFormsAndCompare';
 import { UI_LANGUAGES, useI18n, type TranslationKey } from '../lib/i18n';
 import PdfToolLivePreview, { type FormDesignerToolMode } from './PdfToolLivePreview';
@@ -370,6 +375,18 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   const [defaultMaxWords, setDefaultMaxWords] = useState<number>(100);
   const [formFlatten, setFormFlatten] = useState(false);
   const [formDisablePaste, setFormDisablePaste] = useState(false);
+  const [formWasFlattenedHint, setFormWasFlattenedHint] = useState(false);
+  // Optional Start button gate, countdown timer & selective Non-Core field lock settings
+  const [formRequireStart, setFormRequireStart] = useState(false);
+  const [formStartButtonLabel, setFormStartButtonLabel] = useState('Start Test / Form');
+  const [formEnableTimer, setFormEnableTimer] = useState(false);
+  const [formUseFixedTime, setFormUseFixedTime] = useState(true);
+  const [formDurationMinutes, setFormDurationMinutes] = useState(90);
+  const [formAutoSaveAndLock, setFormAutoSaveAndLock] = useState(true);
+  const [formNonCoreNames, setFormNonCoreNames] = useState<string[]>([]);
+  const hadImportedSessionRef = useRef<boolean>(false);
+  const importedFieldSnapshotsRef = useRef<Record<string, string>>({});
+  const importedOriginalNamesRef = useRef<string[]>([]);
 
   // Quick OMR Answer Sheet Grid generator state
   const [showOmrGridBuilder, setShowOmrGridBuilder] = useState(false);
@@ -459,16 +476,68 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
         if (cancelled) return;
         setFormPageCount(res.pageCount);
         setFormFields(res.fields);
+        setFormWasFlattenedHint(res.wasFlattenedHint);
+        // Always reset Flatten checkbox when loading a document so users never accidentally flatten an editable form
+        setFormFlatten(false);
         const initVals: Record<string, string | boolean> = {};
         res.fields.forEach((f) => {
           initVals[f.name] = f.value;
         });
         setFormValues(initVals);
+
+        // Load all existing PDF form fields onto the visual Form Designer canvas so users can
+        // select, drag, resize, reformat, delete, or add new fields alongside them!
+        const snapshots: Record<string, string> = {};
+        const origNames: string[] = [];
+        for (const spec of res.editableSpecs) {
+          const { isNonCore: _ignoreNonCore, ...snapshotSpec } = spec;
+          void _ignoreNonCore;
+          snapshots[spec.id] = JSON.stringify(snapshotSpec);
+          if (spec.originalFieldName) {
+            origNames.push(spec.originalFieldName);
+          }
+        }
+        importedFieldSnapshotsRef.current = snapshots;
+        importedOriginalNamesRef.current = origNames;
+        setNewFormFields(res.editableSpecs);
+        setSelectedFieldId(null);
+
+        // Restore embedded Start-gate & Timer config if present in uploaded PDF
+        if (res.sessionConfig && res.sessionConfig.requireStartButton) {
+          hadImportedSessionRef.current = true;
+          setFormRequireStart(true);
+          setFormStartButtonLabel(res.sessionConfig.startButtonLabel || 'Start Test / Form');
+          setFormEnableTimer(Boolean(res.sessionConfig.enableTimer));
+          setFormUseFixedTime((res.sessionConfig.durationMinutes || 0) > 0);
+          setFormDurationMinutes(res.sessionConfig.durationMinutes > 0 ? res.sessionConfig.durationMinutes : 90);
+          setFormAutoSaveAndLock(res.sessionConfig.autoSaveAndLockOnExpiry !== false);
+          setFormNonCoreNames(res.sessionConfig.nonCoreFieldNames || []);
+        } else {
+          hadImportedSessionRef.current = false;
+          setFormRequireStart(false);
+          setFormEnableTimer(false);
+          setFormUseFixedTime(true);
+          setFormDurationMinutes(90);
+          setFormAutoSaveAndLock(true);
+          setFormNonCoreNames(
+            res.editableSpecs
+              .filter((s) => isLikelyNonCoreFieldName(s.name, s.kind))
+              .map((s) => s.name),
+          );
+        }
         setFormLoadedForKey(effectiveKey);
       } catch {
         if (!cancelled) {
           setFormFields([]);
           setFormValues({});
+          setFormWasFlattenedHint(false);
+          hadImportedSessionRef.current = false;
+          setFormRequireStart(false);
+          setFormEnableTimer(false);
+          setFormNonCoreNames([]);
+          importedFieldSnapshotsRef.current = {};
+          importedOriginalNamesRef.current = [];
+          setNewFormFields([]);
         }
       }
     })();
@@ -859,20 +928,75 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
         });
       } else if (selectedTool === 'forms') {
         if (!effectivePdfBytes) throw new Error('Select or upload a PDF, Word, or Excel document first.');
+
+        // Diff current designer fields against the imported snapshot so untouched existing fields
+        // remain 100% intact (preserving their circular OMR bubbles & formatting), while modified
+        // or deleted existing fields are cleanly updated/removed!
+        const snapshots = importedFieldSnapshotsRef.current;
+        const brandNewFields = newFormFields.filter((f) => !f.isExisting);
+        const modifiedExistingFields = newFormFields.filter((f) => {
+          if (!f.isExisting) return false;
+          const { isNonCore: _ignoreNonCore, ...currentComparable } = f;
+          void _ignoreNonCore;
+          return snapshots[f.id] !== JSON.stringify(currentComparable);
+        });
+        const remainingOriginalNames = new Set(
+          newFormFields
+            .filter((f) => f.isExisting && f.originalFieldName)
+            .map((f) => f.originalFieldName!),
+        );
+        const deletedExistingNames = importedOriginalNamesRef.current.filter(
+          (origName) => !remainingOriginalNames.has(origName),
+        );
+
+        let sessionConfigArg: TimedFormSessionConfig | null | undefined = undefined;
+        if (formRequireStart) {
+          const allFieldNames = new Set(newFormFields.map((f) => f.name));
+          const nonCoreSelected = formNonCoreNames.filter((n) => allFieldNames.has(n));
+          sessionConfigArg = {
+            requireStartButton: true,
+            enableTimer: formEnableTimer,
+            durationMinutes:
+              formEnableTimer && formUseFixedTime
+                ? Math.max(1, Math.min(1440, Math.round(formDurationMinutes || 60)))
+                : 0,
+            autoSaveAndLockOnExpiry: formEnableTimer && formUseFixedTime ? formAutoSaveAndLock : false,
+            nonCoreFieldNames: nonCoreSelected,
+            startButtonLabel: formStartButtonLabel.trim() || 'Start Test / Form',
+          };
+        } else if (hadImportedSessionRef.current) {
+          sessionConfigArg = null;
+        }
+
         const res = await fillAndCreatePdfForm(effectivePdfBytes, {
           updates: formValues,
-          newFields: newFormFields,
+          newFields: brandNewFields,
+          modifiedFields: modifiedExistingFields,
+          deletedFieldNames: deletedExistingNames,
+          sessionConfig: sessionConfigArg,
           textEdits,
           flatten: formFlatten,
           disablePaste: formDisablePaste,
           password: pdfPassword,
         });
         const editPart = res.textEditCount > 0 ? ` and ${res.textEditCount} direct text edit(s)` : '';
+        const modPart =
+          modifiedExistingFields.length > 0 || deletedExistingNames.length > 0
+            ? ` · ${modifiedExistingFields.length} modified, ${deletedExistingNames.length} removed`
+            : '';
         const pastePart = formDisablePaste ? ' · Paste disabled (manual typing only)' : '';
+        const startPart =
+          sessionConfigArg && sessionConfigArg.requireStartButton
+            ? sessionConfigArg.enableTimer && sessionConfigArg.durationMinutes > 0
+              ? ` · Start gate + ${sessionConfigArg.durationMinutes}m timer (${sessionConfigArg.nonCoreFieldNames.length} non-core)`
+              : sessionConfigArg.enableTimer
+                ? ` · Start gate + open timer (${sessionConfigArg.nonCoreFieldNames.length} non-core)`
+                : ` · Start gate enabled (${sessionConfigArg.nonCoreFieldNames.length} non-core)`
+            : '';
         setResultInfo({
           summary: formFlatten
             ? `Filled and flattened ${res.fieldCount} form field(s)${editPart} (${formatBytes(res.bytes.byteLength)})`
-            : `Saved fillable AcroForm PDF with ${res.fieldCount} field(s)${editPart}${pastePart} (${formatBytes(res.bytes.byteLength)})`,
+            : `Saved fillable AcroForm PDF with ${res.fieldCount} editable field(s)${modPart}${editPart}${pastePart}${startPart} (${formatBytes(res.bytes.byteLength)})`,
           pdfBytes: res.bytes,
           suggestedFilename: `${baseName}_fillable_form.pdf`,
         });
@@ -1785,6 +1909,44 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                             )}
                             <span className="hidden sm:inline">{showFormsInspector ? 'Hide Panel' : 'Properties'}</span>
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !formRequireStart;
+                              setFormRequireStart(next);
+                              if (next) {
+                                setShowFormsInspector(true);
+                                if (formNonCoreNames.length === 0 && newFormFields.length > 0) {
+                                  setFormNonCoreNames(
+                                    newFormFields
+                                      .filter((f) => isLikelyNonCoreFieldName(f.name, f.kind))
+                                      .map((f) => f.name),
+                                  );
+                                }
+                              }
+                            }}
+                            title="Require clicking Start before filling, with optional countdown timer & auto-lock (configure duration & non-core fields in Properties panel)"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap ${
+                              formRequireStart
+                                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {formRequireStart && formEnableTimer ? (
+                              <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 text-emerald-600" />
+                            )}
+                            <span>
+                              {formRequireStart
+                                ? formEnableTimer && formUseFixedTime
+                                  ? `Start + ${formDurationMinutes}m`
+                                  : formEnableTimer
+                                    ? 'Start + Timer'
+                                    : 'Start Gate ON'
+                                : 'Start / Timer'}
+                            </span>
+                          </button>
                           <label
                             title="Block copy-paste and drag-drop inside text & descriptive boxes so answers must be typed manually"
                             className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap ${
@@ -2688,6 +2850,37 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                           </div>
                         )}
 
+                        {/* Signature Field Mode Selector */}
+                        {selectedField.kind === 'signature' && (
+                          <div className="p-2.5 rounded-lg bg-amber-50/85 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 space-y-2">
+                            <div className="text-[11px] font-semibold text-amber-950 dark:text-amber-200">
+                              Signature Behavior
+                            </div>
+                            <select
+                              value={selectedField.signatureMode || 'native-sig'}
+                              onChange={(e) => {
+                                const mode = e.target.value as 'native-sig' | 'text-box';
+                                setNewFormFields((list) =>
+                                  list.map((f) =>
+                                    f.id === selectedField.id ? { ...f, signatureMode: mode } : f,
+                                  ),
+                                );
+                              }}
+                              className="w-full px-2 py-1.5 text-xs rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900"
+                            >
+                              <option value="native-sig">
+                                Native Digital Signature (e-Sign Draw/Type/Upload/Cert + Acrobat/Foxit)
+                              </option>
+                              <option value="text-box">
+                                Signature Box (e-Sign in DocFlow Readers + Typed in Browser)
+                              </option>
+                            </select>
+                            <p className="text-[10px] text-amber-900/80 dark:text-amber-300/85 leading-snug">
+                              In DocFlow Web &amp; Standalone Readers, clicking this field opens Draw, Type Full Name, Upload Image, and Digital Certificate signing. Native mode also triggers built-in signing in Adobe Acrobat, Foxit, and Preview.
+                            </p>
+                          </div>
+                        )}
+
                         {/* Text Formatting Controls for Text Boxes, Descriptive Boxes, Dropdowns, Dates & Signatures */}
                         {(selectedField.kind === 'text' ||
                           selectedField.kind === 'textarea' ||
@@ -2938,9 +3131,28 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                                   )
                                 }
                               />
+                                <span>
+                                  Disable text pasting (manual typing only)
+                                  {formDisablePaste ? ' — enabled for all boxes' : ''}
+                                </span>
+                              </label>
+                            )}
+                          {formRequireStart && (
+                            <label className="inline-flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={formNonCoreNames.includes(selectedField.name)}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setFormNonCoreNames((prev) =>
+                                    checked
+                                      ? Array.from(new Set([...prev, selectedField.name]))
+                                      : prev.filter((n) => n !== selectedField.name),
+                                  );
+                                }}
+                              />
                               <span>
-                                Disable text pasting (manual typing only)
-                                {formDisablePaste ? ' — enabled for all boxes' : ''}
+                                Non-Core field (stays editable before Start &amp; after time expires)
                               </span>
                             </label>
                           )}
@@ -3083,24 +3295,34 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                       </div>
                     )}
 
-                    {/* Placed Items Overview List */}
+                    {/* Warning if uploaded PDF was previously flattened */}
+                    {formWasFlattenedHint && (
+                      <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-[11px] text-amber-950 dark:text-amber-200 leading-snug">
+                        <strong className="font-semibold block mb-0.5">
+                          Previously Flattened PDF Detected
+                        </strong>
+                        This PDF has no live editable fields because its previous fields were flattened into static graphics. Re-upload the original unflattened fillable PDF to edit existing fields, or place new fields on top now (keep <em>Flatten</em> unchecked when saving!).
+                      </div>
+                    )}
+
+                    {/* Placed & Detected Fields Overview List */}
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          Placed Fields ({newFormFields.length}) &amp; Text Edits ({textEdits.length})
+                          Form Fields ({newFormFields.length}) &amp; Text Edits ({textEdits.length})
                         </span>
-                        {(newFormFields.length > 0 || textEdits.length > 0) && (
+                        {(newFormFields.some((f) => !f.isExisting) || textEdits.length > 0) && (
                           <button
                             type="button"
                             onClick={() => {
-                              setNewFormFields([]);
+                              setNewFormFields((prev) => prev.filter((f) => f.isExisting));
                               setTextEdits([]);
                               setSelectedFieldId(null);
                               setSelectedTextEditId(null);
                             }}
-                            className="text-[11px] text-rose-600 hover:underline"
+                            className="text-[11px] text-rose-600 hover:underline whitespace-nowrap"
                           >
-                            Clear All
+                            Clear New
                           </button>
                         )}
                       </div>
@@ -3127,14 +3349,21 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                                   : 'border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900'
                               }`}
                             >
-                              <span className="truncate font-medium">
-                                {nf.name}
-                                <span className="text-[10px] text-slate-400 ml-1.5">
+                              <span className="truncate font-medium flex items-center gap-1.5">
+                                {nf.isExisting && (
+                                  <span className="px-1 py-0.2 rounded bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200 text-[9px] font-semibold shrink-0">
+                                    Existing
+                                  </span>
+                                )}
+                                <span className="truncate">{nf.name}</span>
+                                <span className="text-[10px] text-slate-400 shrink-0">
                                   {nf.kind === 'omr'
-                                    ? `OMR · ${(nf.options || ['A', 'B', 'C', 'D']).length} bubbles${nf.omrMultiSelect ? ' (Multi)' : ''}`
+                                    ? `OMR · ${(nf.options || ['A', 'B', 'C', 'D']).length}${nf.omrMultiSelect ? 'M' : ''}`
                                     : nf.kind === 'textarea'
-                                      ? `Descriptive · ${nf.maxWords || 100}w`
-                                      : nf.kind}
+                                      ? `Desc${nf.maxWords ? ` · ${nf.maxWords}w` : ''}`
+                                      : nf.kind === 'signature'
+                                        ? 'e-Sign'
+                                        : nf.kind}
                                 </span>
                               </span>
                               <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">P{nf.pageNumber}</span>
@@ -3165,7 +3394,220 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                         </div>
                       )}
 
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                        {/* Optional Start Button Gate & Timed Auto-Lock Configuration */}
+                        <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-2.5 space-y-2">
+                          <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formRequireStart}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                setFormRequireStart(on);
+                                if (on && formNonCoreNames.length === 0 && newFormFields.length > 0) {
+                                  setFormNonCoreNames(
+                                    newFormFields
+                                      .filter((f) => isLikelyNonCoreFieldName(f.name, f.kind))
+                                      .map((f) => f.name),
+                                  );
+                                }
+                              }}
+                              className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-900 dark:text-emerald-200">
+                                <Play className="w-3 h-3" />
+                                Require &quot;Start&quot; button before filling (optional)
+                              </span>
+                              <span className="block text-[10px] text-slate-600 dark:text-slate-400">
+                                Blocks core fillable fields until the user clicks Start. Works in DocFlow Web, Standalone Readers &amp; Acrobat.
+                              </span>
+                            </span>
+                          </label>
+
+                          {formRequireStart && (
+                            <div className="pl-5 space-y-2.5 pt-1 border-t border-emerald-200/70 dark:border-emerald-900/40">
+                              <div className="flex items-center gap-2">
+                                <label className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 shrink-0">
+                                  Button text:
+                                </label>
+                                <input
+                                  type="text"
+                                  value={formStartButtonLabel}
+                                  onChange={(e) => setFormStartButtonLabel(e.target.value)}
+                                  placeholder="Start Test / Form"
+                                  className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                />
+                              </div>
+
+                              <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={formEnableTimer}
+                                  onChange={(e) => setFormEnableTimer(e.target.checked)}
+                                  className="mt-0.5 rounded border-indigo-400 text-indigo-600"
+                                />
+                                <span>
+                                  <span className="inline-flex items-center gap-1 font-semibold text-indigo-900 dark:text-indigo-200">
+                                    <Clock className="w-3 h-3" />
+                                    Start timer on clicking Start (optional)
+                                  </span>
+                                  <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                    Tracks time or enforces a fixed completion time limit.
+                                  </span>
+                                </span>
+                              </label>
+
+                              {formEnableTimer && (
+                                <div className="pl-4 space-y-2 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-indigo-200/70 dark:border-indigo-900/40 p-2">
+                                  <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={formUseFixedTime}
+                                      onChange={(e) => setFormUseFixedTime(e.target.checked)}
+                                      className="rounded border-indigo-400 text-indigo-600"
+                                    />
+                                    <span>Fixed completion time limit</span>
+                                  </label>
+
+                                  {formUseFixedTime ? (
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={1440}
+                                          value={formDurationMinutes}
+                                          onChange={(e) =>
+                                            setFormDurationMinutes(
+                                              Math.max(1, Math.min(1440, parseInt(e.target.value, 10) || 1)),
+                                            )
+                                          }
+                                          className="w-16 px-2 py-1 text-xs font-mono font-bold rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-indigo-900 dark:text-indigo-200"
+                                        />
+                                        <span className="text-[11px] text-slate-600 dark:text-slate-400">minutes</span>
+                                        <div className="flex items-center gap-1 ml-auto">
+                                          {[15, 30, 60, 90, 120].map((m) => (
+                                            <button
+                                              key={m}
+                                              type="button"
+                                              onClick={() => setFormDurationMinutes(m)}
+                                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition ${
+                                                formDurationMinutes === m
+                                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-indigo-50'
+                                              }`}
+                                            >
+                                              {m}m
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+
+                                      <label className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer pt-0.5">
+                                        <input
+                                          type="checkbox"
+                                          checked={formAutoSaveAndLock}
+                                          onChange={(e) => setFormAutoSaveAndLock(e.target.checked)}
+                                          className="mt-0.5 rounded border-rose-400 text-rose-600"
+                                        />
+                                        <span>
+                                          <span className="font-semibold text-rose-800 dark:text-rose-300">
+                                            Auto-save &amp; lock core fields if not saved in time
+                                          </span>
+                                          <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                            Locks core answers when countdown hits 00:00 while keeping chosen non-core fields editable.
+                                          </span>
+                                        </span>
+                                      </label>
+                                    </div>
+                                  ) : (
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      Open stopwatch mode: counts elapsed time after clicking Start without auto-locking.
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Non-Core Fields Chooser (PDF Generator decides which fields stay editable) */}
+                              <div className="rounded-lg bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-900/40 p-2 space-y-1.5">
+                                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                  <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1">
+                                    <Unlock className="w-3 h-3 text-emerald-600" />
+                                    Non-Core Fields (always editable)
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setFormNonCoreNames(
+                                          newFormFields
+                                            .filter((f) => isLikelyNonCoreFieldName(f.name, f.kind))
+                                            .map((f) => f.name),
+                                        )
+                                      }
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-200"
+                                    >
+                                      Auto-pick Name/Date/Sign
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setFormNonCoreNames([])}
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
+                                    >
+                                      All Core
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  Checked fields stay editable before Start &amp; after Time Up; unchecked fields are Core (locked).
+                                </div>
+                                {newFormFields.length === 0 ? (
+                                  <div className="text-[10px] italic text-slate-400">
+                                    Add or load form fields above to choose non-core exceptions.
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-0.5">
+                                    {newFormFields.map((fld) => {
+                                      const isNonCore = formNonCoreNames.includes(fld.name);
+                                      return (
+                                        <button
+                                          key={fld.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setFormNonCoreNames((prev) =>
+                                              prev.includes(fld.name)
+                                                ? prev.filter((n) => n !== fld.name)
+                                                : [...prev, fld.name],
+                                            )
+                                          }
+                                          title={
+                                            isNonCore
+                                              ? `${fld.name}: Non-Core (always editable). Click to make Core.`
+                                              : `${fld.name}: Core (locked before Start & after Time Up). Click to make Non-Core.`
+                                          }
+                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border transition max-w-[165px] ${
+                                            isNonCore
+                                              ? 'bg-emerald-600 text-white border-emerald-600'
+                                              : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                                          }`}
+                                        >
+                                          {isNonCore ? (
+                                            <Unlock className="w-2.5 h-2.5 shrink-0" />
+                                          ) : (
+                                            <Lock className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                                          )}
+                                          <span className="truncate">{fld.name}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
                         <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                           <input
                             type="checkbox"
@@ -3178,17 +3620,25 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                               Disable text pasting (manual typing only)
                             </span>
                             <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                              Blocks copy-paste & drag-drop in text and descriptive boxes in DocFlow Readers & Acrobat.
+                              Blocks copy-paste &amp; drag-drop in text and descriptive boxes in DocFlow Readers &amp; Acrobat.
                             </span>
                           </span>
                         </label>
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={formFlatten}
                             onChange={(e) => setFormFlatten(e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300"
                           />
-                          Flatten form fields into non-editable PDF text on save
+                          <span>
+                            <span>Lock / Flatten all fields into non-editable PDF (only for final completed copy)</span>
+                            {formFlatten && (
+                              <span className="block text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
+                                Warning: Recipients will NOT be able to fill any fields if this is checked!
+                              </span>
+                            )}
+                          </span>
                         </label>
                       </div>
                     </div>
