@@ -7,14 +7,22 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FilePlus2,
   FileText,
+  Image as ImageIcon,
   Languages,
+  Layers,
+  Maximize2,
+  Minimize2,
+  PenTool,
   Printer,
   RectangleHorizontal,
   RectangleVertical,
   RefreshCw,
   RotateCw,
+  ScanSearch,
   Sliders,
   Sparkles,
   Trash2,
@@ -28,8 +36,15 @@ import {
   perspectiveWarpToA4,
   type QuadCorners,
 } from '../lib/perspectiveScan';
-import { createPdfFromScannedCanvases, triggerDownload } from '../lib/pdfEngine';
+import { triggerDownload } from '../lib/pdfEngine';
 import { ocrImageDataUrl } from '../lib/localOcrQa';
+import {
+  analyzeScannedPageWithAi,
+  createSmartScannedPdf,
+  type SmartScanBuildMode,
+  type SmartScanImageRegion,
+  type SmartScanPageAnalysis,
+} from '../lib/smartScanPdf';
 import {
   detectDocumentLanguages,
   getOcrLanguageOption,
@@ -70,6 +85,7 @@ interface ScanPageItem {
   filter: ScanFilter;
   flattenedDataUrl: string;
   extractedText?: string;
+  smartAnalysis?: SmartScanPageAnalysis;
   googleDocId?: string;
   googleDocUrl?: string;
 }
@@ -123,6 +139,9 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
   }, [isOnline, ocrLang, setOcrLang]);
   const [aiEngine, setAiEngine] = useAiScannerEngine();
   const [recognizingOcr, setRecognizingOcr] = useState(false);
+  const [analyzingSmart, setAnalyzingSmart] = useState(false);
+  const [buildMode, setBuildMode] = useState<SmartScanBuildMode>('smart-editable');
+  const [showAiOverlay, setShowAiOverlay] = useState(true);
   const [copiedScanText, setCopiedScanText] = useState(false);
   const [pages, setPages] = useState<ScanPageItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -665,7 +684,9 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     const flattenedDataUrl = perspectiveWarpToA4(img, corners, filter, 'auto');
     setPages((prev) =>
       prev.map((p) =>
-        p.id === pageId ? { ...p, corners, filter, flattenedDataUrl } : p,
+        p.id === pageId
+          ? { ...p, corners, filter, flattenedDataUrl, smartAnalysis: undefined }
+          : p,
       ),
     );
   };
@@ -692,7 +713,13 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
       setPages((prev) =>
         prev.map((p) =>
           p.id === page.id
-            ? { ...p, rawDataUrl: rotatedUrl, corners: nextCorners, flattenedDataUrl }
+            ? {
+                ...p,
+                rawDataUrl: rotatedUrl,
+                corners: nextCorners,
+                flattenedDataUrl,
+                smartAnalysis: undefined,
+              }
             : p,
         ),
       );
@@ -842,29 +869,191 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
     }
   };
 
-  const handleBuildPdf = async (downloadOnly: boolean) => {
-    if (pages.length === 0) return;
-    setProcessing(true);
-    setStatusMsg('Assembling multi-page A4 PDF...');
-    const cleanTitle = docTitle.trim() || 'Scanned Document';
+  const handleAnalyzeSmartPage = async (targetPage?: ScanPageItem) => {
+    const page = targetPage || activePage;
+    if (!page) return;
+    setAnalyzingSmart(true);
+    const startMsg = isOnline
+      ? `AI analyzing text blocks, images & signatures (${getOcrLanguageOption(ocrLang).shortLabel})...`
+      : `Recognizing editable text layout offline (${getOcrLanguageOption(ocrLang).shortLabel})...`;
+    setStatusMsg(startMsg);
     const taskId = startBackgroundTask({
-      title: `Build Scanned PDF: ${cleanTitle}`,
-      detail: `Assembling ${pages.length} scanned ${pages.length === 1 ? 'page' : 'pages'} into A4 PDF...`,
+      title: `Smart AI Scan: ${docTitle || 'Scan'} (${page.name})`,
+      detail: startMsg,
       section: 'scanner',
     });
     try {
-      const pdfBytes = await createPdfFromScannedCanvases(
-        pages.map((p) => p.flattenedDataUrl || p.rawDataUrl),
+      const imgUrl = page.flattenedDataUrl || page.rawDataUrl;
+      const analysis = await analyzeScannedPageWithAi(imgUrl, {
+        ocrLang,
+        isOnline,
+        title: `${docTitle || 'Scan'} - ${page.name}`,
+        existingText: page.extractedText,
+      });
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === page.id
+            ? {
+                ...p,
+                smartAnalysis: analysis,
+                extractedText: analysis.fullText || p.extractedText || '',
+              }
+            : p,
+        ),
       );
+      setShowAiOverlay(true);
+      const tCount = analysis.textBlocks.length;
+      const iCount = analysis.imageRegions.length;
+      const doneMsg =
+        tCount > 0 || iCount > 0
+          ? `Recognized ${tCount} text ${tCount === 1 ? 'block' : 'blocks'} & ${iCount} ${iCount === 1 ? 'image/signature' : 'images/signatures'} — ready to Edit, Read Aloud & Convert`
+          : 'No structured text or embedded images detected on this scan';
+      setStatusMsg(doneMsg);
+      completeBackgroundTask(taskId, doneMsg);
+      setTimeout(() => setStatusMsg(''), 4200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Smart AI scan analysis failed.';
+      setStatusMsg(msg);
+      failBackgroundTask(taskId, msg);
+    } finally {
+      setAnalyzingSmart(false);
+    }
+  };
+
+  const toggleImageRegionEnabled = (pageId: string, regionId: string) => {
+    setPages((prev) =>
+      prev.map((p) => {
+        if (p.id !== pageId || !p.smartAnalysis) return p;
+        return {
+          ...p,
+          smartAnalysis: {
+            ...p.smartAnalysis,
+            imageRegions: p.smartAnalysis.imageRegions.map((r) =>
+              r.id === regionId ? { ...r, enabled: !r.enabled } : r,
+            ),
+          },
+        };
+      }),
+    );
+  };
+
+  const adjustImageRegionPadding = (pageId: string, regionId: string, deltaPct: number) => {
+    setPages((prev) =>
+      prev.map((p) => {
+        if (p.id !== pageId || !p.smartAnalysis) return p;
+        return {
+          ...p,
+          smartAnalysis: {
+            ...p.smartAnalysis,
+            imageRegions: p.smartAnalysis.imageRegions.map((r) => {
+              if (r.id !== regionId) return r;
+              const nextX = Math.max(0, Math.min(96, r.xPct - deltaPct));
+              const nextY = Math.max(0, Math.min(96, r.yPct - deltaPct));
+              const nextW = Math.max(3, Math.min(100 - nextX, r.widthPct + deltaPct * 2));
+              const nextH = Math.max(2, Math.min(100 - nextY, r.heightPct + deltaPct * 2));
+              return { ...r, xPct: nextX, yPct: nextY, widthPct: nextW, heightPct: nextH };
+            }),
+          },
+        };
+      }),
+    );
+  };
+
+  const handleBuildPdf = async (downloadOnly: boolean) => {
+    if (pages.length === 0) return;
+    setProcessing(true);
+    const cleanTitle = docTitle.trim() || 'Scanned Document';
+    const modeLabel =
+      buildMode === 'smart-editable'
+        ? 'Smart Editable PDF (AI Text + Images)'
+        : buildMode === 'searchable-hybrid'
+          ? 'Searchable Hybrid PDF'
+          : 'Image-Only PDF';
+    setStatusMsg(
+      buildMode === 'image-only'
+        ? 'Assembling multi-page A4 PDF...'
+        : `Preparing ${modeLabel} (${pages.length} ${pages.length === 1 ? 'page' : 'pages'})...`,
+    );
+    const taskId = startBackgroundTask({
+      title: `Build ${modeLabel}: ${cleanTitle}`,
+      detail: `Processing ${pages.length} scanned ${pages.length === 1 ? 'page' : 'pages'}...`,
+      section: 'scanner',
+    });
+    try {
+      const resolvedAnalyses = new Map<string, SmartScanPageAnalysis | null>();
+
+      if (buildMode !== 'image-only') {
+        for (let i = 0; i < pages.length; i++) {
+          const p = pages[i];
+          if (p.smartAnalysis) {
+            resolvedAnalyses.set(p.id, p.smartAnalysis);
+            continue;
+          }
+          const stepMsg = `AI recognizing text & images (Page ${i + 1}/${pages.length})...`;
+          setStatusMsg(stepMsg);
+          updateBackgroundTask(taskId, { detail: stepMsg });
+          try {
+            const analysis = await analyzeScannedPageWithAi(p.flattenedDataUrl || p.rawDataUrl, {
+              ocrLang,
+              isOnline,
+              title: `${cleanTitle} - Page ${i + 1}`,
+              existingText: p.extractedText,
+            });
+            resolvedAnalyses.set(p.id, analysis);
+          } catch {
+            resolvedAnalyses.set(p.id, null);
+          }
+        }
+
+        // Persist newly computed AI analyses onto scanner pages so user can inspect/reuse immediately
+        setPages((prev) =>
+          prev.map((p) => {
+            const found = resolvedAnalyses.get(p.id);
+            if (!found || p.smartAnalysis) return p;
+            return {
+              ...p,
+              smartAnalysis: found,
+              extractedText: p.extractedText || found.fullText || '',
+            };
+          }),
+        );
+      }
+
+      const assembleMsg =
+        buildMode === 'smart-editable'
+          ? 'Building Smart Editable PDF with separated text & images...'
+          : buildMode === 'searchable-hybrid'
+            ? 'Embedding searchable Unicode text layer onto scan...'
+            : 'Assembling multi-page A4 PDF...';
+      setStatusMsg(assembleMsg);
+      updateBackgroundTask(taskId, { detail: assembleMsg });
+
+      const pdfBytes = await createSmartScannedPdf(
+        pages.map((p) => ({
+          imageDataUrl: p.flattenedDataUrl || p.rawDataUrl,
+          analysis: resolvedAnalyses.get(p.id) ?? p.smartAnalysis ?? null,
+          extractedTextOverride: p.extractedText,
+        })),
+        buildMode,
+      );
+
       if (downloadOnly) {
         triggerDownload(pdfBytes, `${cleanTitle}.pdf`);
-        completeBackgroundTask(taskId, `Downloaded "${cleanTitle}.pdf" (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}).`);
+        completeBackgroundTask(
+          taskId,
+          `Downloaded "${cleanTitle}.pdf" (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}, ${modeLabel}).`,
+        );
+        setStatusMsg(`Downloaded ${modeLabel}`);
+        setTimeout(() => setStatusMsg(''), 2800);
       } else {
         stopCamera();
         await onSaveScannedPdf(pdfBytes, cleanTitle);
-        setStatusMsg('Saved to Library');
-        completeBackgroundTask(taskId, `Saved "${cleanTitle}" (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}) to Library.`);
-        setTimeout(() => setStatusMsg(''), 2500);
+        setStatusMsg(`Saved ${modeLabel} to Library — ready to Edit, Read Aloud & Convert`);
+        completeBackgroundTask(
+          taskId,
+          `Saved "${cleanTitle}" (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}, ${modeLabel}) to Library.`,
+        );
+        setTimeout(() => setStatusMsg(''), 3200);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to build scanned PDF.';
@@ -1434,7 +1623,15 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                   />
                 </div>
                 <div className="flex items-center justify-between font-mono text-[11px] text-slate-600">
-                  <span className="tabular-nums">Page {idx + 1}</span>
+                  <span className="tabular-nums flex items-center gap-1">
+                    Page {idx + 1}
+                    {p.smartAnalysis && (
+                      <span
+                        title={`AI recognized ${p.smartAnalysis.textBlocks.length} text blocks & ${p.smartAnalysis.imageRegions.length} images`}
+                        className="inline-block w-2 h-2 rounded-full bg-emerald-500"
+                      />
+                    )}
+                  </span>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1538,8 +1735,18 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                   </div>
                   <button
                     type="button"
+                    onClick={() => handleAnalyzeSmartPage(activePage)}
+                    disabled={processing || analyzingSmart || recognizingOcr}
+                    title="Use Gemini Vision AI to separate editable text blocks, photos, logos, diagrams, stamps & signatures"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs disabled:opacity-50 transition-colors whitespace-nowrap"
+                  >
+                    <ScanSearch className="w-3.5 h-3.5" />
+                    {analyzingSmart ? 'AI Analyzing...' : 'AI Text & Images'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleExtractScanText}
-                    disabled={processing || recognizingOcr}
+                    disabled={processing || recognizingOcr || analyzingSmart}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border disabled:opacity-50 transition-colors whitespace-nowrap ${
                       aiEngine === 'google-account'
                         ? 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-100'
@@ -1551,7 +1758,7 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                       ? 'Reading Scan...'
                       : aiEngine === 'google-account'
                         ? 'Google AI Scan'
-                        : 'Identify & OCR'}
+                        : 'Quick OCR'}
                   </button>
                   <input
                     type="text"
@@ -1563,8 +1770,8 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                   <button
                     type="button"
                     onClick={() => handleBuildPdf(true)}
-                    disabled={processing}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap"
+                    disabled={processing || analyzingSmart}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 text-blue-600" />
                     Download PDF
@@ -1572,12 +1779,64 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                   <button
                     type="button"
                     onClick={() => handleBuildPdf(false)}
-                    disabled={processing}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs transition-colors whitespace-nowrap"
+                    disabled={processing || analyzingSmart}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <FilePlus2 className="w-3.5 h-3.5" />
-                    Save Multi-Page PDF
+                    {buildMode === 'smart-editable'
+                      ? 'Save Smart PDF'
+                      : buildMode === 'searchable-hybrid'
+                        ? 'Save Searchable PDF'
+                        : 'Save Image PDF'}
                   </button>
+                </div>
+
+                {/* Smart PDF Output Mode Strip */}
+                <div className="w-full pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 inline-flex items-center gap-1">
+                      <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                      PDF Intelligence Mode:
+                    </span>
+                    <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                      {(
+                        [
+                          {
+                            id: 'smart-editable',
+                            label: 'Smart Editable (Text + Images)',
+                          },
+                          {
+                            id: 'searchable-hybrid',
+                            label: 'Scan + Searchable Text',
+                          },
+                          {
+                            id: 'image-only',
+                            label: 'Image Only',
+                          },
+                        ] as Array<{ id: SmartScanBuildMode; label: string }>
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setBuildMode(m.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            buildMode === m.id
+                              ? 'bg-indigo-600 text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    {buildMode === 'smart-editable'
+                      ? 'Reconstructs real editable Unicode text + separate movable photos, logos & signatures for effortless Edit, Read Aloud & Word/Excel conversion.'
+                      : buildMode === 'searchable-hybrid'
+                        ? 'Preserves the exact scanned look with an invisible coordinate-aligned text layer for Read Aloud, Search & conversion.'
+                        : 'Classic flat image PDF without text or object separation.'}
+                  </span>
                 </div>
               </div>
 
@@ -1668,16 +1927,170 @@ export const PhotoScanner: React.FC<PhotoScannerProps> = ({
                 </div>
 
                 <div className="rounded-2xl bg-white border border-slate-200 shadow-2xs p-4 space-y-3">
-                  <span className="text-xs font-bold text-slate-900 block">
-                    Flattened A4 Preview ({activePage.filter})
-                  </span>
-                  <div className="rounded-xl bg-slate-100 p-4 flex justify-center">
-                    <img
-                      src={activePage.flattenedDataUrl}
-                      alt="Flattened A4 scan"
-                      className="max-h-[560px] w-auto rounded-lg shadow border border-slate-200 bg-white"
-                    />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-900">
+                        Flattened A4 Preview ({activePage.filter})
+                      </span>
+                      {activePage.smartAnalysis && (
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-semibold">
+                          {activePage.smartAnalysis.textBlocks.length} Text ·{' '}
+                          {activePage.smartAnalysis.imageRegions.filter((r) => r.enabled).length} Images
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {activePage.smartAnalysis && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAiOverlay((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200"
+                        >
+                          {showAiOverlay ? (
+                            <>
+                              <EyeOff className="w-3 h-3" />
+                              Hide AI Boxes
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3 h-3" />
+                              Show AI Boxes
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleAnalyzeSmartPage(activePage)}
+                        disabled={analyzingSmart || processing}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-50"
+                      >
+                        <ScanSearch className="w-3 h-3" />
+                        {analyzingSmart
+                          ? 'Analyzing...'
+                          : activePage.smartAnalysis
+                            ? 'Re-Analyze'
+                            : 'Detect Text & Images'}
+                      </button>
+                    </div>
                   </div>
+                  <div className="rounded-xl bg-slate-100 p-4 flex justify-center">
+                    <div className="relative inline-block">
+                      <img
+                        src={activePage.flattenedDataUrl}
+                        alt="Flattened A4 scan"
+                        className="max-h-[560px] w-auto rounded-lg shadow border border-slate-200 bg-white block"
+                      />
+                      {showAiOverlay && activePage.smartAnalysis && (
+                        <div className="absolute inset-0 pointer-events-none rounded-lg overflow-hidden">
+                          {activePage.smartAnalysis.textBlocks.map((tb) => (
+                            <div
+                              key={tb.id}
+                              title={tb.text}
+                              style={{
+                                left: `${tb.xPct}%`,
+                                top: `${tb.yPct}%`,
+                                width: `${tb.widthPct}%`,
+                                height: `${tb.heightPct}%`,
+                              }}
+                              className="absolute border border-dashed border-blue-500/80 bg-blue-500/8 pointer-events-auto"
+                            />
+                          ))}
+                          {activePage.smartAnalysis.imageRegions.map((im: SmartScanImageRegion) => {
+                            const isSig = im.kind === 'signature' || im.kind === 'stamp';
+                            return (
+                              <div
+                                key={im.id}
+                                title={`${im.label} (${im.kind})`}
+                                style={{
+                                  left: `${im.xPct}%`,
+                                  top: `${im.yPct}%`,
+                                  width: `${im.widthPct}%`,
+                                  height: `${im.heightPct}%`,
+                                }}
+                                className={`absolute border-2 transition-opacity ${
+                                  !im.enabled
+                                    ? 'opacity-25 border-slate-400 border-dashed bg-slate-400/10'
+                                    : isSig
+                                      ? 'border-amber-500 bg-amber-500/15'
+                                      : 'border-emerald-500 bg-emerald-500/15'
+                                }`}
+                              >
+                                <span
+                                  className={`absolute -top-4 left-0 px-1.5 py-0.2 rounded text-[9px] font-bold text-white whitespace-nowrap shadow-xs ${
+                                    !im.enabled
+                                      ? 'bg-slate-500 line-through'
+                                      : isSig
+                                        ? 'bg-amber-600'
+                                        : 'bg-emerald-600'
+                                  }`}
+                                >
+                                  {im.label}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Interactive Detected Images & Signatures Strip */}
+                  {activePage.smartAnalysis && activePage.smartAnalysis.imageRegions.length > 0 && (
+                    <div className="pt-1 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                        <span>Recognized Embedded Images &amp; Signatures (extracted as editable PDF objects):</span>
+                        <span className="text-slate-400">Toggle or adjust crop</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {activePage.smartAnalysis.imageRegions.map((im) => {
+                          const isSig = im.kind === 'signature' || im.kind === 'stamp';
+                          return (
+                            <div
+                              key={im.id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-medium transition-colors ${
+                                im.enabled
+                                  ? isSig
+                                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                  : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => toggleImageRegionEnabled(activePage.id, im.id)}
+                                className="inline-flex items-center gap-1 focus:outline-none"
+                                title={im.enabled ? 'Click to exclude from PDF' : 'Click to include in PDF'}
+                              >
+                                {isSig ? (
+                                  <PenTool className="w-3 h-3 shrink-0" />
+                                ) : (
+                                  <ImageIcon className="w-3 h-3 shrink-0" />
+                                )}
+                                <span>{im.label}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustImageRegionPadding(activePage.id, im.id, 1.5)}
+                                title="Expand image crop margin slightly"
+                                className="p-0.5 rounded hover:bg-black/10"
+                              >
+                                <Maximize2 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustImageRegionPadding(activePage.id, im.id, -1.5)}
+                                title="Tighten image crop margin slightly"
+                                className="p-0.5 rounded hover:bg-black/10"
+                              >
+                                <Minimize2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

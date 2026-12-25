@@ -20,6 +20,7 @@ import {
   useBackgroundTasks,
 } from '../lib/backgroundTasks';
 import { PortalPopover } from './PortalPopover';
+import { Cartoon3DIcon } from './Cartoon3DIcon';
 
 interface BackgroundTaskHeaderButtonProps {
   onNavigateSection: (section: WorkspaceSection) => void;
@@ -87,20 +88,22 @@ export const BackgroundTaskHeaderButton: React.FC<BackgroundTaskHeaderButtonProp
               ? 'Background processing & completion notifications enabled'
               : 'Enable notifications when background PDF work finishes'
         }
-        className={`relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[10px] border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+        className={`relative inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
           runningCount > 0
             ? 'bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-400/40'
             : notificationsActive
-              ? 'bg-blue-50/70 text-blue-700 border-blue-200 hover:border-blue-400 dark:bg-blue-500/10 dark:text-blue-300 dark:border-blue-400/30'
+              ? 'bg-amber-50/80 text-amber-800 border-amber-200 hover:border-amber-400 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-400/30'
               : 'bg-white text-slate-700 border-slate-200 hover:border-blue-400 hover:text-slate-900 dark:bg-white/[0.04] dark:text-slate-100 dark:border-white/[0.08] dark:hover:bg-white/[0.09]'
         }`}
       >
         {runningCount > 0 ? (
-          <Loader2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
-        ) : notificationsActive ? (
-          <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+          <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
         ) : (
-          <BellOff className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 shrink-0" />
+          <Cartoon3DIcon
+            name={notificationsActive ? 'bell' : 'bell-off'}
+            size="sm"
+            animate={notificationsActive}
+          />
         )}
         {runningCount > 0 && (
           <span className="font-mono text-[11px] tabular-nums">{runningCount}</span>

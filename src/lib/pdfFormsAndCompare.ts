@@ -1,9 +1,14 @@
 import {
   PDFCheckBox,
+  PDFDict,
   PDFDocument,
   PDFDropdown,
+  PDFFont,
+  PDFName,
+  PDFNumber,
   PDFOptionList,
   PDFRadioGroup,
+  PDFString,
   PDFTextField,
   StandardFonts,
   rgb,
@@ -16,9 +21,10 @@ import {
 } from './pdfEngine';
 import { drawUnicodeSafeLine } from './pdfUnicodeDraw';
 import { hasNonWinAnsiChars } from './ocrLanguages';
+import { hexToRgb01 } from './pdfCoreTools';
 
 // ============================================================================
-// 1. PDF FORMS (Inspect, Fill, Create & Flatten ISO 32000 AcroForm Fields)
+// 1. PDF FORMS (Inspect, Fill, Direct Edit, Visual Builder & Flatten AcroForm)
 // ============================================================================
 export type AcroFormFieldKind = 'text' | 'checkbox' | 'dropdown' | 'radio' | 'optionList' | 'other';
 
@@ -31,18 +37,397 @@ export interface InspectedFormField {
   required: boolean;
 }
 
+export interface DetectedPdfTextLine {
+  id: string;
+  pageNumber: number;
+  x: number; // PDF pt from left
+  y: number; // PDF pt from top
+  width: number; // PDF pt
+  height: number; // PDF pt
+  fontSize: number;
+  text: string;
+}
+
+export interface DirectTextEditSpec {
+  id: string;
+  pageNumber: number; // 1-based
+  x: number; // PDF pt from left
+  y: number; // PDF pt from top
+  width: number;
+  height: number;
+  originalText?: string;
+  newText: string;
+  fontSize: number;
+  colorHex: string;
+  bold?: boolean;
+  coverBackground: boolean;
+}
+
+export interface OmrItemRelativePosition {
+  label: string;
+  dx: number; // PDF pt offset from field.x
+  dy: number; // PDF pt offset from field.y
+}
+
+export type AcroFormFontFamily =
+  | 'Helvetica'
+  | 'Helvetica-Bold'
+  | 'Times-Roman'
+  | 'Times-Bold'
+  | 'Courier'
+  | 'Courier-Bold';
+
+export type AcroFormTextAlign = 'left' | 'center' | 'right';
+
+export interface AcroFormTextFormatOptions {
+  fontFamily?: AcroFormFontFamily;
+  fontSize?: number; // Explicit pt size (6–36, default 10; never 0 auto-giant)
+  textColorHex?: string; // Hex color e.g. '#0f172a'
+  textAlign?: AcroFormTextAlign;
+}
+
 export interface NewAcroFormFieldSpec {
   id: string;
   name: string;
-  kind: 'text' | 'checkbox' | 'dropdown' | 'signature';
+  kind: 'text' | 'textarea' | 'checkbox' | 'dropdown' | 'signature' | 'date' | 'omr';
   pageNumber: number; // 1-based
   x: number; // PDF points from left
   y: number; // PDF points from top (converted cleanly to PDF bottom-left)
   width: number; // PDF points
   height: number; // PDF points
   defaultValue?: string;
+  placeholder?: string;
   checked?: boolean;
-  options?: string[]; // for dropdown
+  required?: boolean;
+  fontFamily?: AcroFormFontFamily;
+  fontSize?: number;
+  textColorHex?: string;
+  textAlign?: AcroFormTextAlign;
+  maxWords?: number; // For descriptive multiline text boxes
+  disablePaste?: boolean; // Optional: block paste/drop so field must be typed manually
+  options?: string[]; // For dropdown or OMR bubbles (e.g. ['A', 'B', 'C', 'D'])
+  coverRects?: Array<{ x: number; y: number; width: number; height: number }>; // Masks converted source lines
+  // OMR Sheet MCQ Bubble options
+  omrLayout?: 'horizontal' | 'vertical';
+  omrMultiSelect?: boolean; // false = single answer (PDFRadioGroup), true = multi-select (PDFCheckBox bubbles)
+  omrBubbleSize?: number; // Bubble diameter in PDF pt (default 16)
+  omrBubbleGap?: number; // Spacing between bubbles in PDF pt (default 14)
+  omrShowQuestionLabel?: boolean;
+  omrQuestionLabel?: string; // e.g. "Q1."
+  omrColorHex?: string; // e.g. "#0f172a" or "#be123c"
+  omrSelectedOptions?: string[]; // Multi-select pre-checked options
+  omrItemPositions?: OmrItemRelativePosition[]; // Exact offsets when aligned to detected PDF MCQ lines
+}
+
+export interface ComputedOmrBubble {
+  index: number;
+  option: string;
+  bubbleCode: string; // Short 1-3 char label drawn inside the circle (e.g. A, B, C, D, 1, T)
+  x: number; // Absolute PDF pt from left
+  y: number; // Absolute PDF pt from top
+  size: number; // Diameter in PDF pt
+}
+
+export function getOmrBubbleCode(option: string, index: number): string {
+  const trimmed = (option || '').trim();
+  if (trimmed.length >= 1 && trimmed.length <= 3) return trimmed;
+  // Detect leading "A)" / "(B)" / "1."
+  const lead = trimmed.match(/^\(?([A-Za-z0-9]{1,2})[.):\]]/);
+  if (lead) return lead[1].toUpperCase();
+  if (/^true$/i.test(trimmed)) return 'T';
+  if (/^false$/i.test(trimmed)) return 'F';
+  if (/^yes$/i.test(trimmed)) return 'Y';
+  if (/^no$/i.test(trimmed)) return 'N';
+  return String.fromCharCode(65 + (index % 26));
+}
+
+export function computeOmrPrefixWidth(spec: Pick<NewAcroFormFieldSpec, 'omrShowQuestionLabel' | 'omrQuestionLabel'>): number {
+  if (!spec.omrShowQuestionLabel) return 0;
+  const label = (spec.omrQuestionLabel || '').trim();
+  if (!label) return 0;
+  return Math.max(22, Math.round(label.length * 6.2 + 8));
+}
+
+export function computeOmrBoundingBox(
+  spec: Pick<
+    NewAcroFormFieldSpec,
+    'options' | 'omrLayout' | 'omrBubbleSize' | 'omrBubbleGap' | 'omrShowQuestionLabel' | 'omrQuestionLabel' | 'omrItemPositions'
+  >,
+): { width: number; height: number } {
+  const size = Math.max(11, Math.min(30, spec.omrBubbleSize ?? 16));
+  const gap = Math.max(4, Math.min(80, spec.omrBubbleGap ?? 14));
+  const opts = spec.options && spec.options.length > 0 ? spec.options : ['A', 'B', 'C', 'D'];
+  const prefixW = computeOmrPrefixWidth(spec);
+
+  if (spec.omrItemPositions && spec.omrItemPositions.length > 0) {
+    const maxX = Math.max(...spec.omrItemPositions.map((p) => p.dx + size));
+    const maxY = Math.max(...spec.omrItemPositions.map((p) => p.dy + size));
+    return {
+      width: Math.max(size + 6, Math.round(maxX + 4)),
+      height: Math.max(size + 6, Math.round(maxY + 4)),
+    };
+  }
+
+  if (spec.omrLayout === 'vertical') {
+    return {
+      width: Math.max(size + 8, Math.round(prefixW + size + 8)),
+      height: Math.max(size + 6, Math.round(opts.length * size + Math.max(0, opts.length - 1) * gap + 6)),
+    };
+  }
+
+  return {
+    width: Math.max(
+      size + 8,
+      Math.round(prefixW + opts.length * size + Math.max(0, opts.length - 1) * gap + 8),
+    ),
+    height: Math.max(22, Math.round(size + 6)),
+  };
+}
+
+export function computeOmrBubbleLayout(spec: NewAcroFormFieldSpec): {
+  bubbles: ComputedOmrBubble[];
+  prefixWidth: number;
+  size: number;
+} {
+  const size = Math.max(11, Math.min(30, spec.omrBubbleSize ?? 16));
+  const gap = Math.max(4, Math.min(80, spec.omrBubbleGap ?? 14));
+  const opts = (spec.options && spec.options.length > 0 ? spec.options : ['A', 'B', 'C', 'D'])
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const safeOpts = opts.length > 0 ? opts : ['A', 'B', 'C', 'D'];
+  const prefixWidth = computeOmrPrefixWidth(spec);
+
+  if (spec.omrItemPositions && spec.omrItemPositions.length > 0) {
+    const bubbles: ComputedOmrBubble[] = safeOpts.map((option, idx) => {
+      const pos = spec.omrItemPositions![idx] || {
+        label: option,
+        dx: 0,
+        dy: idx * (size + gap),
+      };
+      return {
+        index: idx,
+        option,
+        bubbleCode: getOmrBubbleCode(option, idx),
+        x: spec.x + pos.dx,
+        y: spec.y + pos.dy,
+        size,
+      };
+    });
+    return { bubbles, prefixWidth: 0, size };
+  }
+
+  const isVertical = spec.omrLayout === 'vertical';
+  const startY = isVertical ? spec.y + 3 : spec.y + Math.max(0, (spec.height - size) / 2);
+  const startX = spec.x + prefixWidth + 2;
+
+  const bubbles: ComputedOmrBubble[] = safeOpts.map((option, idx) => ({
+    index: idx,
+    option,
+    bubbleCode: getOmrBubbleCode(option, idx),
+    x: isVertical ? startX : startX + idx * (size + gap),
+    y: isVertical ? startY + idx * (size + gap) : startY,
+    size,
+  }));
+
+  return { bubbles, prefixWidth, size };
+}
+
+function createOmrBubbleAppearanceStream(
+  pdfDoc: PDFDocument,
+  size: number,
+  label: string,
+  fontBold: PDFFont,
+  color: { r: number; g: number; b: number },
+  filled: boolean,
+) {
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = Math.max(3, size / 2 - 1.15);
+  const k = radius * 0.55228475;
+  const fmt = (n: number) => n.toFixed(3);
+
+  const circlePath = [
+    `${fmt(cx + radius)} ${fmt(cy)} m`,
+    `${fmt(cx + radius)} ${fmt(cy + k)} ${fmt(cx + k)} ${fmt(cy + radius)} ${fmt(cx)} ${fmt(cy + radius)} c`,
+    `${fmt(cx - k)} ${fmt(cy + radius)} ${fmt(cx - radius)} ${fmt(cy + k)} ${fmt(cx - radius)} ${fmt(cy)} c`,
+    `${fmt(cx - radius)} ${fmt(cy - k)} ${fmt(cx - k)} ${fmt(cy - radius)} ${fmt(cx)} ${fmt(cy - radius)} c`,
+    `${fmt(cx + k)} ${fmt(cy - radius)} ${fmt(cx + radius)} ${fmt(cy - k)} ${fmt(cx + radius)} ${fmt(cy)} c`,
+    'h',
+  ].join('\n');
+
+  const safeLabel = (label || '')
+    .replace(/[^\x20-\x7E]/g, '')
+    .slice(0, 3)
+    .replace(/([()\\])/g, '\\$1');
+  const fs = Math.max(
+    5.5,
+    Math.min(size * 0.54, safeLabel.length >= 2 ? size * 0.4 : size * 0.54),
+  );
+  let textW = safeLabel.length * fs * 0.6;
+  try {
+    textW = fontBold.widthOfTextAtSize(safeLabel, fs);
+  } catch {
+    // fallback estimated width
+  }
+  const tx = (size - textW) / 2;
+  const ty = (size - fs * 0.72) / 2;
+
+  const r = fmt(color.r);
+  const g = fmt(color.g);
+  const b = fmt(color.b);
+
+  const ops: string[] = ['q'];
+  if (filled) {
+    ops.push(`${r} ${g} ${b} rg`);
+    ops.push(`${r} ${g} ${b} RG`);
+    ops.push('1.1 w');
+    ops.push(circlePath);
+    ops.push('B');
+    if (safeLabel) {
+      ops.push('BT');
+      ops.push('1 1 1 rg');
+      ops.push(`/F1 ${fmt(fs)} Tf`);
+      ops.push(`${fmt(tx)} ${fmt(ty)} Td`);
+      ops.push(`(${safeLabel}) Tj`);
+      ops.push('ET');
+    }
+  } else {
+    ops.push('1 1 1 rg');
+    ops.push(`${r} ${g} ${b} RG`);
+    ops.push('1.15 w');
+    ops.push(circlePath);
+    ops.push('B');
+    if (safeLabel) {
+      ops.push('BT');
+      ops.push(`${r} ${g} ${b} rg`);
+      ops.push(`/F1 ${fmt(fs)} Tf`);
+      ops.push(`${fmt(tx)} ${fmt(ty)} Td`);
+      ops.push(`(${safeLabel}) Tj`);
+      ops.push('ET');
+    }
+  }
+  ops.push('Q');
+
+  const stream = pdfDoc.context.stream(ops.join('\n'), {
+    Type: 'XObject',
+    Subtype: 'Form',
+    FormType: 1,
+    BBox: [0, 0, size, size],
+    Resources: {
+      Font: {
+        F1: fontBold.ref,
+      },
+    },
+  });
+  return pdfDoc.context.register(stream);
+}
+
+/**
+ * Extracts clickable text lines with PDF-point bounding boxes (top-left origin)
+ * for direct text editing and "Select Lines -> Convert to Dropdown".
+ */
+export async function extractPageTextLinesForFormDesigner(
+  bytes: Uint8Array,
+  pageNumber: number,
+  password = '',
+): Promise<{ pageWidthPt: number; pageHeightPt: number; lines: DetectedPdfTextLine[] }> {
+  const proxy = await loadPdfJsDocument(bytes, password);
+  try {
+    const safePage = Math.max(1, Math.min(proxy.numPages, pageNumber));
+    const page = await proxy.getPage(safePage);
+    try {
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+
+      interface RawRun {
+        x: number;
+        yTop: number;
+        width: number;
+        height: number;
+        fontSize: number;
+        str: string;
+      }
+
+      const runs: RawRun[] = [];
+      for (const item of tc.items) {
+        if (!('str' in item) || !item.str.trim()) continue;
+        const tx = item.transform;
+        const fontSize = Math.max(7, Math.min(48, Math.hypot(tx[0], tx[1]) || Math.abs(tx[3]) || 11));
+        const x = tx[4];
+        const baselineFromBottom = tx[5];
+        const height = Math.max(fontSize * 1.15, (item.height || fontSize) * 1.05);
+        const yTop = vp.height - baselineFromBottom - fontSize * 0.88;
+        const width = Math.max(8, item.width || item.str.length * fontSize * 0.55);
+        runs.push({ x, yTop, width, height, fontSize, str: item.str });
+      }
+
+      // Sort top-to-bottom then left-to-right
+      runs.sort((a, b) => (Math.abs(a.yTop - b.yTop) > 4 ? a.yTop - b.yTop : a.x - b.x));
+
+      const grouped: RawRun[][] = [];
+      for (const run of runs) {
+        let placed = false;
+        for (let i = grouped.length - 1; i >= Math.max(0, grouped.length - 8); i--) {
+          const line = grouped[i];
+          const last = line[line.length - 1];
+          const sameRow = Math.abs(run.yTop - last.yTop) <= Math.max(4.5, Math.min(run.fontSize, last.fontSize) * 0.55);
+          const horizGap = run.x - (last.x + last.width);
+          // Keep separate columns as independent clickable segments when gap > 2.2x font size
+          if (sameRow && horizGap >= -8 && horizGap <= Math.max(24, last.fontSize * 2.4)) {
+            line.push(run);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) grouped.push([run]);
+      }
+
+      const lines: DetectedPdfTextLine[] = grouped
+        .map((lineRuns, idx) => {
+          lineRuns.sort((a, b) => a.x - b.x);
+          let text = '';
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let maxFs = 10;
+          for (let i = 0; i < lineRuns.length; i++) {
+            const r = lineRuns[i];
+            if (i > 0) {
+              const prev = lineRuns[i - 1];
+              const gap = r.x - (prev.x + prev.width);
+              if (gap > r.fontSize * 0.18 && !text.endsWith(' ') && !r.str.startsWith(' ')) {
+                text += ' ';
+              }
+            }
+            text += r.str;
+            minX = Math.min(minX, r.x);
+            minY = Math.min(minY, r.yTop);
+            maxX = Math.max(maxX, r.x + r.width);
+            maxY = Math.max(maxY, r.yTop + r.height);
+            maxFs = Math.max(maxFs, r.fontSize);
+          }
+          const clean = text.replace(/\s+/g, ' ').trim();
+          return {
+            id: `p${safePage}_l${idx}`,
+            pageNumber: safePage,
+            x: Math.max(0, Math.round(minX * 10) / 10),
+            y: Math.max(0, Math.round(minY * 10) / 10),
+            width: Math.max(12, Math.round((maxX - minX) * 10) / 10),
+            height: Math.max(11, Math.round((maxY - minY) * 10) / 10),
+            fontSize: Math.round(maxFs * 10) / 10,
+            text: clean,
+          };
+        })
+        .filter((l) => l.text.length > 0);
+
+      return { pageWidthPt: vp.width, pageHeightPt: vp.height, lines };
+    } finally {
+      page.cleanup();
+    }
+  } finally {
+    await destroyPdfProxy(proxy);
+  }
 }
 
 export async function inspectPdfFormFields(
@@ -120,19 +505,271 @@ export async function inspectPdfFormFields(
   return { pageCount, fields };
 }
 
+const ACRO_FONT_META: Record<
+  AcroFormFontFamily,
+  { alias: string; stdFont: StandardFonts }
+> = {
+  Helvetica: { alias: 'Helv', stdFont: StandardFonts.Helvetica },
+  'Helvetica-Bold': { alias: 'HelvB', stdFont: StandardFonts.HelveticaBold },
+  'Times-Roman': { alias: 'TiRo', stdFont: StandardFonts.TimesRoman },
+  'Times-Bold': { alias: 'TiBo', stdFont: StandardFonts.TimesRomanBold },
+  Courier: { alias: 'Cour', stdFont: StandardFonts.Courier },
+  'Courier-Bold': { alias: 'CourB', stdFont: StandardFonts.CourierBold },
+};
+
+function clampAcroFontSize(size?: number): number {
+  if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return 10;
+  return Math.max(6, Math.min(36, Math.round(size * 10) / 10));
+}
+
+function buildAcroDefaultAppearanceString(
+  fontFamily: AcroFormFontFamily,
+  fontSize: number,
+  colorHex: string,
+): string {
+  const alias = ACRO_FONT_META[fontFamily]?.alias || 'Helv';
+  const fs = clampAcroFontSize(fontSize);
+  const { r, g, b } = hexToRgb01(colorHex || '#0f172a');
+  return `/${alias} ${fs} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`;
+}
+
+function ensureAcroFormFontResources(
+  pdfDoc: PDFDocument,
+  form: ReturnType<PDFDocument['getForm']>,
+  embeddedFonts: Record<AcroFormFontFamily, PDFFont>,
+) {
+  try {
+    const acroDict = form.acroForm.dict;
+    let drDict = acroDict.lookupMaybe(PDFName.of('DR'), PDFDict);
+    if (!drDict) {
+      drDict = pdfDoc.context.obj({});
+      acroDict.set(PDFName.of('DR'), drDict);
+    }
+    let fontDict = drDict.lookupMaybe(PDFName.of('Font'), PDFDict);
+    if (!fontDict) {
+      fontDict = pdfDoc.context.obj({});
+      drDict.set(PDFName.of('Font'), fontDict);
+    }
+    (Object.keys(ACRO_FONT_META) as AcroFormFontFamily[]).forEach((family) => {
+      const alias = ACRO_FONT_META[family].alias;
+      const f = embeddedFonts[family];
+      if (f && f.ref) {
+        fontDict!.set(PDFName.of(alias), f.ref);
+      }
+    });
+    // Ensure AcroForm-level /DA also never falls back to 0 Tf (auto-giant)
+    if (!acroDict.has(PDFName.of('DA'))) {
+      acroDict.set(PDFName.of('DA'), PDFString.of('/Helv 10 Tf 0.059 0.090 0.165 rg'));
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
+function applyAcroFieldTextFormat(
+  field: PDFTextField | PDFDropdown | PDFOptionList,
+  fmt: AcroFormTextFormatOptions,
+  embeddedFonts: Record<AcroFormFontFamily, PDFFont>,
+) {
+  const family: AcroFormFontFamily =
+    fmt.fontFamily && ACRO_FONT_META[fmt.fontFamily] ? fmt.fontFamily : 'Helvetica';
+  const fs = clampAcroFontSize(fmt.fontSize);
+  const colorHex = fmt.textColorHex || '#0f172a';
+  const daStr = buildAcroDefaultAppearanceString(family, fs, colorHex);
+  const matchedFont = embeddedFonts[family] || embeddedFonts.Helvetica;
+
+  try {
+    if (field instanceof PDFTextField || field instanceof PDFDropdown) {
+      field.setFontSize(fs);
+    }
+  } catch {
+    // Ignore if widget is not yet attached
+  }
+
+  try {
+    field.acroField.dict.set(PDFName.of('DA'), PDFString.of(daStr));
+    if (fmt.textAlign) {
+      const q = fmt.textAlign === 'center' ? 1 : fmt.textAlign === 'right' ? 2 : 0;
+      field.acroField.dict.set(PDFName.of('Q'), PDFNumber.of(q));
+    }
+    for (const widget of field.acroField.getWidgets()) {
+      widget.dict.set(PDFName.of('DA'), PDFString.of(daStr));
+      if (fmt.textAlign) {
+        const q = fmt.textAlign === 'center' ? 1 : fmt.textAlign === 'right' ? 2 : 0;
+        widget.dict.set(PDFName.of('Q'), PDFNumber.of(q));
+      }
+    }
+  } catch {
+    // Keep going
+  }
+
+  try {
+    if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList) {
+      field.defaultUpdateAppearances(matchedFont);
+    }
+  } catch {
+    // Fallback if field has no widgets yet or non-WinAnsi characters
+  }
+
+  // Re-assert exact custom /DA (with color & alias) after defaultUpdateAppearances
+  // because pdf-lib's defaultUpdateAppearances may rewrite /DA with its internal font name
+  try {
+    const postDa = buildAcroDefaultAppearanceString(family, fs, colorHex);
+    field.acroField.dict.set(PDFName.of('DA'), PDFString.of(postDa));
+    for (const widget of field.acroField.getWidgets()) {
+      widget.dict.set(PDFName.of('DA'), PDFString.of(postDa));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function applyTextFieldKeystrokeGuards(
+  pdfDoc: PDFDocument,
+  tf: PDFTextField,
+  opts: {
+    fieldName: string;
+    kind?: NewAcroFormFieldSpec['kind'];
+    placeholder?: string;
+    maxWords?: number;
+    disablePaste?: boolean;
+  },
+) {
+  const { fieldName, kind, placeholder, maxWords, disablePaste } = opts;
+
+  // Build informative /TU tooltip (also read reliably by DocFlow Standalone Readers & Web Viewer)
+  const existingTuObj = tf.acroField.dict.lookupMaybe(PDFName.of('TU'), PDFString);
+  const existingTu = existingTuObj ? existingTuObj.decodeText() : '';
+  const tuParts: string[] = [];
+  if (existingTu && !/paste disabled|manual typing only/i.test(existingTu)) {
+    tuParts.push(existingTu);
+  } else if (maxWords) {
+    tuParts.push(`${fieldName} (Maximum ${maxWords} words)`);
+  } else if (kind === 'date') {
+    tuParts.push(`${fieldName} (YYYY-MM-DD)`);
+  } else if (placeholder) {
+    tuParts.push(placeholder);
+  } else if (disablePaste) {
+    tuParts.push(fieldName);
+  }
+  if (disablePaste) {
+    tuParts.push('(Manual typing only — paste disabled)');
+  }
+  if (tuParts.length > 0) {
+    tf.acroField.dict.set(PDFName.of('TU'), PDFString.of(tuParts.join(' ')));
+  }
+
+  // Build standards-compliant Acrobat JS Keystroke script (/AA -> /K)
+  const jsParts: string[] = [];
+  if (disablePaste) {
+    // Manual typing enters 0 or 1 character per keystroke; pasting enters >1 chars
+    jsParts.push(
+      'if (event.change && event.change.length > 1) { app.beep(0); event.rc = false; }',
+    );
+  }
+  if (maxWords && maxWords > 0) {
+    jsParts.push(
+      `if (event.rc !== false) { var v = AFMergeChange(event).trim(); var wc = v ? v.split(/\\s+/).length : 0; if (wc > ${maxWords}) { app.beep(0); event.rc = false; } }`,
+    );
+  }
+  if (jsParts.length > 0) {
+    try {
+      const kAction = pdfDoc.context.obj({
+        S: PDFName.of('JavaScript'),
+        JS: PDFString.of(jsParts.join(' ')),
+      });
+      const aaDict = pdfDoc.context.obj({
+        K: kAction,
+      });
+      tf.acroField.dict.set(PDFName.of('AA'), aaDict);
+    } catch {
+      // Safe fallback if viewer ignores AA dictionary
+    }
+  }
+}
+
 export async function fillAndCreatePdfForm(
   bytes: Uint8Array,
   options: {
     updates: Record<string, string | boolean>;
     newFields?: NewAcroFormFieldSpec[];
+    textEdits?: DirectTextEditSpec[];
     flatten?: boolean;
     password?: string;
+    formTextFormat?: AcroFormTextFormatOptions;
+    disablePaste?: boolean;
   },
-): Promise<{ bytes: Uint8Array; fieldCount: number }> {
+): Promise<{ bytes: Uint8Array; fieldCount: number; textEditCount: number }> {
   const pdfDoc = await loadReadablePdfDocument(bytes, options.password || '');
   const form = pdfDoc.getForm();
   const pages = pdfDoc.getPages();
-  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const [font, fontBold, timesRoman, timesBold, courier, courierBold] = await Promise.all([
+    pdfDoc.embedFont(StandardFonts.Helvetica),
+    pdfDoc.embedFont(StandardFonts.HelveticaBold),
+    pdfDoc.embedFont(StandardFonts.TimesRoman),
+    pdfDoc.embedFont(StandardFonts.TimesRomanBold),
+    pdfDoc.embedFont(StandardFonts.Courier),
+    pdfDoc.embedFont(StandardFonts.CourierBold),
+  ]);
+  const embeddedFonts: Record<AcroFormFontFamily, PDFFont> = {
+    Helvetica: font,
+    'Helvetica-Bold': fontBold,
+    'Times-Roman': timesRoman,
+    'Times-Bold': timesBold,
+    Courier: courier,
+    'Courier-Bold': courierBold,
+  };
+  ensureAcroFormFontResources(pdfDoc, form, embeddedFonts);
+
+  // 0. Apply direct PDF text edits (in-place replacements & new static labels) first
+  let textEditCount = 0;
+  for (const edit of options.textEdits || []) {
+    const safePageNum = Number.isFinite(edit.pageNumber) ? edit.pageNumber : 1;
+    const pageIdx = Math.max(0, Math.min(pages.length - 1, safePageNum - 1));
+    const page = pages[pageIdx];
+    const crop = page.getCropBox();
+    const w = Math.max(16, Math.min(crop.width - 8, edit.width || 160));
+    const h = Math.max(12, Math.min(crop.height - 8, edit.height || 18));
+    const pdfX = Math.max(crop.x + 2, Math.min(crop.x + crop.width - w - 2, crop.x + edit.x));
+    const pdfY = Math.max(
+      crop.y + 2,
+      Math.min(crop.y + crop.height - h - 2, crop.y + crop.height - edit.y - h),
+    );
+
+    if (edit.coverBackground) {
+      page.drawRectangle({
+        x: Math.max(crop.x, pdfX - 2),
+        y: Math.max(crop.y, pdfY - 2),
+        width: Math.min(crop.width, w + 4),
+        height: Math.min(crop.height, h + 4),
+        color: rgb(1, 1, 1),
+      });
+    }
+
+    const cleanText = (edit.newText || '').trim();
+    if (cleanText) {
+      const fs = Math.max(7, Math.min(40, edit.fontSize || 11));
+      const color = hexToRgb01(edit.colorHex || '#0f172a');
+      const lines = cleanText.split(/\r?\n/);
+      let cursorY = pdfY + h - fs * 0.92;
+      for (const line of lines) {
+        if (line.trim()) {
+          await drawUnicodeSafeLine(pdfDoc, page, line, {
+            x: pdfX,
+            y: Math.max(crop.y + 2, cursorY),
+            maxWidth: Math.max(w, crop.x + crop.width - pdfX - 8),
+            size: fs,
+            font: edit.bold ? fontBold : font,
+            color,
+            bold: Boolean(edit.bold),
+            align: 'auto',
+          });
+        }
+        cursorY -= fs * 1.28;
+      }
+    }
+    textEditCount++;
+  }
 
   // Track any non-WinAnsi Unicode text fields so we draw crisp 4x-DPI HarfBuzz overlays
   // and never fail pdf-lib's WinAnsi Helvetica appearance generation.
@@ -143,16 +780,35 @@ export async function fillAndCreatePdfForm(
     width: number;
     height: number;
     text: string;
+    fontSize?: number;
+    colorHex?: string;
   }> = [];
 
+  // Track formatted text/dropdown fields so we preserve exact custom font/size/color
+  const formattedFieldsQueue: Array<{
+    field: PDFTextField | PDFDropdown | PDFOptionList;
+    fmt: AcroFormTextFormatOptions;
+  }> = [];
+
+  // Track newly created checkbox/radio widgets without custom OMR streams
+  const newlyCreatedBasicFields: Array<PDFCheckBox | PDFRadioGroup> = [];
+
   // 1. Apply updates to existing AcroForm fields
+  const globalFmt = options.formTextFormat;
+  const updatedFieldNames = new Set<string>();
   for (const [name, val] of Object.entries(options.updates || {})) {
     try {
       const field = form.getField(name);
+      updatedFieldNames.add(name);
       if (field instanceof PDFTextField) {
         const textVal = String(val ?? '');
+        const effectiveFmt: AcroFormTextFormatOptions = {
+          fontFamily: globalFmt?.fontFamily || 'Helvetica',
+          fontSize: clampAcroFontSize(globalFmt?.fontSize),
+          textColorHex: globalFmt?.textColorHex || '#0f172a',
+          textAlign: globalFmt?.textAlign,
+        };
         if (hasNonWinAnsiChars(textVal)) {
-          // Record widget geometry to draw crisp Unicode text & keep AcroForm valid
           for (const widget of field.acroField.getWidgets()) {
             const rect = widget.getRectangle();
             const pageRef = widget.P();
@@ -166,6 +822,8 @@ export async function fillAndCreatePdfForm(
                 width: rect.width,
                 height: rect.height,
                 text: textVal,
+                fontSize: effectiveFmt.fontSize,
+                colorHex: effectiveFmt.textColorHex,
               });
             }
           }
@@ -173,31 +831,112 @@ export async function fillAndCreatePdfForm(
         } else {
           field.setText(textVal);
         }
+        formattedFieldsQueue.push({ field, fmt: effectiveFmt });
       } else if (field instanceof PDFCheckBox) {
         if (Boolean(val)) field.check();
         else field.uncheck();
       } else if (field instanceof PDFDropdown) {
         const s = String(val ?? '');
-        if (s && !hasNonWinAnsiChars(s)) field.select(s);
+        if (!s) {
+          field.clear();
+        } else if (!hasNonWinAnsiChars(s)) {
+          const existingOpts = field.getOptions();
+          if (!existingOpts.includes(s)) {
+            try {
+              field.addOptions([s]);
+            } catch {
+              // ignore
+            }
+          }
+          field.select(s);
+        }
+        if (globalFmt) {
+          formattedFieldsQueue.push({ field, fmt: globalFmt });
+        }
       } else if (field instanceof PDFRadioGroup) {
         const s = String(val ?? '');
-        if (s && !hasNonWinAnsiChars(s)) field.select(s);
+        if (!s) {
+          field.clear();
+        } else if (!hasNonWinAnsiChars(s)) {
+          const opts = field.getOptions();
+          if (opts.includes(s)) {
+            field.select(s);
+          } else {
+            // Try case-insensitive or trimmed match
+            const match = opts.find((o) => o.trim().toLowerCase() === s.trim().toLowerCase());
+            if (match) field.select(match);
+          }
+        }
       } else if (field instanceof PDFOptionList) {
         const s = String(val ?? '');
-        if (s && !hasNonWinAnsiChars(s)) field.select(s);
+        if (!s) {
+          field.clear();
+        } else if (!hasNonWinAnsiChars(s)) {
+          field.select(s);
+        }
+        if (globalFmt) {
+          formattedFieldsQueue.push({ field, fmt: globalFmt });
+        }
       }
     } catch {
       // Skip field if removed or invalid
     }
   }
 
+  // If caller provided global formTextFormat (e.g. user changed font size/color while filling),
+  // apply it to any remaining text fields that had 0 Tf (auto-giant) or weren't edited yet
+  if (globalFmt) {
+    for (const f of form.getFields()) {
+      if (updatedFieldNames.has(f.getName())) continue;
+      if (f instanceof PDFTextField || f instanceof PDFDropdown) {
+        formattedFieldsQueue.push({ field: f, fmt: globalFmt });
+      }
+    }
+  }
+
+  // If form-wide "Disable text pasting" is enabled, enforce it on all existing PDF text fields too
+  if (options.disablePaste) {
+    for (const f of form.getFields()) {
+      if (f instanceof PDFTextField) {
+        applyTextFieldKeystrokeGuards(pdfDoc, f, {
+          fieldName: f.getName(),
+          disablePaste: true,
+        });
+      }
+    }
+  }
+
   // 2. Create brand-new interactive AcroForm fields
   const existingNames = new Set(form.getFields().map((f) => f.getName()));
+  // Track OMR bubble widgets so we apply authentic circular Bezier /AP streams AFTER updateFieldAppearances
+  const pendingOmrAppearances: Array<{
+    widget: ReturnType<PDFCheckBox['acroField']['getWidgets']>[number];
+    fallbackOnName: string;
+    size: number;
+    label: string;
+    color: { r: number; g: number; b: number };
+  }> = [];
+
   for (const spec of options.newFields || []) {
     const safePageNum = Number.isFinite(spec.pageNumber) ? spec.pageNumber : 1;
     const pageIdx = Math.max(0, Math.min(pages.length - 1, safePageNum - 1));
     const page = pages[pageIdx];
     const crop = page.getCropBox();
+
+    // Mask original lines when user converted selected PDF text lines into a Dropdown
+    if (Array.isArray(spec.coverRects) && spec.coverRects.length > 0) {
+      for (const r of spec.coverRects) {
+        const rx = Math.max(crop.x, crop.x + r.x - 2);
+        const ry = Math.max(crop.y, crop.y + crop.height - r.y - r.height - 2);
+        page.drawRectangle({
+          x: rx,
+          y: ry,
+          width: Math.min(crop.width, r.width + 4),
+          height: Math.min(crop.height, r.height + 4),
+          color: rgb(1, 1, 1),
+        });
+      }
+    }
 
     let uniqueName = (spec.name || 'Field').trim() || 'Field';
     let counter = 2;
@@ -206,16 +945,141 @@ export async function fillAndCreatePdfForm(
     }
     existingNames.add(uniqueName);
 
-    const w = Math.max(14, Math.min(crop.width - 20, spec.width || 160));
-    const h = Math.max(14, Math.min(crop.height - 20, spec.height || 24));
+    const w = Math.max(14, Math.min(crop.width - 12, spec.width || 160));
+    const h = Math.max(14, Math.min(crop.height - 12, spec.height || (spec.kind === 'textarea' ? 84 : 24)));
     const pdfX = Math.max(crop.x + 4, Math.min(crop.x + crop.width - w - 4, crop.x + spec.x));
     const pdfY = Math.max(
       crop.y + 4,
       Math.min(crop.y + crop.height - h - 4, crop.y + crop.height - spec.y - h),
     );
 
-    if (spec.kind === 'checkbox') {
+    if (spec.kind === 'omr') {
+      const omrColor = hexToRgb01(spec.omrColorHex || '#0f172a');
+      const { bubbles, prefixWidth, size } = computeOmrBubbleLayout(spec);
+
+      // Draw optional question prefix label (e.g. "Q1.") neatly aligned to the bubble row
+      if (prefixWidth > 0 && spec.omrQuestionLabel?.trim()) {
+        const qLabel = spec.omrQuestionLabel.trim();
+        const labelFs = Math.max(8, Math.min(12, size * 0.62));
+        const firstBubble = bubbles[0];
+        const labelPdfY = firstBubble
+          ? crop.y + crop.height - firstBubble.y - size + (size - labelFs * 0.78) / 2
+          : pdfY + (h - labelFs * 0.78) / 2;
+        await drawUnicodeSafeLine(pdfDoc, page, qLabel, {
+          x: Math.max(crop.x + 2, crop.x + spec.x),
+          y: Math.max(crop.y + 2, labelPdfY),
+          maxWidth: Math.max(20, prefixWidth),
+          size: labelFs,
+          font: fontBold,
+          color: omrColor,
+          bold: true,
+        });
+      }
+
+      if (spec.omrMultiSelect) {
+        // Multi-select MCQ: each OMR bubble is an independent circular PDFCheckBox
+        const selectedSet = new Set(spec.omrSelectedOptions || []);
+        for (const b of bubbles) {
+          let cbName = `${uniqueName}_${b.bubbleCode}`;
+          let cbCounter = 2;
+          while (existingNames.has(cbName)) {
+            cbName = `${uniqueName}_${b.bubbleCode}_${cbCounter++}`;
+          }
+          existingNames.add(cbName);
+
+          const cb = form.createCheckBox(cbName);
+          if (spec.required) cb.enableRequired();
+          const bx = Math.max(crop.x + 2, Math.min(crop.x + crop.width - size - 2, crop.x + b.x));
+          const by = Math.max(crop.y + 2, Math.min(crop.y + crop.height - size - 2, crop.y + crop.height - b.y - size));
+          cb.addToPage(page, {
+            x: bx,
+            y: by,
+            width: size,
+            height: size,
+            borderWidth: 0,
+          });
+          cb.acroField.dict.set(
+            PDFName.of('TU'),
+            PDFString.of(`${uniqueName} — Option ${b.option}`),
+          );
+          if (selectedSet.has(b.option) || selectedSet.has(b.bubbleCode)) {
+            cb.check();
+          }
+          const widgets = cb.acroField.getWidgets();
+          const wgt = widgets[widgets.length - 1];
+          if (wgt) {
+            pendingOmrAppearances.push({
+              widget: wgt,
+              fallbackOnName: 'Yes',
+              size,
+              label: b.bubbleCode,
+              color: omrColor,
+            });
+          }
+        }
+      } else {
+        // Standard Single-Choice MCQ: true AcroForm PDFRadioGroup (mutually exclusive OMR bubbles!)
+        const rg = form.createRadioGroup(uniqueName);
+        if (spec.required) rg.enableRequired();
+        const usedOptKeys = new Set<string>();
+        let selectedKeyToApply: string | null = null;
+
+        for (const b of bubbles) {
+          // Ensure clean unique PDF name for each radio option
+          let optKey = b.option.replace(/[^\x21-\x7E]/g, '').replace(/[\s/()[\]<>%#]/g, '_') || b.bubbleCode;
+          if (!optKey) optKey = `Opt_${b.index + 1}`;
+          let kCounter = 2;
+          const baseKey = optKey;
+          while (usedOptKeys.has(optKey)) {
+            optKey = `${baseKey}_${kCounter++}`;
+          }
+          usedOptKeys.add(optKey);
+
+          const bx = Math.max(crop.x + 2, Math.min(crop.x + crop.width - size - 2, crop.x + b.x));
+          const by = Math.max(crop.y + 2, Math.min(crop.y + crop.height - size - 2, crop.y + crop.height - b.y - size));
+          rg.addOptionToPage(optKey, page, {
+            x: bx,
+            y: by,
+            width: size,
+            height: size,
+            borderWidth: 0,
+          });
+
+          if (
+            spec.defaultValue &&
+            (spec.defaultValue === b.option || spec.defaultValue === b.bubbleCode || spec.defaultValue === optKey)
+          ) {
+            selectedKeyToApply = optKey;
+          }
+
+          const widgets = rg.acroField.getWidgets();
+          const wgt = widgets[widgets.length - 1];
+          if (wgt) {
+            pendingOmrAppearances.push({
+              widget: wgt,
+              fallbackOnName: optKey,
+              size,
+              label: b.bubbleCode,
+              color: omrColor,
+            });
+          }
+        }
+
+        rg.acroField.dict.set(
+          PDFName.of('TU'),
+          PDFString.of(`${uniqueName} — Select one OMR answer bubble`),
+        );
+        if (selectedKeyToApply) {
+          try {
+            rg.select(selectedKeyToApply);
+          } catch {
+            // ignore if selection fails
+          }
+        }
+      }
+    } else if (spec.kind === 'checkbox') {
       const cb = form.createCheckBox(uniqueName);
+      if (spec.required) cb.enableRequired();
       cb.addToPage(page, {
         x: pdfX,
         y: pdfY,
@@ -226,25 +1090,74 @@ export async function fillAndCreatePdfForm(
         backgroundColor: rgb(0.97, 0.98, 1),
       });
       if (spec.checked) cb.check();
+      newlyCreatedBasicFields.push(cb);
     } else if (spec.kind === 'dropdown') {
       const dd = form.createDropdown(uniqueName);
+      if (spec.required) dd.enableRequired();
       const opts = (spec.options || ['Option 1', 'Option 2']).map((o) => o.trim()).filter(Boolean);
-      dd.addOptions(opts.length > 0 ? opts : ['Option 1', 'Option 2']);
-      if (spec.defaultValue && opts.includes(spec.defaultValue) && !hasNonWinAnsiChars(spec.defaultValue)) {
+      const safeOpts = opts.length > 0 ? opts : ['Option 1', 'Option 2'];
+      dd.addOptions(safeOpts);
+      if (spec.defaultValue && safeOpts.includes(spec.defaultValue) && !hasNonWinAnsiChars(spec.defaultValue)) {
         dd.select(spec.defaultValue);
       }
+      const ddFmt: AcroFormTextFormatOptions = {
+        fontFamily: spec.fontFamily || 'Helvetica',
+        fontSize: clampAcroFontSize(spec.fontSize ?? 10),
+        textColorHex: spec.textColorHex || '#0f172a',
+        textAlign: spec.textAlign || 'left',
+      };
       dd.addToPage(page, {
         x: pdfX,
         y: pdfY,
         width: w,
         height: h,
         borderWidth: 1,
-        borderColor: rgb(0.25, 0.35, 0.5),
-        backgroundColor: rgb(0.97, 0.98, 1),
+        borderColor: rgb(0.22, 0.36, 0.68),
+        backgroundColor: rgb(0.96, 0.98, 1),
       });
+      dd.acroField.dict.set(
+        PDFName.of('TU'),
+        PDFString.of(`${uniqueName} — Select an option`),
+      );
+      formattedFieldsQueue.push({ field: dd, fmt: ddFmt });
     } else {
       const tf = form.createTextField(uniqueName);
-      const defVal = spec.defaultValue || '';
+      if (spec.required) tf.enableRequired();
+
+      const isDescriptive = spec.kind === 'textarea';
+      if (isDescriptive) {
+        tf.enableMultiline();
+        tf.enableScrolling();
+      }
+
+      const maxWords =
+        isDescriptive && typeof spec.maxWords === 'number' && spec.maxWords > 0
+          ? Math.max(1, Math.min(5000, Math.round(spec.maxWords)))
+          : undefined;
+      const shouldDisablePaste = Boolean(options.disablePaste || spec.disablePaste);
+
+      if (maxWords) {
+        // Generous character cap as fallback in simple browser viewers (~9 chars per word)
+        tf.setMaxLength(Math.min(45000, Math.max(30, maxWords * 9)));
+      }
+
+      applyTextFieldKeystrokeGuards(pdfDoc, tf, {
+        fieldName: uniqueName,
+        kind: spec.kind,
+        placeholder: spec.placeholder,
+        maxWords,
+        disablePaste: shouldDisablePaste,
+      });
+
+      const tfFmt: AcroFormTextFormatOptions = {
+        fontFamily: spec.fontFamily || 'Helvetica',
+        // Always set an explicit font size (default 10pt) — never 0 (auto-giant)!
+        fontSize: clampAcroFontSize(spec.fontSize ?? 10),
+        textColorHex: spec.textColorHex || '#0f172a',
+        textAlign: spec.textAlign || 'left',
+      };
+
+      const defVal = spec.defaultValue || (spec.kind === 'date' && spec.placeholder ? spec.placeholder : '');
       if (defVal && hasNonWinAnsiChars(defVal)) {
         unicodeOverlays.push({
           page,
@@ -253,37 +1166,125 @@ export async function fillAndCreatePdfForm(
           width: w,
           height: h,
           text: defVal,
+          fontSize: tfFmt.fontSize,
+          colorHex: tfFmt.textColorHex,
         });
       } else if (defVal) {
         tf.setText(defVal);
-      } else if (spec.kind === 'signature') {
-        tf.setText('');
       }
+
+      try {
+        tf.setFontSize(tfFmt.fontSize!);
+      } catch {
+        // Applied again after addToPage via applyAcroFieldTextFormat
+      }
+
       tf.addToPage(page, {
         x: pdfX,
         y: pdfY,
         width: w,
         height: h,
         borderWidth: 1,
-        borderColor: spec.kind === 'signature' ? rgb(0.15, 0.35, 0.72) : rgb(0.25, 0.35, 0.5),
-        backgroundColor: spec.kind === 'signature' ? rgb(0.94, 0.97, 1) : rgb(0.98, 0.99, 1),
+        borderColor:
+          spec.kind === 'signature'
+            ? rgb(0.15, 0.35, 0.72)
+            : isDescriptive
+              ? rgb(0.32, 0.28, 0.68)
+              : rgb(0.25, 0.35, 0.5),
+        backgroundColor:
+          spec.kind === 'signature'
+            ? rgb(0.94, 0.97, 1)
+            : isDescriptive
+              ? rgb(0.98, 0.98, 1)
+              : rgb(0.98, 0.99, 1),
       });
+
+      formattedFieldsQueue.push({ field: tf, fmt: tfFmt });
+
       if (spec.kind === 'signature') {
         page.drawText('Sign here:', {
           x: pdfX,
-          y: pdfY + h + 3,
+          y: Math.min(crop.y + crop.height - 9, pdfY + h + 3),
           size: 8,
           font,
           color: rgb(0.25, 0.35, 0.55),
+        });
+      } else if (maxWords) {
+        const limitLabel = `Max ${maxWords} ${maxWords === 1 ? 'word' : 'words'}`;
+        const labelW = font.widthOfTextAtSize(limitLabel, 7.5);
+        page.drawText(limitLabel, {
+          x: Math.max(pdfX, pdfX + w - labelW),
+          y: Math.max(crop.y + 2, pdfY - 9.5),
+          size: 7.5,
+          font,
+          color: rgb(0.35, 0.38, 0.52),
         });
       }
     }
   }
 
-  try {
-    form.updateFieldAppearances(font);
-  } catch {
-    // Continue even if a legacy font lacks an appearance glyph
+  // Update appearances cleanly:
+  // - Only run global updateFieldAppearances when brand-new fields were created, OR update individual widgets
+  //   that lack custom /AP streams (so existing circular OMR bubble /AP streams are 100% preserved when filling!)
+  if ((options.newFields && options.newFields.length > 0) || newlyCreatedBasicFields.length > 0) {
+    try {
+      form.updateFieldAppearances(font);
+    } catch {
+      // Continue even if a legacy font lacks an appearance glyph
+    }
+  } else {
+    // Preserve custom /AP streams (e.g., OMR circles) on existing checkboxes/radios; only generate missing ones
+    for (const f of form.getFields()) {
+      if (f instanceof PDFCheckBox || f instanceof PDFRadioGroup) {
+        const hasAllAp = f.acroField.getWidgets().every((w) => w.dict.has(PDFName.of('AP')));
+        if (!hasAllAp) {
+          try {
+            f.defaultUpdateAppearances();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }
+
+  // Apply explicit custom font family, explicit font size (never giant 0 Tf!), text color, and alignment
+  // AFTER updateFieldAppearances so nothing overwrites the user's chosen text format
+  for (const item of formattedFieldsQueue) {
+    applyAcroFieldTextFormat(item.field, item.fmt, embeddedFonts);
+  }
+
+  // Apply crisp circular Bezier OMR appearance streams AFTER updateFieldAppearances
+  // so every PDF viewer renders true round OMR bubbles (and flatten() bakes them cleanly!)
+  for (const item of pendingOmrAppearances) {
+    try {
+      const onName = item.widget.getOnValue() || PDFName.of(item.fallbackOnName);
+      const offRef = createOmrBubbleAppearanceStream(
+        pdfDoc,
+        item.size,
+        item.label,
+        fontBold,
+        item.color,
+        false,
+      );
+      const onRef = createOmrBubbleAppearanceStream(
+        pdfDoc,
+        item.size,
+        item.label,
+        fontBold,
+        item.color,
+        true,
+      );
+      const nDict = pdfDoc.context.obj({});
+      nDict.set(PDFName.of('Off'), offRef);
+      nDict.set(onName, onRef);
+      const apDict = pdfDoc.context.obj({ N: nDict });
+      item.widget.dict.set(PDFName.of('AP'), apDict);
+      item.widget.dict.set(PDFName.of('BS'), pdfDoc.context.obj({ W: 0 }));
+      item.widget.dict.delete(PDFName.of('MK'));
+    } catch {
+      // Keep default widget appearance if custom stream fails
+    }
   }
 
   const fieldCount = form.getFields().length;
@@ -293,14 +1294,15 @@ export async function fillAndCreatePdfForm(
 
   // Render crisp 4x-DPI Unicode text into any fields containing non-Latin scripts
   for (const ov of unicodeOverlays) {
-    const fontSize = Math.max(8, Math.min(13, ov.height * 0.58));
+    const fontSize = ov.fontSize ? clampAcroFontSize(ov.fontSize) : Math.max(8, Math.min(12, ov.height * 0.52));
+    const color = hexToRgb01(ov.colorHex || '#0f172a');
     await drawUnicodeSafeLine(pdfDoc, ov.page, ov.text, {
       x: ov.x + 4,
-      y: ov.y + (ov.height - fontSize * 0.75) / 2,
+      y: ov.y + Math.max(2, ov.height - fontSize * 1.15),
       maxWidth: Math.max(10, ov.width - 8),
       size: fontSize,
       font,
-      color: { r: 0.08, g: 0.12, b: 0.2 },
+      color,
       align: 'auto',
     });
   }
@@ -309,7 +1311,7 @@ export async function fillAndCreatePdfForm(
     ? await saveAsPdf20(pdfDoc)
     : await pdfDoc.save({ useObjectStreams: true });
 
-  return { bytes: outBytes, fieldCount };
+  return { bytes: outBytes, fieldCount, textEditCount };
 }
 
 // ============================================================================

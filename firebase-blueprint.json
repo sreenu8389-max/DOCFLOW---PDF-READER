@@ -423,6 +423,102 @@
         }
       },
       "required": ["id", "email", "name", "mobile", "region", "method", "reference", "thankYouEmailSent", "createdAt"]
+    },
+    "SiteRating": {
+      "title": "SiteRating",
+      "description": "Public 1-to-5 star community rating and optional short feedback note (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "featureUsed": {
+          "type": "string",
+          "enum": [
+            "Overall",
+            "Viewer & Read Aloud",
+            "Camera Scanner",
+            "Organise & Compress",
+            "PDF Tools",
+            "OCR & Converter",
+            "Offline Apps"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "stars", "name", "comment", "featureUsed", "createdAt"]
+    },
+    "SiteRatingSummary": {
+      "title": "SiteRatingSummary",
+      "description": "Single global aggregate document (site_rating_summary/global) for 1-read 5-star average and distribution bars.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["global"]
+        },
+        "totalRatings": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "totalStars": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500000000
+        },
+        "star1": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "star2": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "star3": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "star4": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "star5": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "totalRatings", "totalStars", "star1", "star2", "star3", "star4", "star5", "updatedAt"]
     }
   },
   "firestore": {
@@ -457,6 +553,14 @@
     "/donations/{donationId}": {
       "schema": { "$ref": "#/entities/DonationSubmission" },
       "description": "Voluntary donation confirmations with donor email (mandatory) and optional name/mobile; strictly admin-only read/list for PII protection."
+    },
+    "/site_ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/SiteRating" },
+      "description": "Public zero-PII 5-star ratings and short feedback comments; immutable after creation, admin-only deletion."
+    },
+    "/site_rating_summary/{summaryId}": {
+      "schema": { "$ref": "#/entities/SiteRatingSummary" },
+      "description": "Single global aggregate counters doc (global) updated strictly by +1 star bucket deltas."
     }
   }
 }

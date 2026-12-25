@@ -30,6 +30,9 @@ export interface RasterImageRect {
   y0: number;
   x1: number;
   y1: number;
+  kind?: 'photo' | 'logo' | 'diagram' | 'signature' | 'stamp' | 'qr_barcode';
+  label?: string;
+  isOverlay?: boolean;
 }
 
 function toHex2(v: number): string {
@@ -564,7 +567,135 @@ export function extractRasterPrimitivesFromCanvas(
           boxH >= 18 &&
           !(boxW > pageWidthPt * 0.85 && boxH > pageHeightPt * 0.8)
         ) {
-          images.push({ x0, y0, x1, y1 });
+          const isTopLogo = y0 < pageHeightPt * 0.22 && boxW < pageWidthPt * 0.45 && boxH < pageHeightPt * 0.16;
+          images.push({
+            x0,
+            y0,
+            x1,
+            y1,
+            kind: isTopLogo ? 'logo' : 'photo',
+            label: isTopLogo ? 'Logo' : 'Image',
+            isOverlay: isTopLogo,
+          });
+        }
+      }
+    }
+  }
+
+  // 4B. Offline Chromatic Stamp & Handwritten Ink Signature Detector:
+  // Detects colored rubber stamps (purple/blue/violet/red/green seals) & colored pen signatures
+  // EVEN WHEN STAMPED DIRECTLY ON TOP OF TABLE GRIDLINES OR BORDERED BOXES!
+  {
+    const sCols = 48;
+    const sRows = 64;
+    const sCellW = w / sCols;
+    const sCellH = h / sRows;
+    const inkGrid = new Uint8Array(sCols * sRows);
+
+    for (let gy = 1; gy < sRows - 1; gy++) {
+      for (let gx = 1; gx < sCols - 1; gx++) {
+        let chromaticInk = 0;
+        let samples = 0;
+        const sx0 = Math.floor(gx * sCellW);
+        const sy0 = Math.floor(gy * sCellH);
+        const stepX = Math.max(1, Math.floor(sCellW / 5));
+        const stepY = Math.max(1, Math.floor(sCellH / 5));
+        for (let py = sy0; py < Math.min(h, sy0 + sCellH); py += stepY) {
+          for (let px = sx0; px < Math.min(w, sx0 + sCellW); px += stepX) {
+            const idx = (py * w + px) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC - minC;
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            // Saturated stamp/signature ink (purple, blue, violet, red, green) — excludes neutral gray/black printed text & gray table shading
+            if (sat >= 26 && lum < 218 && lum > 15) {
+              chromaticInk++;
+            }
+            samples++;
+          }
+        }
+        const ratio = samples > 0 ? chromaticInk / samples : 0;
+        // Require non-uniform ink density (stamps & signatures have paper gaps; ignore flat solid tinted fills >= 0.88)
+        if (ratio >= 0.08 && ratio <= 0.86) {
+          inkGrid[gy * sCols + gx] = 1;
+        }
+      }
+    }
+
+    const sVisited = new Uint8Array(sCols * sRows);
+    for (let gy = 1; gy < sRows - 1; gy++) {
+      for (let gx = 1; gx < sCols - 1; gx++) {
+        const start = gy * sCols + gx;
+        if (!inkGrid[start] || sVisited[start]) continue;
+        let minX = gx;
+        let maxX = gx;
+        let minY = gy;
+        let maxY = gy;
+        let count = 0;
+        const q = [start];
+        sVisited[start] = 1;
+        while (q.length > 0) {
+          const cur = q.pop()!;
+          const cx = cur % sCols;
+          const cy = Math.floor(cur / sCols);
+          count++;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+          // 8-connected (plus 1-cell bridge) so circular rings & pen strokes stay unified
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = cx + dx;
+              const ny = cy + dy;
+              if (nx < 1 || nx >= sCols - 1 || ny < 1 || ny >= sRows - 1) continue;
+              const ni = ny * sCols + nx;
+              if (inkGrid[ni] && !sVisited[ni]) {
+                sVisited[ni] = 1;
+                q.push(ni);
+              }
+            }
+          }
+        }
+        const padX = pageWidthPt * 0.008;
+        const padY = pageHeightPt * 0.006;
+        const x0 = Math.max(0, (minX / sCols) * pageWidthPt - padX);
+        const y0 = Math.max(0, (minY / sRows) * pageHeightPt - padY);
+        const x1 = Math.min(pageWidthPt, ((maxX + 1) / sCols) * pageWidthPt + padX);
+        const y1 = Math.min(pageHeightPt, ((maxY + 1) / sRows) * pageHeightPt + padY);
+        const boxW = x1 - x0;
+        const boxH = y1 - y0;
+        if (
+          count >= 5 &&
+          boxW >= 26 &&
+          boxH >= 18 &&
+          boxW <= pageWidthPt * 0.48 &&
+          boxH <= pageHeightPt * 0.35
+        ) {
+          const aspect = boxW / Math.max(1, boxH);
+          const isStamp = aspect >= 0.55 && aspect <= 1.85 && boxW >= 36 && boxH >= 32;
+          const dup = images.some((ex) => {
+            const ox = Math.max(0, Math.min(ex.x1, x1) - Math.max(ex.x0, x0));
+            const oy = Math.max(0, Math.min(ex.y1, y1) - Math.max(ex.y0, y0));
+            const inter = ox * oy;
+            const minArea = Math.min((ex.x1 - ex.x0) * (ex.y1 - ex.y0), boxW * boxH);
+            return minArea > 0 && inter / minArea > 0.35;
+          });
+          if (!dup) {
+            images.push({
+              x0,
+              y0,
+              x1,
+              y1,
+              kind: isStamp ? 'stamp' : 'signature',
+              label: isStamp ? 'Stamp / Seal' : 'Signature',
+              isOverlay: true,
+            });
+          }
         }
       }
     }
@@ -580,7 +711,7 @@ export function extractRasterPrimitivesFromCanvas(
     hLines,
     vLines,
     fillRects,
-    images: images.slice(0, 6),
+    images: images.slice(0, 10),
     verticalGutterPcts,
   };
 }

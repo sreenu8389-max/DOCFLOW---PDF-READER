@@ -1504,13 +1504,19 @@ export async function extractPageImageRegions(
     const opsAny = OPS as Record<string, number>;
     const stack: number[][] = [];
     let ctm: number[] = [1, 0, 0, 1, 0, 0];
+    const mcStack: string[] = [];
     const found: DetectedImageRegion[] = [];
 
     for (let i = 0; i < opList.fnArray.length; i++) {
       const fn = opList.fnArray[i];
       const args = opList.argsArray[i];
 
-      if (fn === OPS.save) {
+      if (fn === opsAny.beginMarkedContent || fn === opsAny.beginMarkedContentProps) {
+        const tag = Array.isArray(args) && typeof args[0] === 'string' ? args[0] : '';
+        mcStack.push(tag);
+      } else if (fn === opsAny.endMarkedContent) {
+        mcStack.pop();
+      } else if (fn === OPS.save) {
         stack.push([...ctm]);
       } else if (fn === OPS.restore) {
         ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
@@ -1531,6 +1537,10 @@ export async function extractPageImageRegions(
         fn === opsAny.paintInlineImageXObjectGroup ||
         fn === opsAny.paintJpegXObject
       ) {
+        // Never treat Smart-Scan Unicode glyph renders as editable photos
+        if (mcStack.includes('DocFlowTextGlyph')) continue;
+        const isTaggedSignature = mcStack.includes('DocFlowSignature');
+
         // Project the unit image square (0,0)-(1,1) into viewport pixel space
         const fullM = pdfjsLib.Util.transform(vp1.transform, ctm);
         const corners: Array<[number, number]> = [
@@ -1576,7 +1586,7 @@ export async function extractPageImageRegions(
           width,
           height,
           bgHex: '#FFFFFF',
-          kind: 'image',
+          kind: isTaggedSignature ? 'signature' : 'image',
         });
       }
     }

@@ -28,6 +28,7 @@ import {
   samplePageBackgroundHex,
 } from './rasterLayoutDetector';
 import { detectEditableRegionsWithGoogleAccount } from './userAiScanner';
+import { analyzeScannedPageWithAi } from './smartScanPdf';
 
 // ============================================================================
 // 1. STYLED OOXML (.XLSX) WORKBOOK GENERATOR (PURE JSZIP, FULL FORMATTING)
@@ -85,6 +86,12 @@ export interface ExcelEmbeddedImage {
   fromRow: number;
   toCol: number;
   toRow: number;
+  anchorMode?: 'twoCell' | 'oneCell';
+  colOffEmu?: number;
+  rowOffEmu?: number;
+  widthEmu?: number;
+  heightEmu?: number;
+  name?: string;
 }
 
 export interface ExcelSheetModel {
@@ -573,16 +580,35 @@ export async function buildStyledXlsxBytes(sheets: ExcelSheetModel[]): Promise<U
         drawingRels.push(
           `<Relationship Id="${imgRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaFile}"/>`,
         );
-        anchors.push(
-          `<xdr:twoCellAnchor editAs="oneCell">` +
-            `<xdr:from><xdr:col>${img.fromCol}</xdr:col><xdr:colOff>38100</xdr:colOff><xdr:row>${img.fromRow}</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:from>` +
-            `<xdr:to><xdr:col>${Math.max(img.fromCol + 1, img.toCol)}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${Math.max(img.fromRow + 1, img.toRow)}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>` +
-            `<xdr:pic>` +
-            `<xdr:nvPicPr><xdr:cNvPr id="${idx + 2}" name="Picture ${idx + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
-            `<xdr:blipFill><a:blip r:embed="${imgRelId}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-            `<xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>` +
-            `</xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`,
-        );
+        const picName = escapeXml(img.name || `Picture ${idx + 1}`);
+        const picXml =
+          `<xdr:pic>` +
+          `<xdr:nvPicPr><xdr:cNvPr id="${idx + 2}" name="${picName}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+          `<xdr:blipFill><a:blip r:embed="${imgRelId}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
+          `<xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>` +
+          `</xdr:pic>`;
+        if (img.anchorMode === 'oneCell' && img.widthEmu && img.heightEmu) {
+          const colOff = Math.max(0, Math.round(img.colOffEmu ?? 0));
+          const rowOff = Math.max(0, Math.round(img.rowOffEmu ?? 0));
+          const cx = Math.max(95250, Math.round(img.widthEmu));
+          const cy = Math.max(95250, Math.round(img.heightEmu));
+          anchors.push(
+            `<xdr:oneCellAnchor>` +
+              `<xdr:from><xdr:col>${Math.max(0, img.fromCol)}</xdr:col><xdr:colOff>${colOff}</xdr:colOff><xdr:row>${Math.max(0, img.fromRow)}</xdr:row><xdr:rowOff>${rowOff}</xdr:rowOff></xdr:from>` +
+              `<xdr:ext cx="${cx}" cy="${cy}"/>` +
+              picXml +
+              `<xdr:clientData/>` +
+              `</xdr:oneCellAnchor>`,
+          );
+        } else {
+          anchors.push(
+            `<xdr:twoCellAnchor editAs="oneCell">` +
+              `<xdr:from><xdr:col>${Math.max(0, img.fromCol)}</xdr:col><xdr:colOff>38100</xdr:colOff><xdr:row>${Math.max(0, img.fromRow)}</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:from>` +
+              `<xdr:to><xdr:col>${Math.max(img.fromCol + 1, img.toCol)}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${Math.max(img.fromRow + 1, img.toRow)}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>` +
+              picXml +
+              `<xdr:clientData/></xdr:twoCellAnchor>`,
+          );
+        }
       });
 
       zip.file(
@@ -741,11 +767,22 @@ export interface FillRect {
   color: string;
 }
 
+export type OfficeImageKind =
+  | 'photo'
+  | 'logo'
+  | 'diagram'
+  | 'signature'
+  | 'stamp'
+  | 'qr_barcode';
+
 export interface VectorImageRect {
   x0: number;
   y0: number;
   x1: number;
   y1: number;
+  kind?: OfficeImageKind;
+  label?: string;
+  isOverlay?: boolean;
 }
 
 export interface PdfTextAtom {
@@ -1256,6 +1293,7 @@ export async function extractPagePrimitives(
       textLeading: 0,
     };
     const stack: GState[] = [];
+    const markedStack: string[] = [];
     let tm: Mat6 = [1, 0, 0, 1, 0, 0];
     let tlm: Mat6 = [1, 0, 0, 1, 0, 0];
     let pendingClip = false;
@@ -1410,7 +1448,17 @@ export async function extractPagePrimitives(
           color: state.fillColor,
           text: extractGlyphTextFromShowTextArgs(args),
         });
+      } else if (fn === OPS.beginMarkedContent || fn === OPS.beginMarkedContentProps) {
+        const rawTag = Array.isArray(args) ? String(args[0] || '') : '';
+        markedStack.push(rawTag.replace(/^\//, ''));
+      } else if (fn === OPS.endMarkedContent) {
+        markedStack.pop();
       } else if (imageOps.has(fn)) {
+        // Skip synthetic HarfBuzz text glyph renders embedded by Smart Scan PDF (their text is already extracted!)
+        if (markedStack.includes('DocFlowTextGlyph')) {
+          continue;
+        }
+        const isTaggedSignature = markedStack.includes('DocFlowSignature');
         const total = mulMat(vpMat, state.ctm);
         const corners = [
           applyMat(total, 0, 0),
@@ -1446,7 +1494,15 @@ export async function extractPagePrimitives(
               Math.abs(ex.y1 - y1) <= 2,
           );
           if (!dup) {
-            rawImageStrips.push({ x0, y0, x1, y1 });
+            rawImageStrips.push({
+              x0,
+              y0,
+              x1,
+              y1,
+              kind: isTaggedSignature ? 'signature' : undefined,
+              label: isTaggedSignature ? 'Signature / Stamp' : undefined,
+              isOverlay: isTaggedSignature ? true : undefined,
+            });
           }
         }
       } else if (fn === OPS.constructPath && Array.isArray(args) && args.length >= 2) {
@@ -1818,59 +1874,488 @@ export async function extractPagePrimitives(
       vLines.length = 0;
       fillRects = [];
     } else {
-      // Scanned text/table page: detect visual borders & fills first so OCR respects cell boundaries
+      // Scanned text/table page: detect pixel-exact visual borders, boxes & fills first
       precomputedRaster = extractRasterPrimitivesFromCanvas(fallbackCanvas, vp.width, vp.height);
-      if (ocrOptions?.googleAccessToken) {
+
+      // High-end Gemini Vision intelligence when online: cleanly separates structured tables,
+      // bordered boxes, headers, AND floating overlay stamps/signatures/logos (even when stamped
+      // ON TOP of tables!). Run BEFORE Google Drive OCR / Tesseract even for signed-in Google users!
+      let usedGeminiSmartScan = false;
+      let synthesizedStructuredGeometry = false;
+      if (ocrOptions?.preferOnlineAi) {
         try {
-          const googleRes = await detectEditableRegionsWithGoogleAccount(
-            ocrOptions.googleAccessToken,
-            fallbackCanvas,
-            pageNumber,
-            vp.height,
+          const scanDataUrl = fallbackCanvas.toDataURL('image/jpeg', 0.92);
+          const aiRes = await analyzeScannedPageWithAi(scanDataUrl, {
             ocrLang,
-            ocrOptions.title || 'Document',
-            precomputedRaster.verticalGutterPcts,
-          );
-          ocrRegionsForRaster = googleRes.regions;
-        } catch {
-          ocrRegionsForRaster = [];
-        }
-      }
-      if (ocrRegionsForRaster.length === 0) {
-        const ocrRes = await ocrCanvasToRegions(fallbackCanvas, pageNumber, vp.height, ocrLang, {
-          preferOnlineAi: Boolean(ocrOptions?.preferOnlineAi),
-          title: ocrOptions?.title,
-          extraGutters: precomputedRaster.verticalGutterPcts,
-        });
-        ocrRegionsForRaster = ocrRes.regions;
-      }
-      if (ocrRegionsForRaster.length > 0) {
-        for (const r of ocrRegionsForRaster) {
-          const cleanText = stripCorruptPuaChars(normalizeIndicText(r.text));
-          if (!cleanText) continue;
-          const regionBg = normHex6(r.bgHex, '');
-          texts.push({
-            text: cleanText,
-            x0: r.x * vp.width,
-            y0: r.y * vp.height,
-            x1: (r.x + r.width) * vp.width,
-            y1: (r.y + r.height) * vp.height,
-            fontSizePt: r.fontSizePt,
-            fontFamily: r.fontFamily,
-            bold: Boolean(r.bold),
-            italic: Boolean(r.italic),
-            underline: Boolean(r.underline),
-            colorHex: normHex6(r.colorHex, '000000'),
-            bgColor: regionBg && !isNearWhite(regionBg) ? regionBg : undefined,
+            isOnline: true,
+            title: ocrOptions?.title || `Page ${pageNumber}`,
           });
+          const hasAiContent =
+            aiRes.engine === 'gemini-vision' &&
+            (aiRes.tables.length > 0 ||
+              aiRes.boxes.length > 0 ||
+              aiRes.textBlocks.length > 0 ||
+              aiRes.imageRegions.length > 0);
+          if (hasAiContent) {
+            usedGeminiSmartScan = true;
+
+            const structuredRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+            const overlayGraphicRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+
+            // 1. Record every AI-detected logo, stamp, signature, photo & diagram with overlay metadata
+            for (const im of aiRes.imageRegions) {
+              if (im.enabled === false) continue;
+              const ix0 = (im.xPct / 100) * vp.width;
+              const iy0 = (im.yPct / 100) * vp.height;
+              const ix1 = ((im.xPct + im.widthPct) / 100) * vp.width;
+              const iy1 = ((im.yPct + im.heightPct) / 100) * vp.height;
+              if (ix1 - ix0 < 12 || iy1 - iy0 < 10) continue;
+              const isOverlay =
+                im.kind === 'stamp' || im.kind === 'signature' || im.kind === 'logo';
+              images.push({
+                x0: ix0,
+                y0: iy0,
+                x1: ix1,
+                y1: iy1,
+                kind: im.kind,
+                label: im.label,
+                isOverlay,
+              });
+              if (isOverlay) {
+                overlayGraphicRects.push({ x0: ix0, y0: iy0, x1: ix1, y1: iy1 });
+              }
+            }
+
+            // 2. Synthesize pixel-straight vector grid tables from Gemini Vision structured tables[]
+            for (const tbl of aiRes.tables) {
+              if (!tbl.rows || tbl.rows.length === 0) continue;
+              const numCols = Math.max(2, tbl.colWidthPcts.length);
+              const numRows = tbl.rows.length;
+              const tx0 = (tbl.xPct / 100) * vp.width;
+              const ty0 = (tbl.yPct / 100) * vp.height;
+              const tw = Math.max(120, (tbl.widthPct / 100) * vp.width);
+              const th = Math.max(28, (tbl.heightPct / 100) * vp.height);
+              const tx1 = Math.min(vp.width - 4, tx0 + tw);
+              const ty1 = Math.min(vp.height - 4, ty0 + th);
+              structuredRects.push({ x0: tx0, y0: ty0, x1: tx1, y1: ty1 });
+
+              const colXs: number[] = [tx0];
+              let accW = 0;
+              for (let c = 0; c < numCols; c++) {
+                accW += tbl.colWidthPcts[c];
+                colXs.push(tx0 + (accW / 100) * (tx1 - tx0));
+              }
+              colXs[colXs.length - 1] = tx1;
+
+              // Compute proportional row heights based on explicit & wrapped line counts
+              const rowWeights = tbl.rows.map((row) => {
+                let maxLines = 1;
+                for (let c = 0; c < numCols; c++) {
+                  const colW = Math.max(20, colXs[c + 1] - colXs[c] - 6);
+                  const raw = (row.cells[c] || '').trim();
+                  if (!raw) continue;
+                  const explicitLines = raw.split(/\r?\n/);
+                  let lineCount = 0;
+                  const avgCharPt = row.isHeader ? 4.8 : 4.4;
+                  const charsPerLine = Math.max(6, Math.floor(colW / avgCharPt));
+                  for (const el of explicitLines) {
+                    lineCount += Math.max(1, Math.ceil(el.trim().length / charsPerLine));
+                  }
+                  if (lineCount > maxLines) maxLines = lineCount;
+                }
+                const isAllEmpty = row.cells.every((s) => !s.trim());
+                if (isAllEmpty) return 1.1;
+                return row.isHeader ? Math.max(1.5, maxLines * 1.15) : Math.max(1.15, maxLines);
+              });
+              const totalWeight = rowWeights.reduce((a, b) => a + b, 0) || 1;
+              const rowYs: number[] = [ty0];
+              let accH = 0;
+              for (let r = 0; r < numRows; r++) {
+                accH += (rowWeights[r] / totalWeight) * (ty1 - ty0);
+                rowYs.push(ty0 + accH);
+              }
+              rowYs[rowYs.length - 1] = ty1;
+
+              const borderCol = normHex6(tbl.borderColorHex, 'B8B8B8');
+              const headerBg = normHex6(tbl.headerBgHex, 'D9D9D9');
+
+              for (let r = 0; r <= numRows; r++) {
+                hLines.push({
+                  x0: colXs[0],
+                  x1: colXs[numCols],
+                  y: rowYs[r],
+                  color: borderCol,
+                  lineWidth: 0.65,
+                });
+              }
+              for (let c = 0; c <= numCols; c++) {
+                vLines.push({
+                  x: colXs[c],
+                  y0: rowYs[0],
+                  y1: rowYs[numRows],
+                  color: borderCol,
+                  lineWidth: 0.65,
+                });
+              }
+
+              for (let r = 0; r < numRows; r++) {
+                const row = tbl.rows[r];
+                const ry0 = rowYs[r];
+                const ry1 = rowYs[r + 1];
+                const rh = Math.max(10, ry1 - ry0);
+                const rowBg = row.bgHex
+                  ? normHex6(row.bgHex, '')
+                  : row.isHeader
+                    ? headerBg
+                    : '';
+                if (rowBg && !isNearWhite(rowBg)) {
+                  fillRects.push({
+                    x0: colXs[0],
+                    y0: ry0,
+                    x1: colXs[numCols],
+                    y1: ry1,
+                    color: rowBg,
+                  });
+                }
+
+                const cellFontPt = row.isHeader ? 8.5 : 8.0;
+                for (let c = 0; c < numCols; c++) {
+                  const rawCell = stripCorruptPuaChars(normalizeIndicText(row.cells[c] || '')).trim();
+                  if (!rawCell) continue;
+                  const cx0 = colXs[c];
+                  const cx1 = colXs[c + 1];
+                  const cw = Math.max(14, cx1 - cx0);
+                  const align = row.isHeader ? 'center' : tbl.colAligns[c] || 'left';
+                  const lines = rawCell
+                    .split(/\r?\n/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  const nLines = Math.max(1, lines.length);
+                  const padY = Math.min(2.5, rh * 0.12);
+                  const lineStep = Math.max(6, (rh - padY * 2) / nLines);
+
+                  lines.forEach((ln, li) => {
+                    const ly0 = ry0 + padY + li * lineStep;
+                    const ly1 = Math.min(ry1 - 1, ly0 + Math.min(lineStep, cellFontPt * 1.15));
+                    // Position horizontally inside [cx0, cx1] so assembleLinesFromAtoms preserves align!
+                    const maxVisualW = cw * 0.72;
+                    const estW = Math.max(4, Math.min(maxVisualW, ln.length * cellFontPt * 0.48));
+                    let ax0 = cx0 + 2.5;
+                    let ax1 = Math.min(cx1 - 2, ax0 + estW);
+                    if (align === 'right') {
+                      ax1 = cx1 - 2.5;
+                      ax0 = Math.max(cx0 + 2.5, ax1 - estW);
+                    } else if (align === 'center') {
+                      const mid = (cx0 + cx1) / 2;
+                      ax0 = Math.max(cx0 + 2, mid - estW / 2);
+                      ax1 = Math.min(cx1 - 2, mid + estW / 2);
+                    }
+                    texts.push({
+                      text: ln,
+                      x0: ax0,
+                      y0: ly0,
+                      x1: ax1,
+                      y1: ly1,
+                      fontSizePt: cellFontPt,
+                      fontFamily: 'Helvetica',
+                      bold: Boolean(row.isHeader),
+                      italic: false,
+                      underline: false,
+                      colorHex: '111827',
+                      bgColor: rowBg && !isNearWhite(rowBg) ? rowBg : undefined,
+                    });
+                  });
+                }
+              }
+              synthesizedStructuredGeometry = true;
+            }
+
+            // 3. Synthesize crisp 4-sided bordered single boxes (e.g. Account Info / Statement From boxes)
+            for (const bx of aiRes.boxes) {
+              if (!bx.lines || bx.lines.length === 0) continue;
+              const bx0 = (bx.xPct / 100) * vp.width;
+              let by0 = (bx.yPct / 100) * vp.height;
+              const bw = Math.max(48, (bx.widthPct / 100) * vp.width);
+              const bh = Math.max(14, (bx.heightPct / 100) * vp.height);
+              const bx1 = Math.min(vp.width - 4, bx0 + bw);
+              let by1 = Math.min(vp.height - 4, by0 + bh);
+
+              // Maintain >= 6.5pt separation from any already-synthesized table/box so
+              // detectVectorTablesOnPage (tol=4pt) never accidentally fuses adjacent boxes into a table!
+              for (const sr of structuredRects) {
+                const horizOverlap = Math.min(bx1, sr.x1) - Math.max(bx0, sr.x0) > -6;
+                if (!horizOverlap) continue;
+                if (by1 <= sr.y0 + 5 && sr.y0 - by1 < 6.5) {
+                  by1 = Math.max(by0 + 14, sr.y0 - 6.5);
+                  if (sr.y0 - by1 < 6.5) {
+                    const shift = 6.5 - (sr.y0 - by1);
+                    by0 = Math.max(4, by0 - shift);
+                    by1 = Math.max(by0 + 14, by1 - shift);
+                  }
+                } else if (by0 >= sr.y1 - 5 && by0 - sr.y1 < 6.5) {
+                  by0 = Math.min(by1 - 14, sr.y1 + 6.5);
+                }
+              }
+              structuredRects.push({ x0: bx0, y0: by0, x1: bx1, y1: by1 });
+
+              const borderCol = normHex6(bx.borderColorHex, '333333');
+              hLines.push(
+                { x0: bx0, x1: bx1, y: by0, color: borderCol, lineWidth: 0.85 },
+                { x0: bx0, x1: bx1, y: by1, color: borderCol, lineWidth: 0.85 },
+              );
+              vLines.push(
+                { x: bx0, y0: by0, y1: by1, color: borderCol, lineWidth: 0.85 },
+                { x: bx1, y0: by0, y1: by1, color: borderCol, lineWidth: 0.85 },
+              );
+
+              const boxBg = bx.bgHex ? normHex6(bx.bgHex, '') : '';
+              if (boxBg && !isNearWhite(boxBg)) {
+                fillRects.push({ x0: bx0, y0: by0, x1: bx1, y1: by1, color: boxBg });
+              }
+
+              const effBh = Math.max(14, by1 - by0);
+              const nLines = bx.lines.length;
+              const padY = Math.min(3.5, effBh * 0.08);
+              const rowH = Math.max(8, (effBh - padY * 2) / Math.max(1, nLines));
+              const hasValues = bx.lines.some((l) => Boolean(l.value && l.value.trim()));
+              const maxLabelLen = Math.max(...bx.lines.map((l) => l.label.trim().length), 6);
+              const splitX = hasValues
+                ? bx0 + Math.min((bx1 - bx0) * 0.44, Math.max(56, maxLabelLen * 5.0 + 10))
+                : bx1 - 4;
+              const boxFontPt = nLines >= 6 ? 8.5 : 9.0;
+
+              bx.lines.forEach((ln, li) => {
+                const ly0 = by0 + padY + li * rowH;
+                const ly1 = Math.min(by1 - 1.5, ly0 + Math.min(rowH, boxFontPt * 1.18));
+                const cleanLabel = stripCorruptPuaChars(normalizeIndicText(ln.label || '')).trim();
+                const cleanVal = stripCorruptPuaChars(normalizeIndicText(ln.value || '')).trim();
+                if (cleanLabel) {
+                  const lblW = Math.min(splitX - bx0 - 8, Math.max(10, cleanLabel.length * boxFontPt * 0.5));
+                  texts.push({
+                    text: cleanLabel,
+                    x0: bx0 + 5,
+                    y0: ly0,
+                    x1: bx0 + 5 + lblW,
+                    y1: ly1,
+                    fontSizePt: boxFontPt,
+                    fontFamily: 'Helvetica',
+                    bold: Boolean(ln.bold),
+                    italic: false,
+                    underline: false,
+                    colorHex: '111827',
+                    bgColor: boxBg && !isNearWhite(boxBg) ? boxBg : undefined,
+                  });
+                }
+                if (cleanVal) {
+                  const valW = Math.min(bx1 - splitX - 6, Math.max(10, cleanVal.length * boxFontPt * 0.5));
+                  texts.push({
+                    text: cleanVal,
+                    x0: splitX,
+                    y0: ly0,
+                    x1: Math.min(bx1 - 4, splitX + valW),
+                    y1: ly1,
+                    fontSizePt: boxFontPt,
+                    fontFamily: 'Helvetica',
+                    bold: Boolean(ln.bold),
+                    italic: false,
+                    underline: false,
+                    colorHex: '111827',
+                    bgColor: boxBg && !isNearWhite(boxBg) ? boxBg : undefined,
+                  });
+                }
+              });
+              synthesizedStructuredGeometry = true;
+            }
+
+            // 4. Emit freeform textBlocks strictly OUTSIDE synthesized tables, boxes, logos & stamps
+            for (const tb of aiRes.textBlocks) {
+              const rawClean = stripCorruptPuaChars(normalizeIndicText(tb.text)).trim();
+              if (!rawClean) continue;
+              const bx0 = (tb.xPct / 100) * vp.width;
+              const by0 = (tb.yPct / 100) * vp.height;
+              const bx1 = ((tb.xPct + tb.widthPct) / 100) * vp.width;
+              const by1 = ((tb.yPct + tb.heightPct) / 100) * vp.height;
+              const cx = (bx0 + bx1) / 2;
+              const cy = (by0 + by1) / 2;
+
+              // Skip duplicate text already placed inside synthesized tables or bordered boxes
+              const insideStructured = structuredRects.some(
+                (sr) => cx >= sr.x0 - 2 && cx <= sr.x1 + 2 && cy >= sr.y0 - 2 && cy <= sr.y1 + 2,
+              );
+              if (insideStructured) continue;
+
+              // Skip text sitting directly inside a logo/stamp/signature graphic (e.g. "SBI" logo wordmark)
+              const insideOverlayGraphic = overlayGraphicRects.some(
+                (gr) =>
+                  cx >= gr.x0 - 2 &&
+                  cx <= gr.x1 + 2 &&
+                  cy >= gr.y0 - 2 &&
+                  cy <= gr.y1 + 2 &&
+                  rawClean.length <= 28,
+              );
+              if (insideOverlayGraphic) continue;
+
+              const regionBg = normHex6(tb.bgColorHex, '');
+              const lines = rawClean
+                .split(/\r?\n/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              const nLines = Math.max(1, lines.length);
+              const totalH = Math.max(tb.fontSizePt || 9, by1 - by0);
+              const stepH = totalH / nLines;
+
+              lines.forEach((ln, li) => {
+                const ly0 = by0 + li * stepH;
+                const ly1 = Math.min(by1, ly0 + Math.min(stepH, (tb.fontSizePt || 10) * 1.25));
+                texts.push({
+                  text: ln,
+                  x0: bx0,
+                  y0: ly0,
+                  x1: bx1,
+                  y1: Math.max(ly0 + 6, ly1),
+                  fontSizePt: tb.fontSizePt || 9.5,
+                  fontFamily: 'Helvetica',
+                  bold: Boolean(tb.bold),
+                  italic: Boolean(tb.italic),
+                  underline: Boolean(tb.underline),
+                  colorHex: normHex6(tb.colorHex, '000000'),
+                  bgColor: regionBg && !isNearWhite(regionBg) ? regionBg : undefined,
+                });
+              });
+
+              ocrRegionsForRaster.push({
+                id: tb.id,
+                pageNumber,
+                text: rawClean,
+                x: tb.xPct / 100,
+                y: tb.yPct / 100,
+                width: tb.widthPct / 100,
+                height: tb.heightPct / 100,
+                baselineY: (tb.yPct + tb.heightPct) / 100,
+                maxWidth: 0.96,
+                fontSizePt: tb.fontSizePt || 9.5,
+                colorHex: tb.colorHex || '#111827',
+                bgHex: tb.bgColorHex || '#FFFFFF',
+                fontFamily: 'Helvetica',
+                bold: Boolean(tb.bold),
+                italic: Boolean(tb.italic),
+                underline: Boolean(tb.underline),
+              });
+            }
+
+            // 5. Add standalone AI divider rules that don't overlap synthesized tables/boxes
+            for (const rl of aiRes.rules) {
+              const rx1 = (rl.x1Pct / 100) * vp.width;
+              const ry1 = (rl.y1Pct / 100) * vp.height;
+              const rx2 = (rl.x2Pct / 100) * vp.width;
+              const ry2 = (rl.y2Pct / 100) * vp.height;
+              const rmx = (rx1 + rx2) / 2;
+              const rmy = (ry1 + ry2) / 2;
+              const inStruct = structuredRects.some(
+                (sr) => rmx >= sr.x0 - 3 && rmx <= sr.x1 + 3 && rmy >= sr.y0 - 3 && rmy <= sr.y1 + 3,
+              );
+              if (inStruct) continue;
+              const col = normHex6(rl.colorHex, '333333');
+              const lw = Math.max(0.5, rl.thicknessPt || 0.75);
+              if (Math.abs(ry2 - ry1) <= 4 && Math.abs(rx2 - rx1) >= 16) {
+                hLines.push({
+                  x0: Math.min(rx1, rx2),
+                  x1: Math.max(rx1, rx2),
+                  y: (ry1 + ry2) / 2,
+                  color: col,
+                  lineWidth: lw,
+                });
+              } else if (Math.abs(rx2 - rx1) <= 4 && Math.abs(ry2 - ry1) >= 16) {
+                vLines.push({
+                  x: (rx1 + rx2) / 2,
+                  y0: Math.min(ry1, ry2),
+                  y1: Math.max(ry1, ry2),
+                  color: col,
+                  lineWidth: lw,
+                });
+              }
+            }
+
+            // If Gemini did NOT synthesize tables/boxes (e.g. a plain letter/poster), re-run raster
+            // pass with text masks so any faint boxes/stamps are still picked up.
+            if (!synthesizedStructuredGeometry) {
+              precomputedRaster = extractRasterPrimitivesFromCanvas(
+                fallbackCanvas,
+                vp.width,
+                vp.height,
+                ocrRegionsForRaster,
+              );
+            } else {
+              // Keep ONLY chromatic overlay stamps/signatures from precomputedRaster (discard noisy/crooked scan grid lines!)
+              precomputedRaster = {
+                hLines: [],
+                vLines: [],
+                fillRects: [],
+                verticalGutterPcts: [],
+                images: precomputedRaster.images.filter(
+                  (im) => im.isOverlay && (im.kind === 'stamp' || im.kind === 'signature'),
+                ),
+              };
+            }
+          }
+        } catch {
+          usedGeminiSmartScan = false;
         }
-        // Re-run raster pass with OCR text masks so non-text scanned logos/figures & tinted boxes are captured
-        precomputedRaster = extractRasterPrimitivesFromCanvas(
-          fallbackCanvas,
-          vp.width,
-          vp.height,
-          ocrRegionsForRaster,
-        );
+      }
+
+      if (!usedGeminiSmartScan) {
+        if (ocrOptions?.googleAccessToken) {
+          try {
+            const googleRes = await detectEditableRegionsWithGoogleAccount(
+              ocrOptions.googleAccessToken,
+              fallbackCanvas,
+              pageNumber,
+              vp.height,
+              ocrLang,
+              ocrOptions.title || 'Document',
+              precomputedRaster.verticalGutterPcts,
+            );
+            ocrRegionsForRaster = googleRes.regions;
+          } catch {
+            ocrRegionsForRaster = [];
+          }
+        }
+        if (ocrRegionsForRaster.length === 0) {
+          const ocrRes = await ocrCanvasToRegions(fallbackCanvas, pageNumber, vp.height, ocrLang, {
+            preferOnlineAi: Boolean(ocrOptions?.preferOnlineAi),
+            title: ocrOptions?.title,
+            extraGutters: precomputedRaster.verticalGutterPcts,
+          });
+          ocrRegionsForRaster = ocrRes.regions;
+        }
+        if (ocrRegionsForRaster.length > 0) {
+          for (const r of ocrRegionsForRaster) {
+            const cleanText = stripCorruptPuaChars(normalizeIndicText(r.text));
+            if (!cleanText) continue;
+            const regionBg = normHex6(r.bgHex, '');
+            texts.push({
+              text: cleanText,
+              x0: r.x * vp.width,
+              y0: r.y * vp.height,
+              x1: (r.x + r.width) * vp.width,
+              y1: (r.y + r.height) * vp.height,
+              fontSizePt: r.fontSizePt,
+              fontFamily: r.fontFamily,
+              bold: Boolean(r.bold),
+              italic: Boolean(r.italic),
+              underline: Boolean(r.underline),
+              colorHex: normHex6(r.colorHex, '000000'),
+              bgColor: regionBg && !isNearWhite(regionBg) ? regionBg : undefined,
+            });
+          }
+          // Re-run raster pass with OCR text masks so non-text scanned logos/stamps/figures & tinted boxes are captured
+          precomputedRaster = extractRasterPrimitivesFromCanvas(
+            fallbackCanvas,
+            vp.width,
+            vp.height,
+            ocrRegionsForRaster,
+          );
+        }
       }
     }
   } else if (isLegacyPrintPress) {
@@ -2130,7 +2615,20 @@ export async function extractPagePrimitives(
     if (hLines.length < 2) hLines.push(...precomputedRaster.hLines);
     if (vLines.length < 2) vLines.push(...precomputedRaster.vLines);
     if (fillRects.length === 0) fillRects.push(...precomputedRaster.fillRects);
-    if (images.length === 0) images.push(...precomputedRaster.images);
+    // Merge any non-overlapping raster-detected stamps/logos/images (e.g. Chromatic Stamp Detector)
+    for (const rImg of precomputedRaster.images) {
+      const rArea = Math.max(1, (rImg.x1 - rImg.x0) * (rImg.y1 - rImg.y0));
+      const overlapsExisting = images.some((ex) => {
+        const ox = Math.max(0, Math.min(ex.x1, rImg.x1) - Math.max(ex.x0, rImg.x0));
+        const oy = Math.max(0, Math.min(ex.y1, rImg.y1) - Math.max(ex.y0, rImg.y0));
+        const inter = ox * oy;
+        const exArea = Math.max(1, (ex.x1 - ex.x0) * (ex.y1 - ex.y0));
+        return inter / Math.min(rArea, exArea) > 0.25;
+      });
+      if (!overlapsExisting) {
+        images.push(rImg);
+      }
+    }
 
     // Also update text underline detection against raster horizontal rules if not yet underlined
     for (const t of texts) {
@@ -2798,6 +3296,9 @@ interface StitchedTable {
     heightPt: number;
     cells: DetectedGridCell[];
     isHeader: boolean;
+    sourcePageIdx: number;
+    sourceY0: number;
+    sourceY1: number;
   }>;
 }
 
@@ -2826,10 +3327,12 @@ function isDecorativeFooterBar(cells: DetectedGridCell[]): boolean {
 function tableToRows(tbl: DetectedVectorTable): Array<{
   rIdx: number;
   heightPt: number;
+  y0: number;
+  y1: number;
   cells: DetectedGridCell[];
 }> {
   const numRows = tbl.rowYs.length - 1;
-  const out: Array<{ rIdx: number; heightPt: number; cells: DetectedGridCell[] }> = [];
+  const out: Array<{ rIdx: number; heightPt: number; y0: number; y1: number; cells: DetectedGridCell[] }> = [];
   for (let r = 0; r < numRows; r++) {
     const rowCells = tbl.cells
       .filter((c) => c.r0 === r)
@@ -2837,6 +3340,8 @@ function tableToRows(tbl: DetectedVectorTable): Array<{
     out.push({
       rIdx: r,
       heightPt: Math.max(14, tbl.rowYs[r + 1] - tbl.rowYs[r]),
+      y0: tbl.rowYs[r],
+      y1: tbl.rowYs[r + 1],
       cells: rowCells,
     });
   }
@@ -3056,13 +3561,17 @@ export function groupFreeformVisualRows(atoms: PdfTextAtom[]): Array<{
 }
 
 /**
- * Crops an image box from a rendered page canvas as PNG bytes for Excel embedding.
+ * Crops an image box from a rendered page canvas as PNG bytes for Word, Excel & PowerPoint embedding.
+ * When `transparentOverlay` is enabled (automatic for stamps, signatures & logos), removes neutral
+ * paper & table-grid background pixels with smooth anti-aliased alpha so stamps & signatures float
+ * transparently right on top of tables without blocking underlying gridlines or text!
  */
 export function cropCanvasBoxToPngBytes(
   canvas: HTMLCanvasElement,
   pageWidthPt: number,
   pageHeightPt: number,
   box: VectorImageRect,
+  options?: { transparentOverlay?: boolean },
 ): Uint8Array | null {
   try {
     const scaleX = canvas.width / Math.max(1, pageWidthPt);
@@ -3074,9 +3583,73 @@ export function cropCanvasBoxToPngBytes(
     const out = document.createElement('canvas');
     out.width = sw;
     out.height = sh;
-    const ctx = out.getContext('2d');
+    const ctx = out.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    const shouldKnockOutPaper =
+      options?.transparentOverlay ??
+      (box.kind === 'stamp' || box.kind === 'signature' || box.kind === 'logo');
+
+    if (shouldKnockOutPaper && sw >= 8 && sh >= 8) {
+      const imgData = ctx.getImageData(0, 0, sw, sh);
+      const px = imgData.data;
+      const totalPx = sw * sh;
+      const isStampOrSig = box.kind === 'stamp' || box.kind === 'signature';
+
+      // Check whether this stamp/signature uses colored ink (purple/blue/red/green) vs pure black ink
+      let chromaticCount = 0;
+      for (let i = 0; i < px.length; i += 16) {
+        const r = px[i];
+        const g = px[i + 1];
+        const b = px[i + 2];
+        const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (sat >= 26 && lum < 215) chromaticCount++;
+      }
+      const hasChromaticInk = chromaticCount / Math.max(1, totalPx / 4) >= 0.015;
+
+      for (let i = 0; i < px.length; i += 4) {
+        const r = px[i];
+        const g = px[i + 1];
+        const b = px[i + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const sat = maxC - minC;
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        if (isStampOrSig && hasChromaticInk) {
+          // Chromatic rubber stamp / blue pen signature over gray/white table:
+          // Knock out neutral gray/white paper AND gray table border lines cleanly, keeping all purple/blue/red ink crisp!
+          if (sat < 14 && lum > 118) {
+            px[i + 3] = 0;
+          } else if (sat < 22 && lum > 175) {
+            px[i + 3] = 0;
+          } else if (sat < 26 && lum > 130) {
+            // Soft anti-aliased edge feathering along stamp strokes
+            const satFactor = Math.max(0, Math.min(1, (sat - 12) / 14));
+            const darkFactor = Math.max(0, Math.min(1, (205 - lum) / 75));
+            px[i + 3] = Math.round(255 * Math.max(satFactor, darkFactor * 0.7));
+          }
+        } else if (isStampOrSig) {
+          // Monochrome black stamp / black ink signature
+          if (lum >= 202) {
+            px[i + 3] = 0;
+          } else if (lum > 148) {
+            px[i + 3] = Math.round(255 * ((202 - lum) / 54));
+          }
+        } else {
+          // Logo on white/off-white paper: knock out bright neutral paper surround cleanly
+          if (lum >= 232 && sat < 18) {
+            px[i + 3] = 0;
+          } else if (lum > 214 && sat < 18) {
+            px[i + 3] = Math.round(255 * ((232 - lum) / 18));
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
     const dataUrl = out.toDataURL('image/png');
     const b64 = dataUrl.split(',')[1] || '';
     const bin = atob(b64);
@@ -3251,6 +3824,9 @@ export async function convertPdfBytesToStyledXlsx(
             heightPt: rawRows[r].heightPt,
             cells: rawRows[r].cells,
             isHeader: false,
+            sourcePageIdx: pIdx,
+            sourceY0: rawRows[r].y0,
+            sourceY1: rawRows[r].y1,
           });
         }
         tableToStitchedId.set(tbl, { stitchedId: prevStitched.id, isContinuation: true });
@@ -3267,6 +3843,9 @@ export async function convertPdfBytesToStyledXlsx(
             heightPt: rr.heightPt,
             cells: rr.cells,
             isHeader: idx === 0 && (firstRowHasBg || rawRows.length >= 2),
+            sourcePageIdx: pIdx,
+            sourceY0: rr.y0,
+            sourceY1: rr.y1,
           })),
         });
         tableToStitchedId.set(tbl, { stitchedId: id, isContinuation: false });
@@ -3291,6 +3870,9 @@ export async function convertPdfBytesToStyledXlsx(
   const docMerges: ExcelMergeRange[] = [];
   const docImages: ExcelEmbeddedImage[] = [];
   const emittedStitchedIds = new Set<number>();
+  // Maps each emitted Excel row back to its exact PDF (pageIdx, y0, y1) so floating logos,
+  // stamps & signatures from EVERY page anchor precisely ON TOP OF the right table rows!
+  const pageRowAnchors: Array<{ pageIdx: number; pdfY0: number; pdfY1: number; excelRow: number }> = [];
 
   // Helper to apply a single-box container border around a range of already-appended rows
   const applyBoxBorderToRows = (
@@ -3356,36 +3938,6 @@ export async function convertPdfBytesToStyledXlsx(
       maxR: -1,
       cSpan: findColSpanForRange(masterColXs, box.x0, box.x1),
     }));
-
-    // Embed Page 1 logos/images (e.g. SBI logo or header painting) with accurate clipped row span
-    if (pIdx === 0 && pageCanvases[0] && prim.images.length > 0) {
-      for (const imgBox of prim.images.slice(0, 3)) {
-        const pngBytes = cropCanvasBoxToPngBytes(
-          pageCanvases[0],
-          prim.widthPt,
-          prim.heightPt,
-          imgBox,
-        );
-        if (pngBytes) {
-          const imgH = Math.max(24, imgBox.y1 - imgBox.y0);
-          const reservedRows = Math.max(2, Math.min(8, Math.round(imgH / 24)));
-          const perRowH = Math.max(16, Math.round((imgH / reservedRows) * 10) / 10);
-          const startRow = docRows.length;
-          for (let rr = 0; rr < reservedRows; rr++) {
-            docRows.push({ heightPt: perRowH, cells: new Map() });
-          }
-          const span = findColSpanForRange(masterColXs, imgBox.x0, imgBox.x1);
-          docImages.push({
-            bytes: pngBytes,
-            ext: 'png',
-            fromCol: span.c0,
-            fromRow: startRow,
-            toCol: Math.max(span.c0 + 1, span.c1 + 1),
-            toRow: startRow + reservedRows,
-          });
-        }
-      }
-    }
 
     for (let fIdx = 0; fIdx < flow.length; fIdx++) {
       const item = flow[fIdx];
@@ -3481,6 +4033,12 @@ export async function convertPdfBytesToStyledXlsx(
           docRows.push({
             heightPt: isEmptyRowCells(tRow.cells) ? Math.max(18, tRow.heightPt * 0.85) : undefined,
             cells: cellMap,
+          });
+          pageRowAnchors.push({
+            pageIdx: tRow.sourcePageIdx,
+            pdfY0: tRow.sourceY0,
+            pdfY1: tRow.sourceY1,
+            excelRow: excelRowIdx,
           });
         }
 
@@ -3599,6 +4157,12 @@ export async function convertPdfBytesToStyledXlsx(
 
         if (cellMap.size > 0) {
           docRows.push({ cells: cellMap });
+          pageRowAnchors.push({
+            pageIdx: pIdx,
+            pdfY0: item.y0,
+            pdfY1: item.y1,
+            excelRow: excelRowIdx,
+          });
         }
       }
     }
@@ -3621,6 +4185,107 @@ export async function convertPdfBytesToStyledXlsx(
     }
   }
 
+  // Float EVERY page's logos, rubber stamps, signatures, and embedded images ON TOP OF the exact
+  // Excel table rows/columns where they belong using <xdr:oneCellAnchor> — NEVER inserting blank cells
+  // or distorting aspect ratios — so users can click to move, resize, or delete them freely!
+  const computedColWidths = computeExcelColWidthsFromPt(masterColXs, docRows);
+  for (let pIdx = 0; pIdx < pagePrimitives.length; pIdx++) {
+    const prim = pagePrimitives[pIdx];
+    const canvas = pageCanvases[pIdx];
+    if (!canvas || prim.images.length === 0) continue;
+
+    const anchorsForPage = pageRowAnchors
+      .filter((a) => a.pageIdx === pIdx)
+      .sort((a, b) => a.pdfY0 - b.pdfY0);
+
+    for (let iIdx = 0; iIdx < prim.images.length; iIdx++) {
+      const imgBox = prim.images[iIdx];
+      const imgW = imgBox.x1 - imgBox.x0;
+      const imgH = imgBox.y1 - imgBox.y0;
+      if (imgW < 12 || imgH < 10) continue;
+      if (imgW >= prim.widthPt * 0.92 && imgH >= prim.heightPt * 0.92) continue;
+
+      const isOverlayVisual =
+        imgBox.isOverlay ||
+        imgBox.kind === 'stamp' ||
+        imgBox.kind === 'signature' ||
+        imgBox.kind === 'logo';
+      const pngBytes = cropCanvasBoxToPngBytes(canvas, prim.widthPt, prim.heightPt, imgBox, {
+        transparentOverlay: isOverlayVisual,
+      });
+      if (!pngBytes) continue;
+
+      // Map X position cleanly into (fromCol, colOffEmu)
+      const span = findColSpanForRange(masterColXs, imgBox.x0, imgBox.x1);
+      const colStartPt = masterColXs[span.c0] ?? 0;
+      const colEndPt = masterColXs[span.c0 + 1] ?? prim.widthPt;
+      const colFrac = Math.max(0, Math.min(0.92, (imgBox.x0 - colStartPt) / Math.max(12, colEndPt - colStartPt)));
+      const colPxApprox = (computedColWidths[span.c0] || 14) * 7.2;
+      const colOffEmu = Math.round(colFrac * colPxApprox * 9525);
+
+      // Map Y position cleanly onto the EXACT Excel row on this page!
+      let fromRow = 0;
+      let rowOffEmu = 0;
+      if (anchorsForPage.length > 0) {
+        const directHit = anchorsForPage.find(
+          (a) => imgBox.y0 >= a.pdfY0 - 6 && imgBox.y0 <= a.pdfY1 + 6,
+        );
+        if (directHit) {
+          fromRow = directHit.excelRow;
+          const rowFrac = Math.max(
+            0,
+            Math.min(0.85, (imgBox.y0 - directHit.pdfY0) / Math.max(10, directHit.pdfY1 - directHit.pdfY0)),
+          );
+          const rowPt = docRows[fromRow]?.heightPt || 20;
+          rowOffEmu = Math.round(rowFrac * rowPt * 12700);
+        } else {
+          // Find nearest preceding anchor on this page
+          let beforeAnchor: (typeof anchorsForPage)[number] | null = null;
+          for (const a of anchorsForPage) {
+            if (a.pdfY0 <= imgBox.y0) beforeAnchor = a;
+            else break;
+          }
+          if (beforeAnchor) {
+            fromRow = beforeAnchor.excelRow;
+            const deltaPt = Math.max(0, Math.min(48, imgBox.y0 - beforeAnchor.pdfY0));
+            rowOffEmu = Math.round(deltaPt * 12700 * 0.65);
+          } else {
+            // Image sits above the first text row on this page (e.g. Page 1 SBI Logo)
+            fromRow = Math.max(0, anchorsForPage[0].excelRow);
+            rowOffEmu = 19050;
+          }
+        }
+      }
+
+      const widthEmu = Math.round(Math.max(18, imgW) * 12700);
+      const heightEmu = Math.round(Math.max(14, imgH) * 12700);
+      const overlayName =
+        imgBox.label ||
+        (imgBox.kind === 'stamp'
+          ? `Bank Stamp (Page ${pIdx + 1})`
+          : imgBox.kind === 'signature'
+            ? `Signature (Page ${pIdx + 1})`
+            : imgBox.kind === 'logo'
+              ? `Logo (Page ${pIdx + 1})`
+              : `Image ${iIdx + 1} (Page ${pIdx + 1})`);
+
+      docImages.push({
+        bytes: pngBytes,
+        ext: 'png',
+        fromCol: span.c0,
+        fromRow,
+        toCol: Math.max(span.c0 + 1, span.c1 + 1),
+        toRow: fromRow + Math.max(1, Math.round(imgH / 18)),
+        anchorMode: 'oneCell',
+        colOffEmu,
+        rowOffEmu,
+        widthEmu,
+        heightEmu,
+        name: overlayName,
+      });
+    }
+  }
+
   // Fallback if document had literally zero extracted rows
   if (docRows.length === 0) {
     docRows.push({
@@ -3631,7 +4296,7 @@ export async function convertPdfBytesToStyledXlsx(
   const sheets: ExcelSheetModel[] = [
     {
       name: 'Formatted Document',
-      colWidths: computeExcelColWidthsFromPt(masterColXs, docRows),
+      colWidths: computedColWidths,
       rows: docRows,
       merges: docMerges,
       showGridLines: true,

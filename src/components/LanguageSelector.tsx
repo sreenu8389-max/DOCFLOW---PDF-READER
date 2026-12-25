@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Globe, Loader2 } from 'lucide-react';
+import { Check, ChevronDown, Loader2 } from 'lucide-react';
 import { UI_LANGUAGES, useI18n } from '../lib/i18n';
 import { PortalPopover } from './PortalPopover';
+import { Cartoon3DIcon } from './Cartoon3DIcon';
 
 interface LanguageSelectorProps {
   compact?: boolean;
@@ -35,8 +36,8 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
         aria-expanded={open}
         aria-label={`${t('header.language')}: ${meta.nativeName}`}
         title={`${t('header.language')}: ${meta.nativeName} (${meta.englishName})`}
-        className={`inline-flex items-center gap-1.5 rounded-[10px] border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-          compact ? 'px-2.5 py-2' : 'px-3 py-2'
+        className={`inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+          compact ? 'px-2 py-1.5' : 'px-2.5 py-1.5'
         } ${
           lang !== 'en'
             ? 'bg-blue-50 text-blue-700 border-blue-300 hover:border-blue-400 dark:bg-blue-500/15 dark:text-blue-200 dark:border-blue-400/40'
@@ -44,12 +45,12 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
         }`}
       >
         {isTranslating ? (
-          <Loader2 className="w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-sky-400 animate-spin" />
+          <Loader2 className="w-5 h-5 shrink-0 text-blue-600 dark:text-sky-400 animate-spin" />
         ) : (
-          <Globe className="w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-sky-400" />
+          <Cartoon3DIcon name="globe" size="sm" animate={false} />
         )}
         {!compact && (
-          <span data-no-translate="true" className="hidden xl:inline max-w-20 truncate">
+          <span data-no-translate="true" className="hidden xl:inline max-w-[74px] truncate">
             {meta.nativeName}
           </span>
         )}

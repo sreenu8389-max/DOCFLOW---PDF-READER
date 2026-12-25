@@ -202,14 +202,36 @@ function renderPageToSlide(
     }
   }
 
-  // 3. Embedded / scanned images, logos, signatures, and figures
+  // Separate regular background/non-overlapping images from floating overlays
+  // (stamps, signatures, logos, or any image overlapping a table/box must render ON TOP of tables!).
+  const isPptxOverlayImage = (imgBox: (typeof prim.images)[number]): boolean => {
+    if (
+      imgBox.isOverlay ||
+      imgBox.kind === 'stamp' ||
+      imgBox.kind === 'signature' ||
+      imgBox.kind === 'logo'
+    ) {
+      return true;
+    }
+    return tables.some((t) => {
+      const ox = Math.max(0, Math.min(imgBox.x1, t.x1) - Math.max(imgBox.x0, t.x0));
+      const oy = Math.max(0, Math.min(imgBox.y1, t.y1) - Math.max(imgBox.y0, t.y0));
+      return ox > 4 && oy > 4;
+    });
+  };
+  const overlayImages = prim.images.filter((im) => isPptxOverlayImage(im));
+  const underlayImages = prim.images.filter((im) => !overlayImages.includes(im));
+
+  // 3. Regular embedded photos/figures that do not overlap tables or boxes
   if (canvas) {
-    for (const imgBox of prim.images) {
+    for (const imgBox of underlayImages) {
       const iw = imgBox.x1 - imgBox.x0;
       const ih = imgBox.y1 - imgBox.y0;
       if (iw < 14 || ih < 10) continue;
       if (iw >= pw * 0.92 && ih >= ph * 0.92) continue;
-      const pngBytes = cropCanvasBoxToPngBytes(canvas, pw, ph, imgBox);
+      const pngBytes = cropCanvasBoxToPngBytes(canvas, pw, ph, imgBox, {
+        transparentOverlay: false,
+      });
       if (!pngBytes) continue;
       const x = toX(imgBox.x0);
       const y = toY(imgBox.y0);
@@ -463,6 +485,34 @@ function renderPageToSlide(
           color: normHex6(seg.fontColor, '000000'),
         });
       }
+    }
+  }
+
+  // 7. Floating Overlay Stamps, Signatures, Logos & Table-Overlapping Images (drawn LAST so they sit ON TOP of tables!)
+  if (canvas && overlayImages.length > 0) {
+    for (const imgBox of overlayImages) {
+      const iw = imgBox.x1 - imgBox.x0;
+      const ih = imgBox.y1 - imgBox.y0;
+      if (iw < 12 || ih < 10) continue;
+      if (iw >= pw * 0.92 && ih >= ph * 0.92) continue;
+      const pngBytes = cropCanvasBoxToPngBytes(canvas, pw, ph, imgBox, {
+        transparentOverlay:
+          imgBox.isOverlay ||
+          imgBox.kind === 'stamp' ||
+          imgBox.kind === 'signature' ||
+          imgBox.kind === 'logo',
+      });
+      if (!pngBytes) continue;
+      const x = toX(imgBox.x0);
+      const y = toY(imgBox.y0);
+      slide.addImage({
+        data: `data:image/png;base64,${uint8ToBase64(pngBytes)}`,
+        x,
+        y,
+        w: Math.min(slideW - x, toW(iw)),
+        h: Math.min(slideH - y, toH(ih)),
+        altText: imgBox.label || imgBox.kind || 'Overlay Image',
+      });
     }
   }
 

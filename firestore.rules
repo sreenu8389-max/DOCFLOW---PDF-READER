@@ -203,6 +203,66 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSiteRating(data, ratingId) {
+      return data.keys().hasAll(['id', 'stars', 'name', 'comment', 'featureUsed', 'createdAt'])
+        && data.keys().hasOnly(['id', 'stars', 'name', 'comment', 'featureUsed', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == ratingId
+        && data.stars is int && data.stars >= 1 && data.stars <= 5
+        && data.name is string && data.name.size() <= 80
+        && data.comment is string && data.comment.size() <= 500
+        && data.featureUsed in [
+          'Overall',
+          'Viewer & Read Aloud',
+          'Camera Scanner',
+          'Organise & Compress',
+          'PDF Tools',
+          'OCR & Converter',
+          'Offline Apps'
+        ]
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSiteRatingSummary(data, summaryId) {
+      return data.keys().hasAll(['id', 'totalRatings', 'totalStars', 'star1', 'star2', 'star3', 'star4', 'star5', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'totalRatings', 'totalStars', 'star1', 'star2', 'star3', 'star4', 'star5', 'updatedAt'])
+        && data.id == 'global'
+        && data.id == summaryId
+        && data.totalRatings is int && data.totalRatings >= 0 && data.totalRatings <= 100000000
+        && data.totalStars is int && data.totalStars >= 0 && data.totalStars <= 500000000
+        && data.star1 is int && data.star1 >= 0 && data.star1 <= 100000000
+        && data.star2 is int && data.star2 >= 0 && data.star2 <= 100000000
+        && data.star3 is int && data.star3 >= 0 && data.star3 <= 100000000
+        && data.star4 is int && data.star4 >= 0 && data.star4 <= 100000000
+        && data.star5 is int && data.star5 >= 0 && data.star5 <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRatingSummaryIncrement(next, prev) {
+      return next.totalRatings == prev.totalRatings + 1
+        && next.totalStars >= prev.totalStars + 1
+        && next.totalStars <= prev.totalStars + 5
+        && next.star1 >= prev.star1 && next.star1 <= prev.star1 + 1
+        && next.star2 >= prev.star2 && next.star2 <= prev.star2 + 1
+        && next.star3 >= prev.star3 && next.star3 <= prev.star3 + 1
+        && next.star4 >= prev.star4 && next.star4 <= prev.star4 + 1
+        && next.star5 >= prev.star5 && next.star5 <= prev.star5 + 1
+        && (
+          (next.star1 - prev.star1)
+          + (next.star2 - prev.star2)
+          + (next.star3 - prev.star3)
+          + (next.star4 - prev.star4)
+          + (next.star5 - prev.star5)
+        ) == 1
+        && (
+          (next.star1 - prev.star1) * 1
+          + (next.star2 - prev.star2) * 2
+          + (next.star3 - prev.star3) * 3
+          + (next.star4 - prev.star4) * 4
+          + (next.star5 - prev.star5) * 5
+        ) == (next.totalStars - prev.totalStars);
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -391,6 +451,46 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['thankYouEmailSent']);
+      allow delete: if false;
+    }
+
+    match /site_ratings/{ratingId} {
+      allow get: if isValidId(ratingId);
+      allow list: if request.query.limit <= 20;
+      allow create: if isValidId(ratingId)
+        && isValidSiteRating(incoming(), ratingId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(ratingId);
+    }
+
+    match /site_rating_summary/{summaryId} {
+      allow get: if summaryId == 'global';
+      allow list: if false;
+      allow create: if summaryId == 'global'
+        && isValidSiteRatingSummary(incoming(), summaryId)
+        && incoming().totalRatings == 1
+        && incoming().totalStars >= 1 && incoming().totalStars <= 5
+        && (incoming().star1 + incoming().star2 + incoming().star3 + incoming().star4 + incoming().star5) == 1
+        && (
+          incoming().star1 * 1
+          + incoming().star2 * 2
+          + incoming().star3 * 3
+          + incoming().star4 * 4
+          + incoming().star5 * 5
+        ) == incoming().totalStars
+        && incoming().updatedAt == request.time;
+      allow update: if summaryId == 'global'
+        && isValidSiteRatingSummary(incoming(), summaryId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalRatings', 'totalStars', 'star1', 'star2', 'star3', 'star4', 'star5', 'updatedAt'
+        ])
+        && (
+          isAdmin()
+          || isValidRatingSummaryIncrement(incoming(), existing())
+        );
       allow delete: if false;
     }
   }

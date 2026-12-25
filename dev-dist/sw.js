@@ -78,12 +78,12 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.kbjqf1o1u2o"
+    "revision": "0.spc89lq6k1g"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/__\//, /^\/api\//, /^\/ads\.txt$/, /^\/app-ads\.txt$/, /^\/llms\.txt$/, /^\/robots\.txt$/, /^\/sitemap(\.xml)?\/?$/, /^\/privacy-policy(\/|\.html)?$/, /^\/terms-and-conditions(\/|\.html)?$/, /^\/privacy(\/|\.html)?$/, /^\/terms(\/|\.html)?$/]
+    denylist: [/^\/__\//, /^\/api\//, /^\/demo\//, /^\/ads\.txt$/, /^\/app-ads\.txt$/, /^\/llms\.txt$/, /^\/robots\.txt$/, /^\/sitemap(\.xml)?\/?$/, /^\/privacy-policy(\/|\.html)?$/, /^\/terms-and-conditions(\/|\.html)?$/, /^\/privacy(\/|\.html)?$/, /^\/terms(\/|\.html)?$/]
   }));
   workbox.registerRoute(/\/ocr\/.*/i, new workbox.CacheFirst({
     "cacheName": "docflow-fast-ocr-cache",

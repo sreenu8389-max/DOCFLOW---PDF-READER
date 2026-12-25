@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -569,6 +570,89 @@ async function startServer() {
   const getStoreAssetsZipPath = () =>
     resolveConfinedFile(HOSTING_BUNDLE_DIR, '123pdfworld-store-assets.zip');
 
+  // Runtime integrity guard: guarantees docflow-firebase-hosting.zip ALWAYS contains
+  // firebase.json, .firebaserc, firestore.rules at the ZIP root and site files under dist/.
+  let lastValidatedHostingSig: string | null = null;
+  let hostingRepairInFlight: Promise<string | null> | null = null;
+
+  const ensureValidHostingZip = async (): Promise<string | null> => {
+    const zipPath = getHostingZipPath();
+    if (!zipPath || !fs.existsSync(zipPath)) return null;
+    const stat = fs.statSync(zipPath);
+    const sig = `${stat.size}:${stat.mtimeMs}`;
+    if (sig === lastValidatedHostingSig) return zipPath;
+    if (hostingRepairInFlight) return hostingRepairInFlight;
+
+    hostingRepairInFlight = (async () => {
+      try {
+        const raw = await fs.promises.readFile(zipPath);
+        const existing = await JSZip.loadAsync(raw);
+        const hasFirebaseJson = Boolean(existing.file('firebase.json'));
+        const hasFirebaseRc = Boolean(existing.file('.firebaserc'));
+        const hasRules = Boolean(existing.file('firestore.rules'));
+        const hasDistIndex = Boolean(existing.file('dist/index.html'));
+
+        if (hasFirebaseJson && hasFirebaseRc && hasRules && hasDistIndex) {
+          lastValidatedHostingSig = sig;
+          return zipPath;
+        }
+
+        // Auto-repair ZIP in place so firebase deploy never fails with "could not locate firebase.json"
+        const repaired = new JSZip();
+        const rootConfigs = ['firebase.json', '.firebaserc', 'firestore.rules'];
+        for (const cfg of rootConfigs) {
+          const cfgPath = path.resolve(__dirname, cfg);
+          if (fs.existsSync(cfgPath)) {
+            repaired.file(cfg, await fs.promises.readFile(cfgPath));
+          }
+        }
+
+        const alreadyHasDistPrefix = Boolean(existing.file('dist/index.html'));
+        const entries = Object.values(existing.files);
+        for (const entry of entries) {
+          if (entry.dir) continue;
+          const cleanName = entry.name.replace(/^\/+/, '');
+          if (rootConfigs.includes(cleanName)) continue;
+          const targetName = alreadyHasDistPrefix
+            ? cleanName
+            : cleanName.startsWith('dist/')
+              ? cleanName
+              : `dist/${cleanName}`;
+          if (
+            targetName.startsWith('dist/src/assets/') ||
+            (targetName.startsWith('dist/assets/aistudio/') && targetName.toLowerCase().endsWith('.pdf'))
+          ) {
+            continue;
+          }
+          const data = await entry.async('nodebuffer');
+          repaired.file(targetName, data);
+        }
+
+        const outBuf = await repaired.generateAsync({
+          type: 'nodebuffer',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 9 },
+        });
+        const tmpPath = `${zipPath}.tmp`;
+        await fs.promises.writeFile(tmpPath, outBuf);
+        await fs.promises.rename(tmpPath, zipPath);
+        const newStat = fs.statSync(zipPath);
+        lastValidatedHostingSig = `${newStat.size}:${newStat.mtimeMs}`;
+        console.log(
+          `[HostingBundle] Auto-repaired docflow-firebase-hosting.zip with firebase.json, .firebaserc, firestore.rules (${(newStat.size / (1024 * 1024)).toFixed(2)} MB)`,
+        );
+        return zipPath;
+      } catch (err) {
+        console.error('[HostingBundle] Integrity check failed:', err);
+        return zipPath;
+      } finally {
+        hostingRepairInFlight = null;
+      }
+    })();
+
+    return hostingRepairInFlight;
+  };
+
   // Direct download allowlist for individual store graphic PNGs & Partner Center listing CSV
   const ALLOWED_STORE_ASSETS = new Set([
     'workspace-icon-32x32.png',
@@ -587,7 +671,8 @@ async function startServer() {
   ]);
 
   // Admin Downloads Catalog: lists real file sizes, modified dates, and availability for admin-only release packages
-  app.get('/api/admin/downloads/catalog', requireAdminAuth, (_req: Request, res: Response) => {
+  app.get('/api/admin/downloads/catalog', requireAdminAuth, async (_req: Request, res: Response) => {
+    const validatedHostingZipPath = await ensureValidHostingZip();
     const inspectBundle = (
       id: string,
       title: string,
@@ -618,9 +703,9 @@ async function startServer() {
       inspectBundle(
         'firebase-hosting',
         'Firebase Hosting Production Bundle',
-        'Complete compiled web app (dist/), firebase.json, and .firebaserc ready for Firebase Hosting deployment.',
+        'Complete compiled web app (dist/), firebase.json, .firebaserc, and firestore.rules ready for Firebase Hosting deployment.',
         'docflow-firebase-hosting.zip',
-        getHostingZipPath(),
+        validatedHostingZipPath,
         '/api/download-hosting-zip',
         true,
         'hosting',
@@ -669,8 +754,8 @@ async function startServer() {
     });
   });
 
-  app.get('/api/download-hosting-zip/meta', requireAdminAuth, (_req: Request, res: Response) => {
-    const zipPath = getHostingZipPath();
+  app.get('/api/download-hosting-zip/meta', requireAdminAuth, async (_req: Request, res: Response) => {
+    const zipPath = await ensureValidHostingZip();
     if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
       return;
@@ -686,8 +771,8 @@ async function startServer() {
     });
   });
 
-  app.get('/api/download-hosting-zip/chunk/:index', requireAdminAuth, (req: Request, res: Response) => {
-    const zipPath = getHostingZipPath();
+  app.get('/api/download-hosting-zip/chunk/:index', requireAdminAuth, async (req: Request, res: Response) => {
+    const zipPath = await ensureValidHostingZip();
     if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
       return;
@@ -714,8 +799,8 @@ async function startServer() {
     stream.pipe(res);
   });
 
-  app.get('/api/download-hosting-zip', requireAdminAuth, (_req: Request, res: Response) => {
-    const zipPath = getHostingZipPath();
+  app.get('/api/download-hosting-zip', requireAdminAuth, async (_req: Request, res: Response) => {
+    const zipPath = await ensureValidHostingZip();
     if (!zipPath || !fs.existsSync(zipPath)) {
       res.status(404).json({ error: 'Hosting bundle ZIP not found.' });
       return;
@@ -1346,6 +1431,258 @@ async function startServer() {
       res.json(parsed);
     } catch (error) {
       sendApiError(res, error, 'Corner detection failed.');
+    }
+  });
+
+  // Gemini Vision Intelligence: Decompose a scanned page into structured tables, bordered boxes,
+  // editable Unicode text blocks, floating logos/stamps/signatures, and divider rules
+  app.post('/api/ai/smart-scan-reconstruct', async (req: Request, res: Response) => {
+    try {
+      const { imageBase64, languageHint, languageLabel } = req.body as {
+        imageBase64?: string;
+        languageHint?: string;
+        languageLabel?: string;
+      };
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
+        res.status(400).json({ error: 'imageBase64 is required.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const { mimeType, data } = stripDataUrlPrefix(imageBase64);
+
+      const langNote =
+        languageLabel && languageHint && languageHint !== 'auto'
+          ? `Expected primary language/script: ${languageLabel}. Preserve EVERY genuinely printed script verbatim in clean Unicode NFC without transliterating. NEVER hallucinate characters from other scripts.`
+          : 'Auto-detect ONLY the languages/scripts genuinely printed on this page (English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Urdu, Arabic, CJK, European, or mixed). STRICT SCRIPT PURITY: NEVER insert Telugu, Tamil, Hindi, or other non-Latin characters into English words, dates, or numbers!';
+
+      const prompt =
+        `You are an ISO-grade document intelligence & Office (Word/Excel/PowerPoint/PDF) reconstruction engine. Carefully inspect this scanned page and decompose it with 100% character and structural accuracy into:\n` +
+        `  - structured TABLES (tables)\n` +
+        `  - rectangular BORDERED BOXES (boxes)\n` +
+        `  - freeform TEXT BLOCKS strictly outside tables & boxes (textBlocks)\n` +
+        `  - visual IMAGE / LOGO / STAMP / SIGNATURE regions (imageRegions)\n` +
+        `  - standalone divider RULES outside tables & boxes (rules)\n\n` +
+        `${langNote}\n` +
+        `${INDIC_SUBSCRIPT_OCR_RULE}\n\n` +
+        `CRITICAL ISO RECONSTRUCTION RULES:\n` +
+        `1. TABLES (tables): For EVERY multi-column table on the page (such as a bank statement ledger, invoice line items, marksheet, schedule, or bordered grid — even if the scan is slightly tilted or has faint gray lines):\n` +
+        `   - Return its bounding box (xPct, yPct, widthPct, heightPct in 0-100), headerBgHex (e.g. "#D9D9D9" or "#BFE1FF"), borderColorHex (e.g. "#B8B8B8"), colWidthPcts (array of column width percentages summing to 100), and colAligns (array of "left"|"center"|"right" for each column; dates/refs usually "center", descriptions "left", currency amounts/balances "right").\n` +
+        `   - Return EVERY row in exact top-to-bottom order in rows[]. Each row MUST have the EXACT same number of entries in cells[] as the header column count (use "" for empty cells — NEVER drop a column, NEVER merge two rows into one cell, and NEVER shift numbers into the wrong column!).\n` +
+        `   - Preserve EVERY digit, comma, decimal, date (e.g. "08-04-2025"), cheque/reference number, IFSC/MICR/account code, and "CR"/"DR" suffix verbatim. Keep multi-line cell text inside that single cell string separated by "\\n".\n` +
+        `   - If the table ends with a shaded empty closing bar row (e.g. light gray bar at bottom), include that row with empty cells and its bgHex.\n` +
+        `2. BORDERED BOXES (boxes): For EVERY rectangular bordered panel/box that is NOT a multi-column grid (such as an Account Information box with CIF No / Account No / Product / IFSC Code / MICR Code / Currency / Email, or a "Statement From : ..." bordered bar, or a shaded callout box):\n` +
+        `   - Return its exact bounding box (xPct, yPct, widthPct, heightPct), borderColorHex (e.g. "#333333"), optional bgHex ("" if white/paper), and lines[] in exact top-to-bottom order.\n` +
+        `   - For each key-value line (e.g. "IFSC Code : SBIN0000691"), put the left label in label ("IFSC Code") and the colon+value in value (": SBIN0000691"). For plain non-key-value lines, put the full text in label and "" in value.\n` +
+        `3. TEXT BLOCKS (textBlocks): Extract ONLY printed/typed text located OUTSIDE tables[] and boxes[] (headers, bank/company name & address, customer name & address, unboxed key-value metadata like "Date of Statement : ...", Statement Summary headers & values, disclaimers, page footers like "Page no. 1").\n` +
+        `   - NEVER duplicate ANY text that is already inside tables[] or boxes[].\n` +
+        `   - For unboxed aligned key-value pairs (like "Date of Statement" on the left and ": 23-12-2026" aligned to its right) OR aligned summary columns (like "Brought Forward", "Dr Count", "Cr Count", "Total Debits", "Total Credits", "Closing Balance" and their row of values underneath), emit EACH column item as its OWN textBlock with accurate xPct, yPct, widthPct, heightPct so Word/Excel align every column cleanly!\n` +
+        `   - NEVER transcribe brand text inside a graphic logo emblem (e.g. do NOT emit "SBI" as a textBlock when the SBI emblem+wordmark is captured in imageRegions as a "logo") and NEVER transcribe curved/rotated text inside circular/rectangular rubber stamps or handwritten signatures!\n` +
+        `   - Give accurate 0-100 coordinates, realistic fontSizePt on A4 (typically 8–16pt), bold, italic, underline, align ("left"|"center"|"right"), colorHex, optional bgColorHex ("" unless shaded), and role.\n` +
+        `4. IMAGES, STAMPS, SIGNATURES & LOGOS (imageRegions): Detect EVERY visual non-text element — bank/company logos ("logo"), circular/rectangular rubber stamps & official seals ("stamp"), handwritten signatures ("signature"), photographs ("photo"), diagrams/charts ("diagram"), and QR/barcodes ("qr_barcode") — EVEN WHEN A STAMP OR SIGNATURE SITS DIRECTLY ON TOP OF A TABLE, CELL, OR FOOTER! Return a COMPLETE, TIGHT 0-100 bounding box enclosing the entire logo/stamp/signature without clipping any strokes. NEVER return plain body text as an imageRegion, and NEVER return the whole page (>88% width AND >88% height) as one imageRegion unless the page is truly a single photo with zero text.\n` +
+        `5. RULES (rules): Standalone horizontal/vertical divider lines OUTSIDE tables[] and boxes[] (e.g. header underlines or decorative separators, up to 30 lines).\n` +
+        `6. backgroundColor: Dominant paper hex (usually "#FFFFFF").\n` +
+        `Double-check every single number, date, code (IFSC/MICR/CIF/Account/Cheque), and table column count before responding. Return strict JSON matching the schema.`;
+
+      const schema = {
+        type: 'object',
+        properties: {
+          backgroundColor: { type: 'string' },
+          tables: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                xPct: { type: 'number' },
+                yPct: { type: 'number' },
+                widthPct: { type: 'number' },
+                heightPct: { type: 'number' },
+                headerBgHex: { type: 'string' },
+                borderColorHex: { type: 'string' },
+                colWidthPcts: {
+                  type: 'array',
+                  items: { type: 'number' },
+                },
+                colAligns: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+                rows: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      isHeader: { type: 'boolean' },
+                      bgHex: { type: 'string' },
+                      cells: {
+                        type: 'array',
+                        items: { type: 'string' },
+                      },
+                    },
+                    required: ['cells'],
+                  },
+                },
+              },
+              required: ['xPct', 'yPct', 'widthPct', 'heightPct', 'rows'],
+            },
+          },
+          boxes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                xPct: { type: 'number' },
+                yPct: { type: 'number' },
+                widthPct: { type: 'number' },
+                heightPct: { type: 'number' },
+                borderColorHex: { type: 'string' },
+                bgHex: { type: 'string' },
+                lines: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' },
+                      value: { type: 'string' },
+                      bold: { type: 'boolean' },
+                    },
+                    required: ['label'],
+                  },
+                },
+              },
+              required: ['xPct', 'yPct', 'widthPct', 'heightPct', 'lines'],
+            },
+          },
+          textBlocks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                xPct: { type: 'number' },
+                yPct: { type: 'number' },
+                widthPct: { type: 'number' },
+                heightPct: { type: 'number' },
+                fontSizePt: { type: 'number' },
+                bold: { type: 'boolean' },
+                italic: { type: 'boolean' },
+                underline: { type: 'boolean' },
+                align: { type: 'string' },
+                colorHex: { type: 'string' },
+                bgColorHex: { type: 'string' },
+                role: { type: 'string' },
+              },
+              required: ['text', 'xPct', 'yPct', 'widthPct', 'heightPct'],
+            },
+          },
+          imageRegions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string' },
+                label: { type: 'string' },
+                xPct: { type: 'number' },
+                yPct: { type: 'number' },
+                widthPct: { type: 'number' },
+                heightPct: { type: 'number' },
+              },
+              required: ['kind', 'xPct', 'yPct', 'widthPct', 'heightPct'],
+            },
+          },
+          rules: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                x1Pct: { type: 'number' },
+                y1Pct: { type: 'number' },
+                x2Pct: { type: 'number' },
+                y2Pct: { type: 'number' },
+                colorHex: { type: 'string' },
+                thicknessPt: { type: 'number' },
+              },
+              required: ['x1Pct', 'y1Pct', 'x2Pct', 'y2Pct'],
+            },
+          },
+        },
+        required: ['backgroundColor', 'tables', 'boxes', 'textBlocks', 'imageRegions'],
+      };
+
+      const candidates: Array<{ model: string; thinking_level: 'medium' | 'low' | 'minimal' }> = [
+        { model: 'gemini-4-hydrogen', thinking_level: 'medium' },
+        { model: 'gemini-helium', thinking_level: 'low' },
+        { model: 'gemini-3.5-flash-lite', thinking_level: 'minimal' },
+      ];
+
+      let rawText = '';
+      let lastError: unknown = null;
+      for (const cand of candidates) {
+        try {
+          const interaction = await ai.interactions.create({
+            model: cand.model,
+            input: [
+              {
+                type: 'image',
+                mime_type: mimeType,
+                data,
+              },
+              {
+                type: 'text',
+                text: prompt,
+              },
+            ],
+            generation_config: {
+              thinking_level: cand.thinking_level,
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema,
+            },
+            store: false,
+          });
+          if (interaction.output_text && interaction.output_text.trim()) {
+            rawText = interaction.output_text;
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+          if (!isRetryableAiError(err)) {
+            break;
+          }
+          await delayMs(300);
+        }
+      }
+
+      // Final fallback via generateIndicVisionOcr if Interactions endpoint had a transient issue
+      if (!rawText) {
+        try {
+          const fallbackResp = await generateIndicVisionOcr(ai, {
+            contents: {
+              parts: [{ inlineData: { mimeType, data } }, { text: prompt }],
+            },
+            config: {
+              responseMimeType: 'application/json',
+            },
+          });
+          rawText = fallbackResp.text || '';
+        } catch (fbErr) {
+          throw lastError || fbErr;
+        }
+      }
+
+      const parsed = parseJsonSafe(rawText, {
+        backgroundColor: '#FFFFFF',
+        tables: [],
+        boxes: [],
+        textBlocks: [],
+        imageRegions: [],
+        rules: [],
+      });
+      res.json(parsed);
+    } catch (error) {
+      sendApiError(res, error, 'Smart scan text & image recognition failed.');
     }
   });
 

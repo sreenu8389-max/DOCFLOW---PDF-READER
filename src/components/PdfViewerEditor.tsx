@@ -109,6 +109,18 @@ import {
   type SelectableTextSpan,
 } from '../lib/pdfEngine';
 import { MobileReaderAppMenu } from './MobileReaderAppMenu';
+import { PdfFlipBookView } from './PdfFlipBookView';
+import {
+  PdfAcroFormOverlay,
+  extractPageAcroFormWidgets,
+  type ExtractedPdfWidget,
+} from './PdfAcroFormOverlay';
+import {
+  fillAndCreatePdfForm,
+  type AcroFormFontFamily,
+  type AcroFormTextAlign,
+  type AcroFormTextFormatOptions,
+} from '../lib/pdfFormsAndCompare';
 import { ocrCanvasToRegions, prewarmOcrWorker } from '../lib/localOcrQa';
 import { regionsToReadingOrderOutput } from '../lib/readingOrder';
 import {
@@ -455,6 +467,13 @@ interface PageCanvasProps {
   onJumpToPage: (pageNumber: number) => void;
   docId: string;
   registerPageEl: (pageNumber: number, el: HTMLDivElement | null) => void;
+  acroWidgets?: ExtractedPdfWidget[];
+  acroFormValues?: Record<string, string | boolean>;
+  acroDirtyFields?: Set<string>;
+  onChangeAcroField?: (fieldName: string, value: string | boolean) => void;
+  acroHighlightFields?: boolean;
+  acroTextFormat?: AcroFormTextFormatOptions;
+  acroUseCustomFormat?: boolean;
 }
 
 const PageSurface: React.FC<PageCanvasProps> = React.memo(({
@@ -522,6 +541,13 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   onJumpToPage,
   docId,
   registerPageEl,
+  acroWidgets,
+  acroFormValues,
+  acroDirtyFields,
+  onChangeAcroField,
+  acroHighlightFields = true,
+  acroTextFormat,
+  acroUseCustomFormat = false,
 }) => {
   const wrapperElRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1842,6 +1868,33 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
           })}
         </div>
       )}
+
+      {/* Interactive Fillable PDF AcroForm Overlay (Text, Descriptive Boxes, Dropdowns, Checkboxes & OMR Bubbles) */}
+      {acroWidgets &&
+        acroWidgets.length > 0 &&
+        acroFormValues &&
+        acroDirtyFields &&
+        onChangeAcroField && (
+          <PdfAcroFormOverlay
+            widgets={acroWidgets}
+            pageWidthPx={pageSize.w}
+            pageHeightPx={pageSize.h}
+            values={acroFormValues}
+            dirtyFields={acroDirtyFields}
+            onChangeValue={onChangeAcroField}
+            highlightFields={acroHighlightFields}
+            textFormat={
+              acroTextFormat || {
+                fontFamily: 'Helvetica',
+                fontSize: 10,
+                textColorHex: '#0f172a',
+                textAlign: 'left',
+              }
+            }
+            useCustomFormat={acroUseCustomFormat}
+            interactive={isSelectMode}
+          />
+        )}
 
       {/* Clickable PDF Hyperlinks Layer (external URLs & internal page destinations in viewing mode) */}
       {isSelectMode && pageLinks.length > 0 && (
@@ -3630,6 +3683,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [zoomPct, setZoomPct] = useState(100);
   const [twoPageSpread, setTwoPageSpread] = useState(false);
+  const [flipBookMode, setFlipBookMode] = useState(false);
   const [tint, setTint] = useState<ReadingTint>('paper');
   const [showThumbs, setShowThumbs] = useState(() =>
     typeof window !== 'undefined' && !isNativeAndroid ? window.innerWidth >= 768 : false,
@@ -3638,8 +3692,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
   const [pageRotations, setPageRotations] = useState<Record<number, number>>({});
   const [outlineItems, setOutlineItems] = useState<OutlineItemFlat[]>([]);
+  const [userBookmarks, setUserBookmarks] = useState<Array<{ id: string; pageNumber: number; label: string }>>([]);
+  const [newBookmarkLabel, setNewBookmarkLabel] = useState('');
   const [docMeta, setDocMeta] = useState<PdfMetadataSummary | null>(null);
   const [showDocInfo, setShowDocInfo] = useState(false);
+
+  // Interactive AcroForm Fillable PDF State (Works 100% Offline in Standalone Readers & Web Viewer)
+  const [acroWidgetsByPage, setAcroWidgetsByPage] = useState<Record<number, ExtractedPdfWidget[]>>({});
+  const [acroFormValues, setAcroFormValues] = useState<Record<string, string | boolean>>({});
+  const [acroDirtyFields, setAcroDirtyFields] = useState<Set<string>>(() => new Set());
+  const [acroHighlightFields, setAcroHighlightFields] = useState(true);
+  const [acroFlattenOnSave, setAcroFlattenOnSave] = useState(false);
+  const [acroUseCustomFormat, setAcroUseCustomFormat] = useState(false);
+  const [acroTextFormat, setAcroTextFormat] = useState<AcroFormTextFormatOptions>({
+    fontFamily: 'Helvetica',
+    fontSize: 10,
+    textColorHex: '#0f172a',
+    textAlign: 'left',
+  });
 
   // Full-text Search (Ctrl+F) state
   const [showSearchBar, setShowSearchBar] = useState(false);
@@ -3827,23 +3897,167 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     };
   }, [pendingImageUrl]);
 
-  // Keep tool sensible when toggling between Reader and Full Studio modes
+  // All Acrobat Reader Pro tools (View/Fill, Edit Text, Add Text, Highlight, Note, Draw, Shapes, Stamps, Whiteout, Redact, Image, eSign, Translate) are available offline in Standalone Readers too
   useEffect(() => {
     if (isReader) {
-      setActiveTool((prev) =>
-        prev === 'select' ||
-        prev === 'highlight' ||
-        prev === 'note' ||
-        prev === 'addText' ||
-        prev === 'draw' ||
-        prev === 'redact' ||
-        prev === 'image' ||
-        prev === 'signature'
-          ? prev
-          : 'select',
-      );
+      setActiveTool((prev) => prev || 'select');
     }
   }, [isReader]);
+
+  // Load & persist personal page bookmarks per document (Acrobat Reader Pro bookmarking)
+  useEffect(() => {
+    if (!docItem?.id) {
+      setUserBookmarks([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`docflow_user_bookmarks_v1_${docItem.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setUserBookmarks(parsed);
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setUserBookmarks([]);
+  }, [docItem?.id]);
+
+  const saveUserBookmarks = useCallback(
+    (next: Array<{ id: string; pageNumber: number; label: string }>) => {
+      setUserBookmarks(next);
+      if (!docItem?.id) return;
+      try {
+        localStorage.setItem(`docflow_user_bookmarks_v1_${docItem.id}`, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [docItem?.id],
+  );
+
+  const handleAddCurrentPageBookmark = useCallback(() => {
+    const label = (newBookmarkLabel || '').trim() || `Page ${currentPage}`;
+    const next = [
+      ...userBookmarks,
+      { id: `ubm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, pageNumber: currentPage, label },
+    ];
+    saveUserBookmarks(next);
+    setNewBookmarkLabel('');
+  }, [newBookmarkLabel, currentPage, userBookmarks, saveUserBookmarks]);
+
+  const handleDeleteUserBookmark = useCallback(
+    (id: string) => {
+      saveUserBookmarks(userBookmarks.filter((b) => b.id !== id));
+    },
+    [userBookmarks, saveUserBookmarks],
+  );
+
+  // Extract interactive AcroForm widgets from every page so Fillable PDFs work immediately offline in all readers
+  useEffect(() => {
+    if (!pdfDoc || numPages <= 0) {
+      setAcroWidgetsByPage({});
+      setAcroFormValues({});
+      setAcroDirtyFields(new Set());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const nextByPage: Record<number, ExtractedPdfWidget[]> = {};
+      const initialVals: Record<string, string | boolean> = {};
+      const pageCount = Math.min(numPages, 200);
+      for (let p = 1; p <= pageCount; p++) {
+        if (cancelled) return;
+        const rot = pageRotations[p] || 0;
+        const widgets = await extractPageAcroFormWidgets(pdfDoc, p, rot);
+        if (cancelled) return;
+        if (widgets.length > 0) {
+          nextByPage[p] = widgets;
+          for (const w of widgets) {
+            if (!(w.fieldName in initialVals)) {
+              initialVals[w.fieldName] = w.initialValue ?? (w.kind === 'checkbox' ? false : '');
+            } else if (w.kind === 'radio' && typeof w.initialValue === 'string' && w.initialValue) {
+              initialVals[w.fieldName] = w.initialValue;
+            }
+          }
+        }
+      }
+      if (cancelled) return;
+      setAcroWidgetsByPage(nextByPage);
+      setAcroFormValues((prev) => {
+        // Preserve already-typed values if only page rotation changed
+        if (Object.keys(prev).length > 0 && Object.keys(nextByPage).length > 0) {
+          return { ...initialVals, ...prev };
+        }
+        return initialVals;
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, numPages, pageRotations]);
+
+  const acroFieldStats = useMemo(() => {
+    const uniqueNames = new Set<string>();
+    let totalWidgets = 0;
+    for (const list of Object.values(acroWidgetsByPage)) {
+      totalWidgets += list.length;
+      for (const w of list) uniqueNames.add(w.fieldName);
+    }
+    let filledCount = 0;
+    uniqueNames.forEach((name) => {
+      const v = acroFormValues[name];
+      if (typeof v === 'boolean') {
+        if (v) filledCount++;
+      } else if (typeof v === 'string' && v.trim().length > 0) {
+        filledCount++;
+      }
+    });
+    return {
+      totalWidgets,
+      totalFields: uniqueNames.size,
+      filledCount,
+    };
+  }, [acroWidgetsByPage, acroFormValues]);
+
+  const handleChangeAcroField = useCallback((fieldName: string, value: string | boolean) => {
+    setAcroFormValues((prev) => ({ ...prev, [fieldName]: value }));
+    setAcroDirtyFields((prev) => {
+      if (prev.has(fieldName)) return prev;
+      const next = new Set(prev);
+      next.add(fieldName);
+      return next;
+    });
+  }, []);
+
+  const handleClearAllAcroFields = useCallback(() => {
+    const cleared: Record<string, string | boolean> = {};
+    const allNames = new Set<string>();
+    for (const list of Object.values(acroWidgetsByPage)) {
+      for (const w of list) {
+        allNames.add(w.fieldName);
+        cleared[w.fieldName] = w.kind === 'checkbox' ? false : '';
+      }
+    }
+    setAcroFormValues(cleared);
+    setAcroDirtyFields(allNames);
+  }, [acroWidgetsByPage]);
+
+  const handleFitFullPage = useCallback(() => {
+    const sc = scrollContainerRef.current;
+    if (!sc || !docMeta || docMeta.pageWidthPt <= 0 || docMeta.pageHeightPt <= 0) {
+      setZoomPct(75);
+      return;
+    }
+    const availW = Math.max(240, sc.clientWidth - 64);
+    const availH = Math.max(280, sc.clientHeight - 56);
+    const baseW = Math.min(availW, 880);
+    const baseH = baseW * (docMeta.pageHeightPt / docMeta.pageWidthPt);
+    const idealPct = Math.round((availH / Math.max(1, baseH)) * 100);
+    setZoomPct(Math.max(50, Math.min(200, idealPct)));
+  }, [docMeta]);
 
   const identifiedEditorLangs = useMemo(
     () =>
@@ -3999,6 +4213,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setDetectedRegions([]);
         setLegacyHintsByPage({});
         setTranslatedOverlaysByPage({});
+        setAcroWidgetsByPage({});
+        setAcroFormValues({});
+        setAcroDirtyFields(new Set());
+        setAcroUseCustomFormat(false);
         setSelectionTranslatePopup(null);
         setThumbs({});
         setNeedsPassword(false);
@@ -4246,6 +4464,16 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     },
     [numPages],
   );
+
+  const handleExitFlipBook = useCallback(() => {
+    setFlipBookMode(false);
+    window.requestAnimationFrame(() => {
+      const el = pageRefs.current[currentPage];
+      if (el) {
+        el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+    });
+  }, [currentPage]);
 
   const commitAnnotations = useCallback((next: PdfAnnotation[]) => {
     const prevSnapshot = annotationsRef.current;
@@ -6431,7 +6659,6 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
   const handleConvertTranslatedBlockToEdit = useCallback(
     (block: TranslatedOverlayBlock) => {
-      if (isReader) return;
       const anns = blockToPdfEditAnnotations(block);
       if (anns.length === 0) return;
       commitAnnotations([...annotationsRef.current, ...anns]);
@@ -6440,11 +6667,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setSelectedAnnId(anns[0].id);
       setEditingAnnId(anns[0].id);
     },
-    [isReader, blockToPdfEditAnnotations, handleRemoveTranslatedBlock],
+    [blockToPdfEditAnnotations, handleRemoveTranslatedBlock],
   );
 
   const handleApplyAllTranslationsToPdf = () => {
-    if (isReader) return;
     const allBlocks = Object.values(translatedOverlaysByPage).flat().filter((b) => !b.showOriginal);
     if (allBlocks.length === 0) return;
     const newAnns = allBlocks.flatMap((b) => blockToPdfEditAnnotations(b));
@@ -6479,6 +6705,22 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     const hasRotations = Object.values(pageRotations).some((deg) => ((deg % 360) + 360) % 360 !== 0);
     let result: Uint8Array = pdfBytes;
     const activePwd = pdfPassword || undefined;
+
+    // 1. Persist live filled AcroForm values & user-selected text formatting (explicit fontSize, never giant!)
+    const hasFormChanges =
+      acroDirtyFields.size > 0 ||
+      (acroFieldStats.totalFields > 0 && (acroUseCustomFormat || acroFlattenOnSave));
+    if (hasFormChanges) {
+      const filledRes = await fillAndCreatePdfForm(result, {
+        updates: acroFormValues,
+        flatten: acroFlattenOnSave,
+        formTextFormat: acroTextFormat,
+        password: activePwd,
+      });
+      result = filledRes.bytes;
+    }
+
+    // 2. Apply annotations, text edits, shapes, stamps, redactions, images & page rotations
     if (hydrated.length > 0 || hasRotations) {
       result = await flattenAnnotationsToPdf(
         result,
@@ -6518,7 +6760,20 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       }
     }
     return result;
-  }, [pdfBytes, pdfPassword, getHydratedAnnotations, pageRotations, pendingCertRequest, certPlacedPage]);
+  }, [
+    pdfBytes,
+    pdfPassword,
+    getHydratedAnnotations,
+    pageRotations,
+    pendingCertRequest,
+    certPlacedPage,
+    acroDirtyFields,
+    acroFieldStats.totalFields,
+    acroUseCustomFormat,
+    acroFlattenOnSave,
+    acroFormValues,
+    acroTextFormat,
+  ]);
 
   const handleSaveDraft = async () => {
     if (!docItem) return;
@@ -6584,6 +6839,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setUndoStack([]);
       setRedoStack([]);
       setPageRotations({});
+      setAcroDirtyFields(new Set());
       setPendingCertRequest(null);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
@@ -6621,6 +6877,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setUndoStack([]);
           setRedoStack([]);
           setPageRotations({});
+          setAcroDirtyFields(new Set());
           setPendingCertRequest(null);
           setCertPlacedPage(null);
           setPendingImageUrl(null);
@@ -6671,6 +6928,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setUndoStack([]);
         setRedoStack([]);
         setPageRotations({});
+        setAcroDirtyFields(new Set());
         setPendingCertRequest(null);
         setCertPlacedPage(null);
         setPendingImageUrl(null);
@@ -7148,6 +7406,18 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             </div>
             <button
               type="button"
+              onClick={() => setFlipBookMode((v) => !v)}
+              title={flipBookMode ? 'Exit 3D Flip Book mode' : 'Open 3D Flip Book Reading Mode'}
+              className={`p-1.5 rounded-md transition-colors ${
+                flipBookMode
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setShowSectionsBar((v) => !v)}
               title="AI Sections: Understand lines, split 2-section rows, apply outer boxes for Edit, Translate & Convert"
               className={`p-1.5 rounded-md transition-colors ${
@@ -7360,10 +7630,18 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             <button
               type="button"
               onClick={() => setZoomPct(100)}
-              title="Reset zoom / Fit to page width"
-              className="p-1.5 text-slate-600 hover:text-slate-900 border-l border-slate-200"
+              title="Fit Width (100%)"
+              className="px-1.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 border-l border-slate-200 whitespace-nowrap"
             >
-              <Maximize2 className="w-3.5 h-3.5" />
+              Fit W
+            </button>
+            <button
+              type="button"
+              onClick={handleFitFullPage}
+              title="Fit Full Page to Window"
+              className="px-1.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 border-l border-slate-200 whitespace-nowrap"
+            >
+              Fit P
             </button>
           </div>
 
@@ -7394,14 +7672,37 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
           <button
             type="button"
-            onClick={() => setTwoPageSpread((v) => !v)}
+            onClick={() => {
+              setFlipBookMode(false);
+              setTwoPageSpread((v) => !v);
+            }}
             title="Toggle 2-page spread on wide screens"
             className={`hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
-              twoPageSpread ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+              twoPageSpread && !flipBookMode
+                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
             Spread
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFlipBookMode((v) => !v)}
+            title={
+              flipBookMode
+                ? 'Exit 3D Flip Book Reading Mode'
+                : 'Read PDF as an interactive 3D Flip Book with realistic page turns'
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+              flipBookMode
+                ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                : 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Flip Book</span>
           </button>
 
           <div className="hidden sm:flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200">
@@ -8436,20 +8737,63 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Tool Strip: Auto-collapsed while reading aloud (all platforms) and on mobile reader until Menu is tapped */}
+      {/* Tool Strip: Auto-collapsed while reading aloud (all platforms), in Flip Book mode, and on mobile reader until Menu is tapped */}
       {isReader ? (
-        !collapseTopMenus && (
+        !collapseTopMenus && !flipBookMode && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto">
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTool('select')}
+              title={
+                acroFieldStats.totalFields > 0
+                  ? 'View PDF & fill interactive form fields directly'
+                  : 'View & select PDF text'
+              }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 activeTool === 'select' ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
               <MousePointer className="w-3.5 h-3.5" />
-              View
+              {acroFieldStats.totalFields > 0 ? 'View & Fill' : 'View'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFlipBookMode(true)}
+              title="Open 3D Flip Book Reading Mode with page-turn animations"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap text-blue-700 bg-blue-50 hover:bg-blue-100"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Flip Book
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('editText')}
+              title="Edit existing PDF text & images directly offline (Acrobat Pro mode)"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'editText'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Edit Text
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('addText')}
+              title="Typewriter — click anywhere to add formatted text"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'addText'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              Text
             </button>
 
             <button
@@ -8515,20 +8859,6 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
             <button
               type="button"
-              onClick={() => setActiveTool('addText')}
-              title="Typewriter — click anywhere to add text"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                activeTool === 'addText'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <Type className="w-3.5 h-3.5" />
-              Text
-            </button>
-
-            <button
-              type="button"
               onClick={() => setActiveTool('draw')}
               title="Freehand pen drawing & markup"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
@@ -8539,6 +8869,48 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             >
               <Pencil className="w-3.5 h-3.5" />
               Draw
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('shape')}
+              title="Draw rectangles, lines, checkmarks & crosses"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'shape'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Shapes className="w-3.5 h-3.5" />
+              Shapes
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('stamp')}
+              title="Place dynamic review stamps (APPROVED, CONFIDENTIAL, DRAFT, SIGNED)"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'stamp'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Stamp className="w-3.5 h-3.5" />
+              Stamp
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('whiteout')}
+              title="Whiteout / cover unwanted areas cleanly"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                activeTool === 'whiteout'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              Whiteout
             </button>
 
             <button
@@ -8623,6 +8995,159 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
           <div className="h-5 w-px bg-slate-200 shrink-0" />
 
+          {/* Reader Pro Contextual Formatting Controls (Font, Size, B/I/U, Shapes, Stamps, Color) */}
+          {(activeTool === 'addText' ||
+            activeTool === 'editText' ||
+            selectedAnn?.kind === 'text' ||
+            selectedAnn?.kind === 'editText') && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <select
+                value={selectedAnn?.fontFamily || activeFontFamily}
+                onChange={(e) => {
+                  const val = e.target.value as 'Helvetica' | 'Times' | 'Courier';
+                  setActiveFontFamily(val);
+                  if (selectedAnn) {
+                    commitAnnotations(
+                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, fontFamily: val } : a)),
+                    );
+                  }
+                }}
+                className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white"
+              >
+                <option value="Helvetica">Sans (Helvetica)</option>
+                <option value="Times">Serif (Times)</option>
+                <option value="Courier">Mono (Courier)</option>
+              </select>
+              <select
+                value={Math.round(selectedAnn?.fontSize || activeFontSize)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setActiveFontSize(val);
+                  if (selectedAnn) {
+                    commitAnnotations(
+                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, fontSize: val } : a)),
+                    );
+                  }
+                }}
+                className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white tabular-nums"
+              >
+                {[7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36].map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}pt
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !(selectedAnn?.bold ?? activeBold);
+                  setActiveBold(next);
+                  if (selectedAnn) {
+                    commitAnnotations(
+                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, bold: next } : a)),
+                    );
+                  }
+                }}
+                className={`p-1.5 rounded border text-xs ${
+                  (selectedAnn?.bold ?? activeBold)
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+                title="Bold"
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !(selectedAnn?.italic ?? activeItalic);
+                  setActiveItalic(next);
+                  if (selectedAnn) {
+                    commitAnnotations(
+                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, italic: next } : a)),
+                    );
+                  }
+                }}
+                className={`p-1.5 rounded border text-xs ${
+                  (selectedAnn?.italic ?? activeItalic)
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+                title="Italic"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !(selectedAnn?.underline ?? activeUnderline);
+                  setActiveUnderline(next);
+                  if (selectedAnn) {
+                    commitAnnotations(
+                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, underline: next } : a)),
+                    );
+                  }
+                }}
+                className={`p-1.5 rounded border text-xs ${
+                  (selectedAnn?.underline ?? activeUnderline)
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+                title="Underline"
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {activeTool === 'shape' && (
+            <div className="flex items-center gap-1 shrink-0">
+              {(['box', 'line', 'check', 'cross'] as ShapeType[]).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setActiveShape(s)}
+                  className={`px-2 py-1 text-xs font-medium rounded border capitalize ${
+                    activeShape === s ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeTool === 'stamp' && (
+            <select
+              value={activeStamp}
+              onChange={(e) => setActiveStamp(e.target.value as StampLabel)}
+              className="px-2.5 py-1 text-xs font-medium border border-slate-200 rounded-md bg-white shrink-0"
+            >
+              <option value="APPROVED">APPROVED</option>
+              <option value="CONFIDENTIAL">CONFIDENTIAL</option>
+              <option value="DRAFT">DRAFT</option>
+              <option value="SIGNED">SIGNED</option>
+            </select>
+          )}
+
+          {(activeTool === 'addText' || activeTool === 'editText' || activeTool === 'draw' || activeTool === 'shape') && (
+            <input
+              type="color"
+              value={selectedAnn?.color || activeColor}
+              onChange={(e) => {
+                const col = e.target.value;
+                setActiveColor(col);
+                if (selectedAnn) {
+                  commitAnnotations(
+                    annotations.map((a) => (a.id === selectedAnn.id ? { ...a, color: col } : a)),
+                  );
+                }
+              }}
+              title="Text / Stroke Color"
+              className="w-7 h-7 rounded border border-slate-200 cursor-pointer p-0.5 bg-white shrink-0"
+            />
+          )}
+
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -8662,7 +9187,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
         )
       ) : (
-        !collapseTopMenus && (
+        !collapseTopMenus && !flipBookMode && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto w-full max-w-full min-w-0">
           <div className="flex items-center gap-1 shrink-0">
             {[
@@ -9028,6 +9553,173 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         )
       )}
 
+      {/* Interactive Fillable PDF Form Bar (Auto-appears whenever PDF has AcroForm fields — Works 100% Offline) */}
+      {acroFieldStats.totalFields > 0 && !flipBookMode && !isReadingAloud && (
+        <div className="bg-blue-50/90 border-b border-blue-200 px-3 sm:px-5 py-1.5 flex items-center gap-2 overflow-x-auto text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-blue-950 whitespace-nowrap shrink-0">
+            <FileText className="w-3.5 h-3.5 text-blue-600" />
+            Fillable Form
+            <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[11px] font-mono tabular-nums text-blue-800">
+              {acroFieldStats.filledCount}/{acroFieldStats.totalFields}
+            </span>
+          </span>
+
+          {activeTool !== 'select' && (
+            <button
+              type="button"
+              onClick={() => setActiveTool('select')}
+              className="px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] whitespace-nowrap shrink-0"
+            >
+              Click to Fill Fields
+            </button>
+          )}
+
+          <div className="h-4 w-px bg-blue-200 shrink-0" />
+
+          {/* Live Text Format Controls for Fillable Text & Descriptive Boxes */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[11px] font-medium text-blue-900/80 whitespace-nowrap">Box Text:</span>
+            <select
+              value={acroTextFormat.fontFamily || 'Helvetica'}
+              onChange={(e) => {
+                setAcroUseCustomFormat(true);
+                setAcroTextFormat((prev) => ({
+                  ...prev,
+                  fontFamily: e.target.value as AcroFormFontFamily,
+                }));
+              }}
+              aria-label="Form text font family"
+              title="Font family for text & descriptive boxes"
+              className="px-2 py-1 text-[11px] font-medium rounded border border-blue-200 bg-white text-slate-800"
+            >
+              <option value="Helvetica">Helvetica</option>
+              <option value="Helvetica-Bold">Helvetica Bold</option>
+              <option value="Times-Roman">Times New Roman</option>
+              <option value="Times-Bold">Times Bold</option>
+              <option value="Courier">Courier Mono</option>
+              <option value="Courier-Bold">Courier Bold</option>
+            </select>
+
+            <select
+              value={acroTextFormat.fontSize ?? 10}
+              onChange={(e) => {
+                setAcroUseCustomFormat(true);
+                setAcroTextFormat((prev) => ({
+                  ...prev,
+                  fontSize: Number(e.target.value),
+                }));
+              }}
+              aria-label="Form text font size"
+              title="Font size (pt) for text & descriptive boxes"
+              className="px-1.5 py-1 text-[11px] font-semibold tabular-nums rounded border border-blue-200 bg-white text-slate-800"
+            >
+              {[7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20].map((sz) => (
+                <option key={sz} value={sz}>
+                  {sz}pt
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="color"
+              value={acroTextFormat.textColorHex || '#0f172a'}
+              onChange={(e) => {
+                setAcroUseCustomFormat(true);
+                setAcroTextFormat((prev) => ({
+                  ...prev,
+                  textColorHex: e.target.value,
+                }));
+              }}
+              title="Form text color"
+              className="w-6 h-6 rounded border border-blue-200 cursor-pointer p-0.5 bg-white shrink-0"
+            />
+
+            <div className="hidden md:flex items-center gap-0.5">
+              {['#0f172a', '#1e3a8a', '#1d4ed8', '#b91c1c', '#047857'].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  title={`Ink ${hex}`}
+                  onClick={() => {
+                    setAcroUseCustomFormat(true);
+                    setAcroTextFormat((prev) => ({ ...prev, textColorHex: hex }));
+                  }}
+                  className={`w-3.5 h-3.5 rounded-full border ${
+                    (acroTextFormat.textColorHex || '#0f172a') === hex
+                      ? 'ring-2 ring-blue-600 border-white scale-110'
+                      : 'border-slate-300'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+            </div>
+
+            <div className="flex items-center rounded border border-blue-200 bg-white overflow-hidden">
+              {(['left', 'center', 'right'] as AcroFormTextAlign[]).map((al) => (
+                <button
+                  key={al}
+                  type="button"
+                  onClick={() => {
+                    setAcroUseCustomFormat(true);
+                    setAcroTextFormat((prev) => ({ ...prev, textAlign: al }));
+                  }}
+                  title={`Align ${al}`}
+                  className={`px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                    (acroTextFormat.textAlign || 'left') === al
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:bg-blue-50'
+                  }`}
+                >
+                  {al[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="h-4 w-px bg-blue-200 shrink-0" />
+
+          <label className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-950 cursor-pointer whitespace-nowrap shrink-0">
+            <input
+              type="checkbox"
+              checked={acroHighlightFields}
+              onChange={(e) => setAcroHighlightFields(e.target.checked)}
+              className="rounded border-blue-300 text-blue-600"
+            />
+            Highlight Fields
+          </label>
+
+          <label
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-950 cursor-pointer whitespace-nowrap shrink-0"
+            title="Lock filled answers permanently as static PDF text on save (leave unchecked to keep editable)"
+          >
+            <input
+              type="checkbox"
+              checked={acroFlattenOnSave}
+              onChange={(e) => setAcroFlattenOnSave(e.target.checked)}
+              className="rounded border-blue-300 text-blue-600"
+            />
+            Flatten on Save
+          </label>
+
+          <button
+            type="button"
+            onClick={handleClearAllAcroFields}
+            className="px-2 py-1 rounded border border-blue-200 bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0"
+          >
+            Clear Form
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveDirectNative}
+            className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-2xs"
+          >
+            <Save className="w-3 h-3" />
+            Save Filled PDF
+          </button>
+        </div>
+      )}
+
       {/* Embedded Digital Signatures Verification Drawer */}
       {showSigDetails && detectedSignatures.length > 0 && (
         <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2.5 text-xs text-emerald-950 space-y-2">
@@ -9321,35 +10013,98 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               </div>
             )}
 
-            {/* Tab 2: PDF Bookmarks / Table of Contents */}
+            {/* Tab 2: Personal Page Bookmarks + Embedded PDF Outline */}
             {sidebarTab === 'outline' && (
-              <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-                {outlineItems.length === 0 ? (
-                  <div className="text-center py-8 px-3 text-xs text-slate-500 space-y-2">
-                    <Bookmark className="w-5 h-5 mx-auto text-slate-300" />
-                    <p>This PDF does not contain embedded bookmarks.</p>
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+                {/* Acrobat Reader Pro Personal Bookmarks */}
+                <div className="space-y-1.5 pb-2.5 border-b border-slate-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+                    My Bookmarks ({userBookmarks.length})
                   </div>
-                ) : (
-                  outlineItems.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={!item.pageNumber}
-                      onClick={() => {
-                        if (item.pageNumber) scrollToPage(item.pageNumber);
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={newBookmarkLabel}
+                      onChange={(e) => setNewBookmarkLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleAddCurrentPageBookmark();
                       }}
-                      style={{ paddingLeft: `${8 + item.level * 12}px` }}
-                      className="w-full pr-2 py-1.5 rounded-lg text-left text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-between gap-2 disabled:opacity-50"
+                      placeholder={`Label p.${currentPage}...`}
+                      className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-slate-200 bg-white outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCurrentPageBookmark}
+                      title={`Bookmark Page ${currentPage}`}
+                      className="px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold shrink-0"
                     >
-                      <span className="truncate">{item.title}</span>
-                      {item.pageNumber && (
-                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                          p.{item.pageNumber}
-                        </span>
-                      )}
+                      + Add
                     </button>
-                  ))
-                )}
+                  </div>
+                  {userBookmarks.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {userBookmarks.map((bm) => (
+                        <div
+                          key={bm.id}
+                          className="flex items-center justify-between gap-1 px-2 py-1 rounded-lg bg-blue-50/70 hover:bg-blue-100/70 text-xs text-slate-800"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => scrollToPage(bm.pageNumber)}
+                            className="flex-1 min-w-0 text-left flex items-center gap-1.5"
+                          >
+                            <Bookmark className="w-3 h-3 text-blue-600 shrink-0" />
+                            <span className="truncate font-medium">{bm.label}</span>
+                            <span className="text-[10px] font-mono text-slate-500 ml-auto shrink-0">
+                              p.{bm.pageNumber}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUserBookmark(bm.id)}
+                            title="Remove bookmark"
+                            className="p-0.5 text-slate-400 hover:text-red-600 shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Embedded PDF Table of Contents / Outline */}
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+                    Document Outline
+                  </div>
+                  {outlineItems.length === 0 ? (
+                    <div className="text-center py-5 px-3 text-xs text-slate-500 space-y-1.5">
+                      <Bookmark className="w-4 h-4 mx-auto text-slate-300" />
+                      <p>No embedded table of contents in this PDF.</p>
+                    </div>
+                  ) : (
+                    outlineItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={!item.pageNumber}
+                        onClick={() => {
+                          if (item.pageNumber) scrollToPage(item.pageNumber);
+                        }}
+                        style={{ paddingLeft: `${8 + item.level * 12}px` }}
+                        className="w-full pr-2 py-1.5 rounded-lg text-left text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-between gap-2 disabled:opacity-50"
+                      >
+                        <span className="truncate">{item.title}</span>
+                        {item.pageNumber && (
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            p.{item.pageNumber}
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
             )}
 
@@ -9409,6 +10164,21 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           </aside>
         )}
 
+        {flipBookMode && pdfDoc && numPages > 0 ? (
+          <PdfFlipBookView
+            pdfDoc={pdfDoc}
+            numPages={numPages}
+            currentPage={currentPage}
+            onPageChange={setCurrentPage}
+            pageRotations={pageRotations}
+            onRotateCurrentPage={handleRotateCurrentPage}
+            tint={tint}
+            onTintChange={setTint}
+            docTitle={docItem.title}
+            isReader={isReader}
+            onExitFlipBook={handleExitFlipBook}
+          />
+        ) : (
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
@@ -9512,11 +10282,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   onJumpToPage={scrollToPage}
                   docId={docItem.id}
                   registerPageEl={registerPageEl}
+                  acroWidgets={acroWidgetsByPage[pageNum]}
+                  acroFormValues={acroFormValues}
+                  acroDirtyFields={acroDirtyFields}
+                  onChangeAcroField={handleChangeAcroField}
+                  acroHighlightFields={acroHighlightFields}
+                  acroTextFormat={acroTextFormat}
+                  acroUseCustomFormat={acroUseCustomFormat}
                 />
               );
             })}
           </div>
         </div>
+        )}
       </div>
 
       {/* Instant Floating Selection Translate Card (when user highlights a word or sentence in View/Select mode) */}

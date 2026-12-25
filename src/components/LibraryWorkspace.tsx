@@ -45,6 +45,9 @@ import {
 import type { DocFlowDocument, DocFlowFolder, WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from './LegalPages';
 import { GoogleAdSlot } from './GoogleAdSlot';
+import { Cartoon3DIcon, type Cartoon3DIconName } from './Cartoon3DIcon';
+import { DocFlowLogo } from './DocFlowLogo';
+import { SiteRatingCompactBadge, SiteRatingWidget } from './SiteRatingWidget';
 
 interface LibraryWorkspaceProps {
   documents: DocFlowDocument[];
@@ -78,6 +81,9 @@ interface LibraryWorkspaceProps {
   onNavigateSection: (section: WorkspaceSection) => void;
   onNavigateLegal: (target: LegalPageKind) => void;
   onOpenDonate?: () => void;
+  onTrySamplePdf?: (mode: 'read-aloud' | 'edit' | 'convert') => Promise<void>;
+  onOpenDemo?: () => void;
+  userDisplayName?: string | null;
 }
 
 const MY_PDFS_STORAGE_KEY = 'docflow_mypdfs_folder_name';
@@ -100,7 +106,7 @@ const FOLDER_VIEW_OPTIONS: Array<{
 
 interface SubToolAction {
   label: string;
-  icon?: React.ComponentType<{ className?: string }>;
+  cartoonIcon?: Cartoon3DIconName;
   onAction?: 'pdf-to-image';
 }
 
@@ -108,8 +114,8 @@ interface ToolGroupDef {
   section: WorkspaceSection;
   href: string;
   title: string;
-  icon: React.ComponentType<{ className?: string }>;
-  iconBoxClass: string;
+  subtitle: string;
+  cartoonIcon: Cartoon3DIconName;
   hoverBorderClass: string;
   actionHoverClass: string;
   actions: SubToolAction[];
@@ -119,72 +125,67 @@ const PDF_TOOL_GROUPS: ToolGroupDef[] = [
   {
     section: 'viewer',
     href: '/editor',
-    title: 'PDF Viewer & Editor',
-    icon: BookOpen,
-    iconBoxClass:
-      'bg-blue-50 text-blue-600 border border-blue-200/80 dark:bg-blue-600/15 dark:text-[#60a5fa] dark:border-blue-500/30',
-    hoverBorderClass: 'hover:border-blue-300 dark:hover:border-blue-500/40',
+    title: 'PDF Viewer, Editor & Voice Reader',
+    subtitle: 'Edit text in-place, e-sign, highlight, or listen & sing aloud in 40+ languages.',
+    cartoonIcon: 'viewer',
+    hoverBorderClass: 'hover:border-emerald-300 dark:hover:border-emerald-500/45',
     actionHoverClass:
-      'hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:hover:border-blue-400/50 dark:hover:bg-blue-500/15 dark:hover:text-white',
+      'hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:border-emerald-400/50 dark:hover:bg-emerald-500/15 dark:hover:text-white',
     actions: [
-      { label: 'Edit Text' },
-      { label: 'Sign PDF' },
-      { label: 'Highlight' },
-      { label: 'Read Aloud' },
+      { label: 'Edit Text', cartoonIcon: 'edit' },
+      { label: 'Sign PDF', cartoonIcon: 'tools' },
+      { label: 'Highlight', cartoonIcon: 'reader' },
+      { label: 'Read & Sing Aloud', cartoonIcon: 'audio' },
     ],
   },
   {
     section: 'scanner',
     href: '/scanner',
     title: 'Live Camera & Hardware Scanner',
-    icon: Camera,
-    iconBoxClass:
-      'bg-emerald-50 text-emerald-600 border border-emerald-200/80 dark:bg-emerald-500/15 dark:text-[#34d399] dark:border-emerald-500/30',
-    hoverBorderClass: 'hover:border-emerald-300 dark:hover:border-emerald-500/40',
+    subtitle: 'Scan paper with webcam, phone, or USB/Wi-Fi scanner into editable, searchable PDFs.',
+    cartoonIcon: 'scanner',
+    hoverBorderClass: 'hover:border-cyan-300 dark:hover:border-cyan-500/45',
     actionHoverClass:
-      'hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:border-emerald-400/50 dark:hover:bg-emerald-500/15 dark:hover:text-white',
+      'hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:hover:border-cyan-400/50 dark:hover:bg-cyan-500/15 dark:hover:text-white',
     actions: [
       { label: 'Live Camera' },
       { label: 'USB & Wi-Fi Scanner' },
       { label: 'Auto Crop' },
       { label: 'B&W / Paper Filter' },
-      { label: 'Save A4 PDF' },
+      { label: 'Save Editable PDF' },
     ],
   },
   {
     section: 'organizer',
     href: '/organize',
     title: 'Organise & Compress',
-    icon: Layers,
-    iconBoxClass:
-      'bg-rose-50 text-rose-600 border border-rose-200/80 dark:bg-rose-500/15 dark:text-[#fb7185] dark:border-rose-500/30',
-    hoverBorderClass: 'hover:border-rose-300 dark:hover:border-rose-500/40',
+    subtitle: 'Merge multiple files, split pages, re-order, rotate, or shrink file size locally.',
+    cartoonIcon: 'organizer',
+    hoverBorderClass: 'hover:border-purple-300 dark:hover:border-purple-500/45',
     actionHoverClass:
-      'hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:hover:border-rose-400/50 dark:hover:bg-rose-500/15 dark:hover:text-white',
+      'hover:border-purple-300 hover:bg-purple-50 hover:text-purple-800 dark:hover:border-purple-400/50 dark:hover:bg-purple-500/15 dark:hover:text-white',
     actions: [
-      { label: 'Merge', icon: Layers },
-      { label: 'Split', icon: Scissors },
-      { label: 'Re-order', icon: Wrench },
-      { label: 'Rotate', icon: RotateCw },
-      { label: 'Compress', icon: Minimize2 },
+      { label: 'Merge', cartoonIcon: 'merge' },
+      { label: 'Split', cartoonIcon: 'split' },
+      { label: 'Re-order', cartoonIcon: 'tools' },
+      { label: 'Rotate', cartoonIcon: 'rotate' },
+      { label: 'Compress', cartoonIcon: 'compress' },
     ],
   },
   {
     section: 'ai-studio',
     href: '/convert',
-    title: 'Offline OCR & Converter',
-    icon: Sparkles,
-    iconBoxClass:
-      'bg-amber-50 text-amber-600 border border-amber-200/80 dark:bg-amber-500/15 dark:text-[#fbbf24] dark:border-amber-500/30',
-    hoverBorderClass: 'hover:border-amber-300 dark:hover:border-amber-500/40',
+    title: 'Smart OCR & Office Converter',
+    subtitle: 'Turn scanned tables & PDFs into editable Word, Excel, PowerPoint, or 600 DPI images.',
+    cartoonIcon: 'ocr',
+    hoverBorderClass: 'hover:border-amber-300 dark:hover:border-amber-500/45',
     actionHoverClass:
-      'hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 dark:hover:border-amber-400/50 dark:hover:bg-amber-500/15 dark:hover:text-white',
+      'hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 dark:hover:border-amber-400/50 dark:hover:bg-amber-500/15 dark:hover:text-white',
     actions: [
-      { label: 'Extract Text', icon: FileText },
-      { label: 'Convert to Word', icon: FileText },
-      { label: 'Excel', icon: FileSpreadsheet },
-      { label: 'PowerPoint', icon: Presentation },
-      { label: 'High-Res Image (JPG, PNG, SVG)', icon: ImageIcon, onAction: 'pdf-to-image' },
+      { label: 'Convert to Word', cartoonIcon: 'word' },
+      { label: 'Excel Tables', cartoonIcon: 'excel' },
+      { label: 'PowerPoint', cartoonIcon: 'ppt' },
+      { label: 'High-Res Image (JPG, PNG, SVG)', cartoonIcon: 'image', onAction: 'pdf-to-image' },
     ],
   },
 ];
@@ -257,9 +258,13 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
   onNavigateSection,
   onNavigateLegal,
   onOpenDonate,
+  onTrySamplePdf,
+  onOpenDemo,
+  userDisplayName,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'starred' | 'offline' | string>('all');
   const [dragActive, setDragActive] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState<'read-aloud' | 'edit' | 'convert' | null>(null);
   const [urlInput, setUrlInput] = useState('');
   const [urlTitle, setUrlTitle] = useState('');
   const [showUrlModal, setShowUrlModal] = useState(false);
@@ -537,7 +542,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       }}
       onDrop={handleDrop}
     >
-      <div className="flex-1 flex flex-col px-4 sm:px-8 lg:px-14 py-8 lg:py-9 gap-7 max-w-[1380px] w-full mx-auto">
+      <div className="flex-1 flex flex-col px-3 sm:px-6 lg:px-8 pt-3 sm:pt-4 lg:pt-5 pb-8 lg:pb-9 gap-6 max-w-[1440px] w-full mx-auto">
         <input
           ref={fileInputRef}
           type="file"
@@ -562,56 +567,63 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
           </div>
         )}
 
-        {/* High-Impact Hero Banner (Light default + Dark blueprint mode) */}
+        {/* Top Corner Brand Lockup (meeting point of Left Sidebar & Top Toolbar) + High-Impact Hero */}
         <section
           aria-label="123PDFWORLD Overview"
-          className="text-center max-w-3xl mx-auto w-full flex flex-col items-center gap-4 pt-1"
+          className="w-full flex flex-col md:flex-row items-center md:items-start gap-5 md:gap-6 lg:gap-8"
         >
-          <span className="font-mono text-[11px] sm:text-xs font-semibold tracking-[0.06em] uppercase text-blue-600 dark:text-[#60a5fa]">
-            100% Private &amp; In-Browser &middot; Zero Cloud Uploads
-          </span>
-
-          <div className="space-y-2.5">
-            <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.35rem] font-extrabold tracking-[-0.04em] leading-[1.06] text-balance bg-gradient-to-b from-slate-950 via-slate-800 to-slate-600 dark:from-white dark:to-slate-400 bg-clip-text text-transparent">
-              Free Online PDF Tools
-            </h1>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-[#94a3b8] max-w-2xl mx-auto leading-relaxed">
-              Edit, scan, organize, compress, run offline OCR, and convert PDFs privately in your browser.
-            </p>
+          {/* Large Brand Logo & Title anchored at the exact top-left corner of the main page */}
+          <div className="shrink-0 self-start flex flex-col items-center gap-2 p-2 sm:p-2.5 rounded-3xl bg-white/85 dark:bg-[#111c34]/80 border border-slate-200/80 dark:border-white/[0.08] shadow-sm">
+            <DocFlowLogo size="xl" layout="stacked" tone="auto" />
+            <SiteRatingCompactBadge />
           </div>
 
-          {/* Primary Action Strip (3D pop-up hover buttons) */}
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+          <div className="flex-1 min-w-0 flex flex-col items-center md:items-start text-center md:text-left gap-4 pt-0.5">
+            <span className="font-mono text-[11px] sm:text-xs font-semibold tracking-[0.06em] uppercase text-blue-600 dark:text-[#60a5fa]">
+              100% Free &amp; Private In-Browser &middot; No Sign-Up Required
+            </span>
+
+            <div className="space-y-2">
+              <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.9rem] xl:text-[3.2rem] font-extrabold tracking-[-0.04em] leading-[1.06] text-balance bg-gradient-to-b from-slate-950 via-slate-800 to-slate-600 dark:from-white dark:to-slate-300 bg-clip-text text-transparent">
+                Edit, Listen, Scan &amp; Convert Any PDF
+              </h1>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-[#94a3b8] max-w-2xl leading-relaxed">
+                Turn PDFs into audiobooks or songs, convert scanned tables to Word &amp; Excel, edit text &amp; e-sign — directly on your device with zero uploads.
+              </p>
+            </div>
+
+            {/* Primary Action Strip with Vibrant Animated 3D Cartoon Icons */}
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 sm:gap-3 pt-0.5">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="btn-3d-prominent inline-flex items-center gap-2.5 px-5 py-2.5 rounded-xl text-sm font-semibold bg-gradient-to-br from-[#2563eb] to-[#1e40af] text-white border border-blue-500/30 dark:border-white/25 hover:from-[#3b82f6] hover:to-[#1d4ed8] shadow-[0_6px_18px_rgba(37,99,235,0.35)] transition-all whitespace-nowrap shrink-0"
+              className="btn-3d-prominent inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl text-sm font-bold bg-gradient-to-br from-[#2563eb] to-[#1e40af] text-white border border-blue-400/40 dark:border-white/25 hover:from-[#3b82f6] hover:to-[#1d4ed8] shadow-[0_8px_22px_rgba(37,99,235,0.36)] transition-all whitespace-nowrap shrink-0"
             >
-              <Upload className="w-4 h-4" />
-              Upload PDF / Image
+              <Cartoon3DIcon name="upload" size="sm" animate />
+              Drop or Pick PDF / Image
             </button>
             <button
               type="button"
               onClick={onOpenScanner}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-emerald-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-cyan-400 hover:bg-cyan-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-cyan-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
             >
-              <Camera className="w-4 h-4 text-emerald-600 dark:text-[#34d399]" />
+              <Cartoon3DIcon name="scanner" size="sm" animate={false} />
               Scan Photo
             </button>
             <button
               type="button"
               onClick={onCreateBlankPdf}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
             >
-              <FilePlus2 className="w-4 h-4 text-blue-600 dark:text-[#60a5fa]" />
+              <Cartoon3DIcon name="blank" size="sm" animate={false} />
               Blank PDF
             </button>
             <button
               type="button"
               onClick={() => setShowUrlModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
             >
-              <Link2 className="w-4 h-4 text-blue-600 dark:text-[#60a5fa]" />
+              <Cartoon3DIcon name="url" size="sm" animate={false} />
               Import URL
             </button>
             {driveFolderUrl ? (
@@ -620,9 +632,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Open your folder in Google Drive"
-                className="btn-3d inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-emerald-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
+                className="btn-3d inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-emerald-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
               >
-                <HardDrive className="w-4 h-4 text-emerald-600 dark:text-[#34d399]" />
+                <Cartoon3DIcon name="drive" size="sm" animate={false} />
                 Open Drive
                 <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
               </a>
@@ -632,16 +644,90 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 onClick={onConnectDrive}
                 disabled={!isOnline}
                 title="Connect Google Drive to sync across devices"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] disabled:opacity-50 transition-all whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-emerald-500/40 dark:hover:bg-[#182849] disabled:opacity-50 transition-all whitespace-nowrap shrink-0"
               >
-                <HardDrive className="w-4 h-4 text-slate-500 dark:text-[#94a3b8]" />
+                <Cartoon3DIcon name="drive" size="sm" animate={false} />
                 Connect Drive
               </button>
             )}
           </div>
 
+          {/* Instant 1-Click Interactive Tryout Strip — eliminates empty-state bounce for first-time visitors */}
+          {onTrySamplePdf && (
+            <div className="w-full max-w-3xl rounded-2xl bg-white/95 dark:bg-[#111c34]/90 border border-blue-200/80 dark:border-blue-500/25 shadow-xs px-4 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-center sm:text-left shrink-0">
+                <p className="font-display text-xs font-extrabold uppercase tracking-[0.06em] text-blue-700 dark:text-sky-400">
+                  No PDF handy? Try live in 1 click
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Loads an instant interactive sample — zero upload needed.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={sampleBusy !== null}
+                  onClick={async () => {
+                    setSampleBusy('read-aloud');
+                    try {
+                      await onTrySamplePdf('read-aloud');
+                    } finally {
+                      setSampleBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:border-emerald-400 hover:bg-emerald-100/80 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-400/30 dark:hover:bg-emerald-500/25 transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Cartoon3DIcon name="audio" size="xs" animate={false} />
+                  {sampleBusy === 'read-aloud' ? 'Opening...' : 'Listen / Sing Aloud'}
+                </button>
+                <button
+                  type="button"
+                  disabled={sampleBusy !== null}
+                  onClick={async () => {
+                    setSampleBusy('convert');
+                    try {
+                      await onTrySamplePdf('convert');
+                    } finally {
+                      setSampleBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:border-amber-400 hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:border-amber-400/30 dark:hover:bg-amber-500/25 transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Cartoon3DIcon name="excel" size="xs" animate={false} />
+                  {sampleBusy === 'convert' ? 'Loading...' : 'Table → Word / Excel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={sampleBusy !== null}
+                  onClick={async () => {
+                    setSampleBusy('edit');
+                    try {
+                      await onTrySamplePdf('edit');
+                    } finally {
+                      setSampleBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:border-blue-400 hover:bg-blue-100/80 dark:bg-blue-500/15 dark:text-blue-200 dark:border-blue-400/30 dark:hover:bg-blue-500/25 transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Cartoon3DIcon name="edit" size="xs" animate={false} />
+                  {sampleBusy === 'edit' ? 'Opening...' : 'Edit & E-Sign'}
+                </button>
+                {onOpenDemo && (
+                  <button
+                    type="button"
+                    onClick={onOpenDemo}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:border-indigo-400 hover:bg-indigo-100/80 dark:bg-indigo-500/15 dark:text-indigo-200 dark:border-indigo-400/30 dark:hover:bg-indigo-500/25 transition-colors whitespace-nowrap"
+                  >
+                    <Cartoon3DIcon name="demo" size="xs" animate={false} />
+                    Live Walkthrough
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Tech Search Bar + Unboxed Sync Info */}
-          <div className="max-w-[600px] mx-auto w-full space-y-2 pt-1">
+          <div className="max-w-[640px] mx-auto md:mx-0 w-full space-y-2 pt-0.5">
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-slate-400 dark:text-[#64748b] absolute left-4 pointer-events-none" />
               <input
@@ -651,7 +737,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder={`Search ${myPdfsName}, OCR text, or summaries (Ctrl+F)...`}
                 aria-label="Search PDF library"
-                className="w-full pl-11 pr-10 py-3.5 rounded-[14px] bg-white dark:bg-[#111c34]/75 border border-slate-200 dark:border-white/[0.08] shadow-xs text-sm text-slate-900 dark:text-[#f8fafc] placeholder:text-slate-400 dark:placeholder:text-[#64748b] focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
+                className="w-full pl-11 pr-10 py-3 rounded-[14px] bg-white dark:bg-[#111c34]/75 border border-slate-200 dark:border-white/[0.08] shadow-xs text-sm text-slate-900 dark:text-[#f8fafc] placeholder:text-slate-400 dark:placeholder:text-[#64748b] focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
               />
               {searchQuery && (
                 <button
@@ -666,7 +752,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-500 dark:text-[#94a3b8]">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-slate-500 dark:text-[#94a3b8]">
               {isOnline ? (
                 <Cloud
                   className={`w-3.5 h-3.5 shrink-0 ${
@@ -701,72 +787,70 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               )}
             </div>
           </div>
+          </div>
         </section>
 
-        {/* 4 High-Tech Feature Suite Panes */}
+        {/* 4 Vibrant Feature Suite Panes with Large Animated 3D Pixar-Style Cartoon Icons */}
         <section aria-labelledby="docflow-tools-heading" className="space-y-3">
           <h2 id="docflow-tools-heading" className="sr-only">
             PDF Tools
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {PDF_TOOL_GROUPS.map((group) => {
-              const GroupIcon = group.icon;
-              return (
-                <div
-                  key={group.section}
-                  className={`card-3d rounded-[20px] bg-white dark:bg-[#111c34] border border-slate-200/90 dark:border-white/[0.08] shadow-xs dark:shadow-none ${group.hoverBorderClass} p-6 flex flex-col gap-4.5`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <a
-                      href={group.href}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        onNavigateSection(group.section);
-                      }}
-                      className="flex items-center gap-3.5 group min-w-0"
-                    >
-                      <span
-                        className={`w-12 h-12 rounded-[14px] flex items-center justify-center shrink-0 ${group.iconBoxClass}`}
-                      >
-                        <GroupIcon className="w-6 h-6" />
-                      </span>
-                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] transition-colors truncate">
+            {PDF_TOOL_GROUPS.map((group) => (
+              <div
+                key={group.section}
+                className={`card-3d rounded-[22px] bg-white dark:bg-[#111c34] border border-slate-200/90 dark:border-white/[0.08] shadow-xs dark:shadow-none ${group.hoverBorderClass} p-5 sm:p-6 flex flex-col gap-4`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <a
+                    href={group.href}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigateSection(group.section);
+                    }}
+                    className="flex items-center gap-4 group min-w-0"
+                  >
+                    <Cartoon3DIcon name={group.cartoonIcon} size="xl" animate />
+                    <div className="min-w-0">
+                      <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] transition-colors leading-snug">
                         {group.title}
                       </h3>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => onNavigateSection(group.section)}
-                      aria-label={`Open ${group.title}`}
-                      className="p-2 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 dark:text-[#64748b] dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors shrink-0"
-                    >
-                      <ArrowUpRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {group.actions.map((action) => {
-                      const ActionIcon = action.icon;
-                      return (
-                        <button
-                          key={action.label}
-                          type="button"
-                          onClick={() =>
-                            action.onAction === 'pdf-to-image'
-                              ? onOpenPdfToImage()
-                              : onNavigateSection(group.section)
-                          }
-                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200/90 dark:text-[#94a3b8] dark:bg-white/[0.04] dark:border-white/[0.08] ${group.actionHoverClass} transition-colors whitespace-nowrap`}
-                        >
-                          {ActionIcon && <ActionIcon className="w-3.5 h-3.5 opacity-80" />}
-                          {action.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                        {group.subtitle}
+                      </p>
+                    </div>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection(group.section)}
+                    aria-label={`Open ${group.title}`}
+                    className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-100 dark:text-[#64748b] dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors shrink-0"
+                  >
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
                 </div>
-              );
-            })}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {group.actions.map((action) => (
+                    <button
+                      key={action.label}
+                      type="button"
+                      onClick={() =>
+                        action.onAction === 'pdf-to-image'
+                          ? onOpenPdfToImage()
+                          : onNavigateSection(group.section)
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200/90 dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] ${group.actionHoverClass} transition-colors whitespace-nowrap`}
+                    >
+                      {action.cartoonIcon && (
+                        <Cartoon3DIcon name={action.cartoonIcon} size="xs" animate={false} />
+                      )}
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </section>
 
@@ -1547,6 +1631,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             )}
           </div>
         </section>
+
+        {/* 5-Star Community Rating Section */}
+        <SiteRatingWidget defaultName={userDisplayName} />
 
         {/* Policy-compliant Google AdSense Unit */}
         <GoogleAdSlot placement="library" isOnline={isOnline} isOwner={isOwner} />

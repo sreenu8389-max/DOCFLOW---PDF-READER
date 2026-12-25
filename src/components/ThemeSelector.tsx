@@ -1,7 +1,8 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Check, ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { useTheme, type ThemePreference } from '../lib/theme';
 import { PortalPopover } from './PortalPopover';
+import { Cartoon3DIcon, type Cartoon3DIconName } from './Cartoon3DIcon';
 
 interface ThemeSelectorProps {
   compact?: boolean;
@@ -11,25 +12,25 @@ const THEME_OPTIONS: Array<{
   id: ThemePreference;
   label: string;
   description: string;
-  icon: React.ComponentType<{ className?: string }>;
+  iconName: Cartoon3DIconName;
 }> = [
   {
     id: 'light',
     label: 'Light',
     description: 'Bright crisp daylight workspace',
-    icon: Sun,
+    iconName: 'sun',
   },
   {
     id: 'dark',
     label: 'Dark',
     description: 'Deep navy blueprint theme',
-    icon: Moon,
+    iconName: 'moon',
   },
   {
     id: 'system',
     label: 'System Default',
     description: 'Match your device appearance',
-    icon: Monitor,
+    iconName: 'monitor',
   },
 ];
 
@@ -39,8 +40,8 @@ export const ThemeSelector: React.FC<ThemeSelectorProps> = ({ compact = false })
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const handleClose = useCallback(() => setOpen(false), []);
 
-  const ActiveIcon =
-    preference === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun;
+  const activeIconName: Cartoon3DIconName =
+    preference === 'system' ? 'monitor' : resolvedTheme === 'dark' ? 'moon' : 'sun';
   const activeLabel =
     preference === 'light' ? 'Light' : preference === 'dark' ? 'Dark' : 'System';
 
@@ -54,19 +55,11 @@ export const ThemeSelector: React.FC<ThemeSelectorProps> = ({ compact = false })
         aria-expanded={open}
         aria-label={`Theme: ${activeLabel}. Change appearance`}
         title={`Theme: ${activeLabel} (Light, Dark, System Default)`}
-        className={`inline-flex items-center gap-1.5 rounded-[10px] border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-          compact ? 'px-2.5 py-2' : 'px-3 py-2'
+        className={`inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+          compact ? 'px-2 py-1.5' : 'px-2.5 py-1.5'
         } bg-white text-slate-700 border-slate-200 hover:border-blue-400 hover:text-slate-900 dark:bg-white/[0.04] dark:text-slate-100 dark:border-white/[0.08] dark:hover:bg-white/[0.09] dark:hover:border-blue-400/50`}
       >
-        <ActiveIcon
-          className={`w-3.5 h-3.5 shrink-0 ${
-            preference === 'light'
-              ? 'text-amber-500'
-              : preference === 'dark'
-                ? 'text-sky-400'
-                : 'text-blue-600 dark:text-blue-400'
-          }`}
-        />
+        <Cartoon3DIcon name={activeIconName} size="sm" animate={false} />
         {!compact && <span className="hidden xl:inline">{activeLabel}</span>}
         <ChevronDown
           className={`w-3 h-3 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`}
@@ -87,7 +80,6 @@ export const ThemeSelector: React.FC<ThemeSelectorProps> = ({ compact = false })
           </span>
         </div>
         {THEME_OPTIONS.map((opt) => {
-          const Icon = opt.icon;
           const selected = preference === opt.id;
           return (
             <button
@@ -107,15 +99,7 @@ export const ThemeSelector: React.FC<ThemeSelectorProps> = ({ compact = false })
               }`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                    selected
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 text-slate-600 dark:bg-white/[0.06] dark:text-slate-300'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </span>
+                <Cartoon3DIcon name={opt.iconName} size="sm" animate={false} />
                 <span className="min-w-0">
                   <span className="block text-xs font-semibold truncate">{opt.label}</span>
                   <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate">

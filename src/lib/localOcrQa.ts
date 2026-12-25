@@ -580,12 +580,42 @@ export async function ocrCanvasToRegions(
       highResIndic: isIndicOrComplex,
       forVisionAi: false,
     });
-    const result = await worker.recognize(
+    let result = await worker.recognize(
       ocrCanvas,
       {},
       { text: true, blocks: true, hocr: false, tsv: false },
     );
-    const rawText = normalizeIndicText((result?.data?.text || '').trim());
+    let rawText = normalizeIndicText((result?.data?.text || '').trim());
+
+    // Script-purity guard: when offline multi-script pack (e.g. eng+hin+tel+tam) runs on a pure
+    // English financial/office scan, Tesseract occasionally hallucinates stray Indic chars inside
+    // English words/numbers (e.g. "drగ", "828౧06", "வழ௑"). Re-run cleanly with pure 'eng'!
+    if (lang !== 'eng' && lang.includes('eng') && rawText.length >= 20) {
+      const latinDigits = (rawText.match(/[A-Za-z0-9]/g) || []).length;
+      const indicChars = (rawText.match(/[\u0900-\u0D7F]/g) || []).length;
+      const totalScriptChars = latinDigits + indicChars;
+      if (
+        totalScriptChars >= 20 &&
+        indicChars > 0 &&
+        latinDigits / totalScriptChars >= 0.85 &&
+        indicChars / totalScriptChars <= 0.1
+      ) {
+        try {
+          const engWorker = await getOfflineOcrWorker('eng');
+          const engRes = await engWorker.recognize(
+            ocrCanvas,
+            {},
+            { text: true, blocks: true, hocr: false, tsv: false },
+          );
+          if (engRes?.data?.text && engRes.data.text.trim().length >= rawText.length * 0.65) {
+            result = engRes;
+            rawText = normalizeIndicText(engRes.data.text.trim());
+          }
+        } catch {
+          // keep original recognition if eng worker unavailable
+        }
+      }
+    }
 
     const collectedLines: TesseractLineLike[] = [];
     if (Array.isArray(result?.data?.blocks) && result.data.blocks.length > 0) {

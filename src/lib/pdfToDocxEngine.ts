@@ -3,7 +3,9 @@ import {
   BorderStyle,
   Document,
   HeightRule,
+  HorizontalPositionRelativeFrom,
   ImageRun,
+  LineRuleType,
   Packer,
   PageOrientation,
   Paragraph,
@@ -13,8 +15,10 @@ import {
   TableLayoutType,
   TableRow,
   TextRun,
+  TextWrappingType,
   UnderlineType,
   VerticalAlign,
+  VerticalPositionRelativeFrom,
   WidthType,
   type ITableCellBorders,
 } from 'docx';
@@ -335,6 +339,79 @@ function buildImageParagraph(
         type: 'png',
       }),
     ],
+  });
+}
+
+const PT_TO_EMU = 12700;
+
+function isWordFloatingOverlayImage(
+  img: VectorImageRect,
+  tables: DetectedVectorTable[],
+): boolean {
+  if (
+    img.isOverlay ||
+    img.kind === 'stamp' ||
+    img.kind === 'signature' ||
+    img.kind === 'logo'
+  ) {
+    return true;
+  }
+  // Any image overlapping a table or bordered box should float ON TOP of it rather than breaking cells!
+  return tables.some((t) => {
+    const ox = Math.max(0, Math.min(img.x1, t.x1) - Math.max(img.x0, t.x0));
+    const oy = Math.max(0, Math.min(img.y1, t.y1) - Math.max(img.y0, t.y0));
+    return ox > 4 && oy > 4;
+  });
+}
+
+function buildFloatingOverlayImageRun(
+  pngBytes: Uint8Array,
+  box: VectorImageRect,
+  pageWidthPt: number,
+  pageHeightPt: number,
+  zOrderIdx: number,
+): ImageRun {
+  const clampedX0 = Math.max(0, Math.min(pageWidthPt - 12, box.x0));
+  const clampedY0 = Math.max(0, Math.min(pageHeightPt - 12, box.y0));
+  const wPt = Math.max(12, Math.min(pageWidthPt - clampedX0, box.x1 - box.x0));
+  const hPt = Math.max(10, Math.min(pageHeightPt - clampedY0, box.y1 - box.y0));
+  const wPx = Math.max(16, Math.round(wPt * PT_TO_PX));
+  const hPx = Math.max(12, Math.round(hPt * PT_TO_PX));
+  const label =
+    box.label ||
+    (box.kind === 'stamp'
+      ? 'Stamp / Seal'
+      : box.kind === 'signature'
+        ? 'Signature'
+        : box.kind === 'logo'
+          ? 'Logo'
+          : `Overlay Image ${zOrderIdx + 1}`);
+
+  return new ImageRun({
+    data: pngBytes,
+    type: 'png',
+    transformation: { width: wPx, height: hPx },
+    altText: {
+      name: label,
+      title: label,
+      description: `${label} — floating overlay positioned on top of document content (click to move, resize, or delete)`,
+    },
+    floating: {
+      horizontalPosition: {
+        relative: HorizontalPositionRelativeFrom.PAGE,
+        offset: Math.round(clampedX0 * PT_TO_EMU),
+      },
+      verticalPosition: {
+        relative: VerticalPositionRelativeFrom.PAGE,
+        offset: Math.round(clampedY0 * PT_TO_EMU),
+      },
+      wrap: {
+        type: TextWrappingType.NONE,
+      },
+      behindDocument: false,
+      allowOverlap: true,
+      zIndex: 251658240 + zOrderIdx,
+    },
   });
 }
 
@@ -721,11 +798,14 @@ function buildSingleBoxTable(
 function buildVectorWordTable(
   tbl: DetectedVectorTable,
   printableWidthTwips: number,
+  tableFitScale = 1.0,
 ): Table {
   const numCols = Math.max(1, tbl.colXs.length - 1);
   const numRows = Math.max(1, tbl.rowYs.length - 1);
   const totalPt = Math.max(100, tbl.x1 - tbl.x0);
   const tableWidthTwips = Math.min(printableWidthTwips, Math.round(totalPt * PT_TO_TWIPS));
+  const isDenseFinancial = numRows >= 7 && numCols >= 4;
+  const fit = Math.max(0.76, Math.min(1.0, tableFitScale));
 
   const colWidthsTwips = Array.from({ length: numCols }, (_, c) => {
     const ptW = Math.max(18, tbl.colXs[c + 1] - tbl.colXs[c]);
@@ -752,10 +832,15 @@ function buildVectorWordTable(
     }
   }
 
+  const cellPadV = isDenseFinancial ? Math.round(18 * fit) : Math.round(28 * fit);
+  const cellPadH = isDenseFinancial ? 42 : 52;
+  const paraLineTwips = isDenseFinancial ? Math.round(192 * fit + 10) : 212;
+  const paraSpaceV = isDenseFinancial ? 4 : 10;
+
   const wordRows: TableRow[] = [];
   for (let r = 0; r < numRows; r++) {
     const rowCells: TableCell[] = [];
-    const rowHeightPt = Math.max(12, tbl.rowYs[r + 1] - tbl.rowYs[r]);
+    const rowHeightPt = Math.max(11, tbl.rowYs[r + 1] - tbl.rowYs[r]);
     const isEmptyBar = tbl.cells
       .filter((c) => c.r0 === r)
       .every((c) => c.text.trim().length === 0);
@@ -790,12 +875,16 @@ function buildVectorWordTable(
       const bgColor = safeCellColors.bgHex || '';
       const isRtl = isRtlScriptText(gc.text);
       const font = mapDocxFont(gc.fontFamily, gc.text);
-      const sizeHalfPt = Math.max(12, Math.min(36, Math.round((gc.fontSizePt || 8.5) * 1.88)));
+      const basePt = gc.fontSizePt || (isDenseFinancial ? 8.0 : 8.5);
+      const sizeHalfPt = Math.max(
+        12,
+        Math.min(34, Math.round(basePt * (isDenseFinancial ? 1.82 : 1.88) * fit)),
+      );
 
       const para = new Paragraph({
         alignment: mapAlignment(isRtl && gc.hAlign === 'left' ? 'right' : gc.hAlign),
         bidirectional: isRtl ? true : undefined,
-        spacing: { before: 12, after: 12, line: 215 },
+        spacing: { before: paraSpaceV, after: paraSpaceV, line: paraLineTwips },
         children: gc.text
           ? makeTextRunsForMultiline(gc.text, {
               font,
@@ -819,7 +908,7 @@ function buildVectorWordTable(
               ? { type: ShadingType.CLEAR, color: 'auto', fill: bgColor }
               : undefined,
           verticalAlign: VerticalAlign.CENTER,
-          margins: { top: 32, bottom: 32, left: 55, right: 55 },
+          margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH },
           children: [para],
         }),
       );
@@ -830,8 +919,14 @@ function buildVectorWordTable(
         tableHeader: r === 0,
         cantSplit: true,
         height: isEmptyBar
-          ? { value: Math.max(240, Math.round(rowHeightPt * 14)), rule: HeightRule.EXACT }
-          : { value: Math.max(220, Math.round(rowHeightPt * 16)), rule: HeightRule.ATLEAST },
+          ? { value: Math.max(180, Math.round(rowHeightPt * 12 * fit)), rule: HeightRule.EXACT }
+          : {
+              value: Math.max(
+                isDenseFinancial ? 160 : 200,
+                Math.round(rowHeightPt * (isDenseFinancial ? 13.5 : 15.0) * fit),
+              ),
+              rule: HeightRule.ATLEAST,
+            },
         children: rowCells,
       }),
     );
@@ -1001,8 +1096,16 @@ function buildWordPageChildren(
 
   const wideBoxes = singleBoxes.filter((b) => b.x1 - b.x0 >= printableWidthPt * 0.65);
   const narrowBoxes = singleBoxes.filter((b) => b.x1 - b.x0 < printableWidthPt * 0.65);
-  const wideImages = prim.images.filter((im) => im.x1 - im.x0 >= printableWidthPt * 0.48);
-  const narrowImages = prim.images.filter((im) => im.x1 - im.x0 < printableWidthPt * 0.48);
+
+  // Separate stamps, signatures, logos & table-overlapping images into floating overlays
+  // so they sit ON TOP of tables/boxes at exact page coordinates (never inside separate table cells!)
+  const floatingOverlayImages = prim.images.filter((im) =>
+    isWordFloatingOverlayImage(im, tables),
+  );
+  const flowImages = prim.images.filter((im) => !floatingOverlayImages.includes(im));
+
+  const wideImages = flowImages.filter((im) => im.x1 - im.x0 >= printableWidthPt * 0.48);
+  const narrowImages = flowImages.filter((im) => im.x1 - im.x0 < printableWidthPt * 0.48);
   const wideRules = standaloneRules.filter((r) => r.x1 - r.x0 >= printableWidthPt * 0.45);
   const narrowRules = standaloneRules.filter((r) => r.x1 - r.x0 < printableWidthPt * 0.45);
 
@@ -1019,11 +1122,30 @@ function buildWordPageChildren(
     prim,
     allFreeRowsForEstimate,
     tables,
-    prim.images,
+    flowImages,
     standaloneRules,
     topMarginPt,
     bottomMarginPt,
   );
+
+  // Estimate per-page table fit scale so dense 12-20 row financial tables stay 1:1 on ONE Word page
+  const usablePageHeightPt = Math.max(240, prim.heightPt - topMarginPt - bottomMarginPt);
+  const estTotalTableRows = multiColTables.reduce(
+    (sum, t) => sum + Math.max(0, t.rowYs.length - 1),
+    0,
+  );
+  const estMultiTablePt = multiColTables.reduce((sum, t) => sum + Math.max(24, t.y1 - t.y0), 0);
+  const estFreeNonTablePt = Math.max(
+    0,
+    Math.min(usablePageHeightPt * 0.6, allFreeRowsForEstimate.length * 10.5),
+  );
+  const estTotalDemandPt = estMultiTablePt * 1.12 + estFreeNonTablePt;
+  const tableFitScale =
+    estTotalTableRows >= 14
+      ? Math.max(0.78, Math.min(0.92, (usablePageHeightPt * 0.92) / Math.max(1, estTotalDemandPt)))
+      : estTotalDemandPt > usablePageHeightPt * 0.9
+        ? Math.max(0.8, Math.min(0.96, (usablePageHeightPt * 0.9) / estTotalDemandPt))
+        : 1.0;
 
   // Helper to render a vertical zone [zoneY0..zoneY1] (free atoms, narrow boxes, narrow images, narrow rules)
   const renderZone = (
@@ -1144,7 +1266,12 @@ function buildWordPageChildren(
           if (nodes.length > 0 && gapBeforeTwips >= 30) {
             nodes.push(
               new Paragraph({
-                spacing: { before: Math.max(0, gapBeforeTwips - 20), after: 0, line: 40 },
+                spacing: {
+                  before: Math.max(0, gapBeforeTwips - 20),
+                  after: 0,
+                  line: 20,
+                  lineRule: LineRuleType.EXACT,
+                },
                 children: [new TextRun({ text: '', size: 2 })],
               }),
             );
@@ -1361,6 +1488,14 @@ function buildWordPageChildren(
       const leftTwips = Math.round((leftWidthPt / printableWidthPt) * printableWidthTwips);
       const rightTwips = Math.max(1200, printableWidthTwips - leftTwips);
 
+      const bandTopY = Math.min(
+        ...bandLeftAtoms.map((a) => a.y0),
+        ...bandRightAtoms.map((a) => a.y0),
+        ...zBoxes.map((b) => b.y0),
+        ...zImages.map((im) => im.y0),
+      );
+      const colStartAnchorY = Number.isFinite(bandTopY) ? bandTopY : undefined;
+
       const leftBuilt = buildColumnContent(
         bandLeftAtoms,
         leftBoxes,
@@ -1368,6 +1503,7 @@ function buildWordPageChildren(
         leftRules,
         leftMarginPt,
         leftWidthPt,
+        colStartAnchorY,
       );
       const rightBuilt = buildColumnContent(
         bandRightAtoms,
@@ -1376,20 +1512,15 @@ function buildWordPageChildren(
         rightRules,
         splitX,
         rightWidthPt,
+        colStartAnchorY,
       );
 
-      const bandTopY = Math.min(
-        ...bandLeftAtoms.map((a) => a.y0),
-        ...bandRightAtoms.map((a) => a.y0),
-        ...zBoxes.map((b) => b.y0),
-        ...zImages.map((im) => im.y0),
-      );
       if (prevY !== undefined && Number.isFinite(bandTopY) && bandTopY > prevY + 4 && nodes.length > 0) {
         const sp = Math.min(800, Math.round((bandTopY - prevY) * PT_TO_TWIPS * pageGapScale));
         if (sp >= 40) {
           nodes.push(
             new Paragraph({
-              spacing: { before: sp, after: 0, line: 40 },
+              spacing: { before: sp, after: 0, line: 20, lineRule: LineRuleType.EXACT },
               children: [new TextRun({ text: '', size: 2 })],
             }),
           );
@@ -1500,7 +1631,12 @@ function buildWordPageChildren(
       if (pageChildren.length > 0) {
         pageChildren.push(
           new Paragraph({
-            spacing: { before: Math.max(30, gapBeforeTwips), after: 20, line: 40 },
+            spacing: {
+              before: Math.max(20, gapBeforeTwips),
+              after: 10,
+              line: 20,
+              lineRule: LineRuleType.EXACT,
+            },
             children: [new TextRun({ text: '', size: 2 })],
           }),
         );
@@ -1519,12 +1655,17 @@ function buildWordPageChildren(
       if (pageChildren.length > 0) {
         pageChildren.push(
           new Paragraph({
-            spacing: { before: Math.max(30, gapBeforeTwips), after: 20, line: 40 },
+            spacing: {
+              before: Math.max(20, Math.min(180, gapBeforeTwips)),
+              after: 10,
+              line: 20,
+              lineRule: LineRuleType.EXACT,
+            },
             children: [new TextRun({ text: '', size: 2 })],
           }),
         );
       }
-      pageChildren.push(buildVectorWordTable(fw.table, printableWidthTwips));
+      pageChildren.push(buildVectorWordTable(fw.table, printableWidthTwips, tableFitScale));
       lastBottomY = fw.y1;
     }
 
@@ -1534,6 +1675,34 @@ function buildWordPageChildren(
   const below = renderZone(cursorY, prim.heightPt + 20, lastBottomY);
   if (below.nodes.length > 0) {
     pageChildren.push(...below.nodes);
+  }
+
+  // Anchor all floating overlay stamps, signatures, logos & table-overlapping graphics onto this page
+  // at their exact (x, y) coordinates IN FRONT OF tables & boxes (transparent paper knockout, zero layout shift!)
+  if (canvas && floatingOverlayImages.length > 0) {
+    const floatingRuns: ImageRun[] = [];
+    floatingOverlayImages.forEach((im, idx) => {
+      const iw = im.x1 - im.x0;
+      const ih = im.y1 - im.y0;
+      if (iw < 12 || ih < 10) return;
+      if (iw >= prim.widthPt * 0.92 && ih >= prim.heightPt * 0.92) return;
+      const png = cropCanvasBoxToPngBytes(canvas, prim.widthPt, prim.heightPt, im, {
+        transparentOverlay:
+          im.isOverlay || im.kind === 'stamp' || im.kind === 'signature' || im.kind === 'logo',
+      });
+      if (!png) return;
+      floatingRuns.push(
+        buildFloatingOverlayImageRun(png, im, prim.widthPt, prim.heightPt, idx),
+      );
+    });
+    if (floatingRuns.length > 0) {
+      pageChildren.unshift(
+        new Paragraph({
+          spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
+          children: floatingRuns,
+        }),
+      );
+    }
   }
 
   if (pageChildren.length === 0) {

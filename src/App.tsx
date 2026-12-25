@@ -85,6 +85,7 @@ import type { LegalPageKind } from './components/LegalPages';
 import { ensureAdSenseScriptLoaded } from './lib/adsense';
 import { GoogleAdSlot } from './components/GoogleAdSlot';
 import { DocFlowLogo } from './components/DocFlowLogo';
+import { Cartoon3DIcon, type Cartoon3DIconName } from './components/Cartoon3DIcon';
 import { StandaloneReaderHome } from './components/StandaloneReaderHome';
 import { MobileReaderAppMenu } from './components/MobileReaderAppMenu';
 import { parseSectionRoute, sectionToPath, usePageSeo } from './hooks/usePageSeo';
@@ -228,6 +229,7 @@ function DocFlowShell() {
   });
   const [uploadingReaderToDrive, setUploadingReaderToDrive] = useState(false);
   const [isReadingAloudActive, setIsReadingAloudActive] = useState(false);
+  const [formsFocusMode, setFormsFocusMode] = useState(false);
   const [driveHandoffInfo, setDriveHandoffInfo] = useState<DriveHandoffInfo | null>(null);
   const readerWebHandoffTriggerRef = useRef<(() => void) | null>(null);
   const [section, setSection] = useState<WorkspaceSection>(() => {
@@ -308,7 +310,6 @@ function DocFlowShell() {
     });
   }, []);
   const [toast, setToast] = useState('');
-  const [showLaunchBuffBadge, setShowLaunchBuffBadge] = useState(true);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const currentDeviceId = getWebDeviceId();
 
@@ -1606,6 +1607,188 @@ function DocFlowShell() {
     }
   };
 
+  const handleTrySamplePdf = async (mode: 'read-aloud' | 'edit' | 'convert') => {
+    try {
+      const [{ PDFDocument, StandardFonts, rgb }, { saveAsPdf20 }] = await Promise.all([
+        import('pdf-lib'),
+        import('./lib/pdfEngine'),
+      ]);
+
+      const pdf = await PDFDocument.create();
+      const page = pdf.addPage([595.28, 841.89]);
+      const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+      const regular = await pdf.embedFont(StandardFonts.Helvetica);
+
+      // Header Banner
+      page.drawRectangle({ x: 40, y: 745, width: 515, height: 60, color: rgb(0.145, 0.388, 0.922) });
+      page.drawText('123PDFWORLD — Interactive Sample Document', {
+        x: 56,
+        y: 780,
+        size: 17,
+        font: bold,
+        color: rgb(1, 1, 1),
+      });
+      page.drawText('100% Private Browser Processing  |  Read Aloud  |  Edit & Sign  |  Convert to Word & Excel', {
+        x: 56,
+        y: 759,
+        size: 9.5,
+        font: regular,
+        color: rgb(0.86, 0.92, 1),
+      });
+
+      // Read-Aloud / Story Welcome Section
+      page.drawText('1. Try Read Aloud, Audiobook & Sing Aloud', {
+        x: 44,
+        y: 715,
+        size: 13,
+        font: bold,
+        color: rgb(0.09, 0.14, 0.25),
+      });
+      const introLines = [
+        'Welcome to 123PDFWORLD! Click the Read Aloud speaker icon in the toolbar to hear this',
+        'page read naturally with live word highlighting. You can switch languages, adjust speed,',
+        'turn study notes into an Audiobook, or even try Sing Aloud melody mode — all free.',
+        'Double-click any text or choose Edit & Sign to modify words, highlight key points, or add',
+        'your handwritten signature without uploading a single byte to any third-party server.',
+      ];
+      introLines.forEach((line, idx) => {
+        page.drawText(line, {
+          x: 44,
+          y: 693 - idx * 16,
+          size: 10.5,
+          font: regular,
+          color: rgb(0.2, 0.25, 0.33),
+        });
+      });
+
+      // Structured Table (great for Word & Excel conversion test)
+      page.drawText('2. Quarterly Budget Summary (Ready for Word / Excel Export)', {
+        x: 44,
+        y: 590,
+        size: 13,
+        font: bold,
+        color: rgb(0.09, 0.14, 0.25),
+      });
+
+      const tableX = 44;
+      const colWidths = [165, 110, 110, 122];
+      const rows = [
+        ['Department / Category', 'Planned (USD)', 'Actual (USD)', 'Status'],
+        ['Cloud & Hosting', '1,200.00', '980.00', 'Under Budget'],
+        ['Design & 3D Assets', '2,500.00', '2,450.00', 'On Track'],
+        ['OCR & Voice Testing', '1,800.00', '1,620.00', 'Under Budget'],
+        ['Community Support', '900.00', '890.00', 'Completed'],
+        ['Total Quarterly Spend', '6,400.00', '5,940.00', 'Saved 460.00'],
+      ];
+
+      rows.forEach((row, rIdx) => {
+        const y = 556 - rIdx * 28;
+        const isHeader = rIdx === 0;
+        const isTotal = rIdx === rows.length - 1;
+        page.drawRectangle({
+          x: tableX,
+          y,
+          width: colWidths.reduce((a, b) => a + b, 0),
+          height: 28,
+          color: isHeader
+            ? rgb(0.118, 0.251, 0.686)
+            : isTotal
+              ? rgb(0.93, 0.96, 1)
+              : rIdx % 2 === 0
+                ? rgb(0.97, 0.98, 0.99)
+                : rgb(1, 1, 1),
+          borderColor: rgb(0.78, 0.83, 0.9),
+          borderWidth: 0.75,
+        });
+        let cx = tableX;
+        row.forEach((cell, cIdx) => {
+          page.drawText(cell, {
+            x: cx + 8,
+            y: y + 9,
+            size: isHeader || isTotal ? 10 : 9.5,
+            font: isHeader || isTotal ? bold : regular,
+            color: isHeader ? rgb(1, 1, 1) : rgb(0.1, 0.15, 0.25),
+          });
+          cx += colWidths[cIdx];
+          if (cIdx < row.length - 1) {
+            page.drawLine({
+              start: { x: cx, y },
+              end: { x: cx, y: y + 28 },
+              thickness: 0.6,
+              color: rgb(0.78, 0.83, 0.9),
+            });
+          }
+        });
+      });
+
+      // Signature & Approval Box
+      page.drawText('3. Approval & E-Signature Practice Box', {
+        x: 44,
+        y: 374,
+        size: 13,
+        font: bold,
+        color: rgb(0.09, 0.14, 0.25),
+      });
+      page.drawRectangle({
+        x: 44,
+        y: 268,
+        width: 507,
+        height: 92,
+        color: rgb(0.98, 0.99, 1),
+        borderColor: rgb(0.58, 0.72, 0.95),
+        borderWidth: 1,
+      });
+      page.drawText('Approved By: ________________________     Date: _______________', {
+        x: 62,
+        y: 325,
+        size: 10.5,
+        font: regular,
+        color: rgb(0.22, 0.28, 0.38),
+      });
+      page.drawText('Tip: Use the Sign tool to draw, type, or upload your signature directly inside this box.', {
+        x: 62,
+        y: 290,
+        size: 9.5,
+        font: regular,
+        color: rgb(0.35, 0.42, 0.52),
+      });
+
+      const title =
+        mode === 'convert'
+          ? '123PDFWORLD Sample Budget Table'
+          : mode === 'read-aloud'
+            ? '123PDFWORLD Read Aloud Sample'
+            : '123PDFWORLD Interactive Sample';
+
+      let bytes: Uint8Array;
+      try {
+        bytes = await saveAsPdf20(pdf, { title });
+      } catch {
+        bytes = await pdf.save();
+      }
+
+      const created = await createAndStorePdfDocument(bytes, title, 'upload');
+      setActiveDoc(created);
+      setActiveBytes(bytes);
+      setActiveAnnotations([]);
+
+      if (mode === 'convert') {
+        setAiStudioMode('ocr-office');
+        navigateSection('ai-studio');
+        showToast('Sample table PDF loaded — click Word (.docx), Excel (.xlsx), or PPTX to convert instantly!');
+      } else if (mode === 'read-aloud') {
+        navigateSection('viewer');
+        showToast('Sample PDF ready — click the Read Aloud speaker button in the toolbar to listen or sing!');
+      } else {
+        navigateSection('viewer');
+        showToast('Sample PDF loaded — click Edit, Highlight, or Sign in the toolbar to try it live!');
+      }
+    } catch (err) {
+      console.error('[DocFlow] Failed to create sample PDF:', err);
+      showToast('Could not open sample PDF. Please try again.');
+    }
+  };
+
   const loadDocumentAndOpen = async (
     docItem: DocFlowDocument,
     targetSection: WorkspaceSection = 'viewer',
@@ -2055,6 +2238,7 @@ function DocFlowShell() {
     id: WorkspaceSection;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    cartoonIcon: Cartoon3DIconName;
     iconBg: string;
     iconColor: string;
     activeClass: string;
@@ -2063,55 +2247,61 @@ function DocFlowShell() {
       id: 'library',
       label: t('nav.library'),
       icon: FolderOpen,
+      cartoonIcon: 'library',
       iconBg: 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400',
       iconColor: 'text-blue-600 dark:text-[#60a5fa]',
       activeClass:
-        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-white text-slate-900 border-blue-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-blue-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'viewer',
       label: t('nav.viewer'),
       icon: BookOpen,
+      cartoonIcon: 'viewer',
       iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400',
       iconColor: 'text-indigo-600 dark:text-[#818cf8]',
       activeClass:
-        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-white text-slate-900 border-emerald-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-emerald-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'scanner',
       label: t('nav.scanner'),
       icon: Camera,
+      cartoonIcon: 'scanner',
       iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400',
       iconColor: 'text-emerald-600 dark:text-[#34d399]',
       activeClass:
-        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-white text-slate-900 border-cyan-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-cyan-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'organizer',
       label: t('nav.organizer'),
       icon: Layers,
+      cartoonIcon: 'organizer',
       iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400',
       iconColor: 'text-rose-600 dark:text-[#fb7185]',
       activeClass:
-        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-white text-slate-900 border-purple-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-purple-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'tools',
       label: t('nav.tools'),
       icon: Wrench,
+      cartoonIcon: 'tools',
       iconBg: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300',
       iconColor: 'text-cyan-700 dark:text-[#22d3ee]',
       activeClass:
-        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-white text-slate-900 border-rose-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-rose-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
     {
       id: 'ai-studio',
       label: t('nav.ocrConvert'),
       icon: Sparkles,
+      cartoonIcon: 'ocr',
       iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400',
       iconColor: 'text-amber-600 dark:text-[#fbbf24]',
       activeClass:
-        'bg-white text-slate-900 border-slate-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-white/15 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-white text-slate-900 border-amber-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-amber-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
     },
   ];
 
@@ -2156,7 +2346,7 @@ function DocFlowShell() {
                   ? 'hidden'
                   : 'hidden md:flex'
                 : 'flex'
-          } h-14 w-full max-w-full min-w-0 overflow-x-auto bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
+          } h-[68px] w-full max-w-full min-w-0 overflow-x-auto docflow-header-scroll bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
         >
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
@@ -2587,195 +2777,202 @@ function DocFlowShell() {
         </div>
       )}
 
-      {/* Top Header (Light default + Dark glass header; auto-collapsed while reading aloud) */}
+      {/* Top Header (Streamlined single toolbar row — collapsed automatically in PDF Forms focus mode so the form fills the screen) */}
       <header
         className={`${
-          section === 'viewer' && isReadingAloudActive ? 'hidden' : 'flex'
-        } h-[64px] sm:h-[72px] w-full max-w-full min-w-0 bg-white/88 dark:bg-[#0b1120]/85 backdrop-blur-xl border-b border-slate-200/90 dark:border-white/[0.08] px-2.5 sm:px-5 lg:px-6 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
+          (section === 'viewer' && isReadingAloudActive) || (section === 'tools' && formsFocusMode)
+            ? 'hidden'
+            : 'flex'
+        } h-[58px] sm:h-[64px] w-full max-w-full min-w-0 bg-white/92 dark:bg-[#0b1120]/88 backdrop-blur-xl border-b border-slate-200/90 dark:border-white/[0.08] px-2.5 sm:px-4 lg:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
       >
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] dark:hover:border-white/[0.08] transition-colors shrink-0"
+            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/80 hover:border-blue-300 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] transition-colors shrink-0"
           >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
-            ) : (
-              <PanelLeftClose className="w-4 h-4" />
-            )}
+            <Cartoon3DIcon
+              name={sidebarCollapsed ? 'panel-open' : 'panel-close'}
+              size="sm"
+              animate={false}
+            />
           </button>
-          <button
-            type="button"
-            onClick={() => navigateSection('library')}
-            className="flex items-center whitespace-nowrap shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            <DocFlowLogo size="md" tone="auto" />
-          </button>
+          {section !== 'library' && (
+            <button
+              type="button"
+              onClick={() => navigateSection('library')}
+              title="Back to 123PDFWORLD Home"
+              aria-label="Back to 123PDFWORLD Home"
+              className="inline-flex lg:hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/80 dark:bg-white/[0.04] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-100 shrink-0"
+            >
+              <Cartoon3DIcon name="library" size="xs" animate={false} />
+              <span>Home</span>
+            </button>
+          )}
         </div>
 
-        {/* Center Nav: shown on tablet (when sidebar is hidden) and ultra-wide screens (2xl+) so standard laptops never overflow horizontally */}
-        <nav
-          aria-label="Primary PDF Tools"
-          className="hidden md:flex lg:hidden 2xl:flex items-center gap-1 min-w-0 overflow-x-auto bg-slate-100/90 dark:bg-white/[0.03] p-1 rounded-[14px] border border-slate-200/80 dark:border-white/[0.08]"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigateSection(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
-                  active
-                    ? item.activeClass
-                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <Icon
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    active ? 'text-blue-600 dark:text-white' : item.iconColor
-                  }`}
-                />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto py-1">
-          <BackgroundTaskHeaderButton
-            onNavigateSection={navigateSection}
-            onShowToast={showToast}
-          />
-          <LanguageSelector />
-          <ThemeSelector />
-          {!isAirGapDesktop && (
-            <button
-              type="button"
-              onClick={() => setShowDemoModal(true)}
-              title="Watch complete end-to-end HD Demo Video (Read Aloud, Audiobook, Sing Aloud & Offline Readers)"
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 hover:border-indigo-300 dark:text-indigo-200 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:border-indigo-500/30 rounded-[10px] transition-colors whitespace-nowrap shrink-0"
-            >
-              <PlayCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
-              <span className="hidden lg:inline">Watch Demo</span>
-            </button>
-          )}
-          {!isAirGapDesktop && (
-            <button
-              type="button"
-              onClick={openManualDonateModal}
-              title="Support 123PDFWORLD — Help keep every PDF tool free forever"
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 dark:text-rose-200 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/30 rounded-[10px] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Heart className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
-              <span className="hidden sm:inline">Donate</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={enterReaderMode}
-            title="Switch to Standalone Offline PDF Reader mode (View, Highlight, Lock, eSign & Certificate Sign)"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-[10px] transition-colors whitespace-nowrap shrink-0"
+        {/* Single unified top toolbar scroller (fits desktop widths with zero scrollbar; at most ONE scroll on very narrow screens) */}
+        <div className="flex-1 min-w-0 overflow-x-auto docflow-header-scroll flex items-center justify-end gap-1.5 sm:gap-2 py-1">
+          {/* Primary Nav inside the single header scroll on tablet (md) & ultra-wide (2xl+) */}
+          <nav
+            aria-label="Primary PDF Tools"
+            className="hidden md:flex lg:hidden 2xl:flex items-center gap-1 bg-slate-100/90 dark:bg-white/[0.04] p-1 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] shrink-0 mr-auto"
           >
-            <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-[#38bdf8]" />
-            <span className="hidden xl:inline">Reader</span>
-          </button>
-          {isOwner && !readerMode && (
+            {navItems.map((item) => {
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateSection(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
+                    active
+                      ? item.activeClass
+                      : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/80 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Cartoon3DIcon name={item.cartoonIcon} size="sm" animate={active} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <BackgroundTaskHeaderButton
+              onNavigateSection={navigateSection}
+              onShowToast={showToast}
+            />
+            <LanguageSelector />
+            <ThemeSelector />
+            {!isAirGapDesktop && (
+              <button
+                type="button"
+                onClick={() => setShowDemoModal(true)}
+                title="Watch complete end-to-end HD Demo Video (Read Aloud, Audiobook, Sing Aloud & Offline Readers)"
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200 hover:border-indigo-300 dark:text-indigo-200 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:border-indigo-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <Cartoon3DIcon name="demo" size="sm" animate={false} />
+                <span className="hidden lg:inline">Demo</span>
+              </button>
+            )}
+            {!isAirGapDesktop && (
+              <button
+                type="button"
+                onClick={openManualDonateModal}
+                title="Support 123PDFWORLD — Help keep every PDF tool free forever"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50/90 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 dark:text-rose-200 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <Cartoon3DIcon name="donate" size="sm" animate={false} />
+                <span className="hidden sm:inline">Donate</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setShowTrafficModal(true)}
-              title="Private Visitor Traffic (Admin Only)"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-[10px] transition-colors whitespace-nowrap shrink-0"
+              onClick={enterReaderMode}
+              title="Switch to Standalone Offline PDF Reader mode (View, Highlight, Lock, eSign & Certificate Sign)"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
-              <BarChart3 className="w-3.5 h-3.5 text-blue-600 dark:text-[#38bdf8]" />
-              <span className="hidden xl:inline">Traffic</span>
+              <Cartoon3DIcon name="reader" size="sm" animate={false} />
+              <span className="hidden xl:inline">Reader</span>
             </button>
-          )}
-          {!authReady ? (
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Loading...</span>
-          ) : user && driveConnected ? (
-            <div className="flex items-center gap-2">
+            {isOwner && !readerMode && (
               <button
                 type="button"
-                onClick={() => setShowSyncModal(true)}
-                title="Google Drive & Android Sync"
-                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] bg-white border border-slate-200 hover:border-blue-400 hover:bg-slate-50 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors"
+                onClick={() => setShowTrafficModal(true)}
+                title="Private Visitor Traffic (Admin Only)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-xl transition-colors whitespace-nowrap shrink-0"
               >
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName || 'User'}
-                    width={24}
-                    height={24}
-                    referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full border border-slate-200 dark:border-white/15 object-cover"
-                  />
-                ) : (
-                  <GoogleDriveLogo className="w-4 h-4" />
-                )}
-                <span
-                  data-no-translate="true"
-                  className="hidden xl:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[130px] truncate"
+                <Cartoon3DIcon name="traffic" size="sm" animate={false} />
+                <span className="hidden xl:inline">Traffic</span>
+              </button>
+            )}
+            {!authReady ? (
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 px-1">Loading...</span>
+            ) : user && driveConnected ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowSyncModal(true)}
+                  title="Google Drive & Android Sync"
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:bg-slate-50 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors shrink-0"
                 >
-                  {user.displayName || user.email}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-white/20 dark:hover:bg-white/[0.09] transition-colors whitespace-nowrap shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <GoogleSignInButton
-                onClick={handleOpenDriveConnect}
-                disabled={signingIn || restoringDrive}
-                compact
-                tone="auto"
-                icon="drive"
-                label={
-                  signingIn
-                    ? 'Connecting...'
-                    : restoringDrive
-                      ? 'Restoring Drive...'
-                      : user
-                        ? 'Reconnect Drive'
-                        : 'Connect Drive'
-                }
-              />
-              {user && (
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'User'}
+                      width={24}
+                      height={24}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 rounded-full border border-slate-200 dark:border-white/15 object-cover"
+                    />
+                  ) : (
+                    <GoogleDriveLogo className="w-4 h-4" />
+                  )}
+                  <span
+                    data-no-translate="true"
+                    className="hidden 2xl:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[110px] truncate"
+                  >
+                    {user.displayName || user.email}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  title="Sign out"
-                  className="p-2 rounded-[10px] text-slate-500 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 dark:text-slate-400 dark:hover:text-white dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:bg-white/[0.09] transition-colors"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-white/20 dark:hover:bg-white/[0.09] transition-colors whitespace-nowrap shrink-0"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <Cartoon3DIcon name="signout" size="sm" animate={false} />
+                  <span className="hidden xl:inline">Sign out</span>
                 </button>
-              )}
-            </div>
-          )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <GoogleSignInButton
+                  onClick={handleOpenDriveConnect}
+                  disabled={signingIn || restoringDrive}
+                  compact
+                  tone="auto"
+                  icon="drive"
+                  label={
+                    signingIn
+                      ? 'Connecting...'
+                      : restoringDrive
+                        ? 'Restoring...'
+                        : user
+                          ? 'Reconnect'
+                          : 'Drive Sync'
+                  }
+                />
+                {user && (
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    title="Sign out"
+                    className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 dark:text-slate-400 dark:hover:text-white dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:bg-white/[0.09] transition-colors"
+                  >
+                    <Cartoon3DIcon name="signout" size="sm" animate={false} />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
       {/* Body: Collapsible Desktop Left Rail + Main Viewport */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <aside
-          className={`hidden lg:flex bg-white/90 dark:bg-[#0b1120]/75 border-r border-slate-200/90 dark:border-white/[0.08] flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
-            sidebarCollapsed ? 'w-[80px] py-5 px-3.5 items-center' : 'w-[252px] xl:w-[264px] p-5'
+          className={`${
+            section === 'tools' && formsFocusMode ? 'hidden' : 'hidden lg:flex'
+          } bg-white/92 dark:bg-[#0b1120]/78 border-r border-slate-200/90 dark:border-white/[0.08] flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
+            sidebarCollapsed ? 'w-[84px] py-4 px-3 items-center' : 'w-[258px] xl:w-[270px] p-4'
           }`}
         >
-          <div className={`flex flex-col ${sidebarCollapsed ? 'items-center gap-3.5 w-full' : 'gap-1.5 w-full'}`}>
+          <div className={`flex flex-col ${sidebarCollapsed ? 'items-center gap-3 w-full' : 'gap-1.5 w-full'}`}>
             {!sidebarCollapsed && (
-              <div className="flex items-center justify-between px-2 mb-1.5">
+              <div className="flex items-center justify-between px-2 mb-1">
                 <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
                   PDF Workspace
                 </span>
@@ -2784,14 +2981,13 @@ function DocFlowShell() {
                   onClick={toggleSidebarCollapsed}
                   title="Collapse side toolbar"
                   aria-label="Collapse side toolbar"
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors"
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors"
                 >
-                  <PanelLeftClose className="w-4 h-4" />
+                  <Cartoon3DIcon name="panel-close" size="xs" animate={false} />
                 </button>
               </div>
             )}
             {navItems.map((item) => {
-              const Icon = item.icon;
               const active = section === item.id;
               return sidebarCollapsed ? (
                 <button
@@ -2800,13 +2996,13 @@ function DocFlowShell() {
                   onClick={() => navigateSection(item.id)}
                   title={item.label}
                   aria-label={item.label}
-                  className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all ${
+                  className={`w-13 h-13 rounded-2xl border flex items-center justify-center transition-all ${
                     active
-                      ? 'bg-[#2563eb] border-[#3b82f6] text-white shadow-[0_4px_16px_rgba(37,99,235,0.4)]'
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-white hover:border-blue-300 dark:bg-white/[0.02] dark:border-white/[0.08] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.07] dark:hover:border-white/15'
+                      ? 'bg-blue-600/10 border-blue-500 ring-2 ring-blue-500/25 shadow-[0_6px_16px_rgba(37,99,235,0.22)] dark:bg-blue-500/20 dark:border-blue-400'
+                      : 'bg-slate-50 border-slate-200 hover:bg-white hover:border-blue-300 dark:bg-white/[0.03] dark:border-white/[0.08] dark:hover:bg-white/[0.08] dark:hover:border-white/20'
                   }`}
                 >
-                  <Icon className="w-5 h-5 shrink-0" />
+                  <Cartoon3DIcon name={item.cartoonIcon} size="md" animate={active} />
                 </button>
               ) : (
                 <button
@@ -2814,22 +3010,14 @@ function DocFlowShell() {
                   type="button"
                   onClick={() => navigateSection(item.id)}
                   title={item.label}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
+                  className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-2xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
                     active
                       ? item.activeClass
-                      : 'bg-transparent text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.04] dark:hover:text-white'
+                      : 'bg-transparent text-slate-700 border-transparent hover:bg-slate-100/90 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/[0.05] dark:hover:text-white'
                   }`}
                 >
-                  <span
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                      active
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 dark:bg-white/[0.05]'
-                    }`}
-                  >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : item.iconColor}`} />
-                  </span>
-                  {item.label}
+                  <Cartoon3DIcon name={item.cartoonIcon} size="md" animate={active} />
+                  <span className="truncate">{item.label}</span>
                 </button>
               );
             })}
@@ -2838,37 +3026,37 @@ function DocFlowShell() {
           <div
             className={`${
               sidebarCollapsed
-                ? 'flex flex-col items-center gap-3 w-full pt-4 border-t border-slate-200 dark:border-white/[0.08]'
+                ? 'flex flex-col items-center gap-2.5 w-full pt-4 border-t border-slate-200 dark:border-white/[0.08]'
                 : 'pt-4 border-t border-slate-200 dark:border-white/[0.08] space-y-4 w-full'
             }`}
           >
-            <div className={sidebarCollapsed ? 'flex flex-col items-center gap-3 w-full' : 'space-y-2'}>
+            <div className={sidebarCollapsed ? 'flex flex-col items-center gap-2.5 w-full' : 'space-y-2'}>
               {sidebarCollapsed ? (
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
                   title="Desktop & Mobile Offline Apps"
                   aria-label="Desktop & Mobile Offline Apps"
-                  className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all ${
+                  className={`w-12 h-12 rounded-2xl border flex items-center justify-center transition-all ${
                     section === 'downloads'
-                      ? 'bg-[#2563eb] border-[#3b82f6] text-white shadow-[0_4px_16px_rgba(37,99,235,0.4)]'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white hover:border-blue-300 dark:bg-white/[0.03] dark:border-white/[0.08] dark:text-slate-200 dark:hover:bg-white/[0.08]'
+                      ? 'bg-blue-600/15 border-blue-500 ring-2 ring-blue-500/25'
+                      : 'bg-slate-50 border-slate-200 hover:bg-white hover:border-blue-300 dark:bg-white/[0.03] dark:border-white/[0.08] dark:hover:bg-white/[0.08]'
                   }`}
                 >
-                  <Laptop className="w-4 h-4 shrink-0" />
+                  <Cartoon3DIcon name="apps" size="md" animate={false} />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
                   title="Get Windows, Linux & Android Offline Reader Apps"
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap ${
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap ${
                     section === 'downloads'
                       ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400 hover:bg-white dark:bg-white/[0.04] dark:text-slate-200 dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08]'
                   }`}
                 >
-                  <Laptop className={`w-4 h-4 shrink-0 ${section === 'downloads' ? 'text-white' : 'text-blue-600 dark:text-[#38bdf8]'}`} />
+                  <Cartoon3DIcon name="apps" size="sm" animate={false} />
                   <span>Desktop &amp; Mobile Apps</span>
                 </button>
               )}
@@ -2879,18 +3067,18 @@ function DocFlowShell() {
                     onClick={() => setShowDemoModal(true)}
                     title="Watch Full HD Demo Video"
                     aria-label="Watch Full HD Demo Video"
-                    className="w-12 h-12 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 hover:border-indigo-300 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20 flex items-center justify-center transition-colors"
+                    className="w-12 h-12 rounded-2xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-50 hover:border-indigo-300 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:hover:bg-indigo-500/20 flex items-center justify-center transition-colors"
                   >
-                    <PlayCircle className="w-4 h-4 shrink-0" />
+                    <Cartoon3DIcon name="demo" size="md" animate={false} />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setShowDemoModal(true)}
                     title="Watch or Download Complete HD Demo Video"
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold border border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200 dark:hover:bg-indigo-500/20 transition-all whitespace-nowrap"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200 dark:hover:bg-indigo-500/20 transition-all whitespace-nowrap"
                   >
-                    <PlayCircle className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                    <Cartoon3DIcon name="demo" size="sm" animate={false} />
                     <span>Watch Demo Video</span>
                   </button>
                 )
@@ -2902,18 +3090,18 @@ function DocFlowShell() {
                     onClick={openManualDonateModal}
                     title="Support / Donate to keep 123PDFWORLD free"
                     aria-label="Support / Donate"
-                    className="w-12 h-12 rounded-xl border border-rose-200 bg-rose-50/70 text-rose-600 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-300 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20 flex items-center justify-center transition-colors"
+                    className="w-12 h-12 rounded-2xl border border-rose-200 bg-rose-50/70 hover:bg-rose-50 hover:border-rose-300 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 flex items-center justify-center transition-colors"
                   >
-                    <Heart className="w-4 h-4 shrink-0" />
+                    <Cartoon3DIcon name="donate" size="md" animate={false} />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={openManualDonateModal}
                     title="Voluntary support to keep 123PDFWORLD free forever"
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50/70 text-rose-700 hover:border-rose-300 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20 transition-all whitespace-nowrap"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50/70 text-rose-700 hover:border-rose-300 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20 transition-all whitespace-nowrap"
                   >
-                    <Heart className="w-4 h-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                    <Cartoon3DIcon name="donate" size="sm" animate={false} />
                     <span>Support / Donate</span>
                   </button>
                 )
@@ -2925,12 +3113,12 @@ function DocFlowShell() {
                 aria-label="Drive & Android Sync"
                 className={
                   sidebarCollapsed
-                    ? 'w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-white hover:border-blue-300 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.07] flex items-center justify-center transition-colors'
-                    : 'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-white dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap'
+                    ? 'w-12 h-12 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-white hover:border-blue-300 dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors'
+                    : 'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-white dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap'
                 }
               >
-                <span className="inline-flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-blue-600 dark:text-[#38bdf8] shrink-0" />
+                <span className="inline-flex items-center gap-2.5">
+                  <Cartoon3DIcon name="sync" size={sidebarCollapsed ? 'md' : 'sm'} animate={false} />
                   {!sidebarCollapsed && <span>Drive &amp; Android</span>}
                 </span>
                 {!sidebarCollapsed && driveConnected && (
@@ -2945,9 +3133,9 @@ function DocFlowShell() {
                   onClick={handleSignOut}
                   title="Sign Out"
                   aria-label="Sign Out"
-                  className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-white dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.07] flex items-center justify-center transition-colors"
+                  className="w-12 h-12 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors"
                 >
-                  <LogOut className="w-4 h-4 shrink-0" />
+                  <Cartoon3DIcon name="signout" size="md" animate={false} />
                 </button>
               )}
             </div>
@@ -3110,6 +3298,9 @@ function DocFlowShell() {
               }}
               onNavigateLegal={navigateLegal}
               onOpenDonate={!isAirGapDesktop ? openManualDonateModal : undefined}
+              onTrySamplePdf={handleTrySamplePdf}
+              onOpenDemo={!isAirGapDesktop ? () => setShowDemoModal(true) : undefined}
+              userDisplayName={user?.displayName || null}
             />
           </div>
 
@@ -3186,6 +3377,7 @@ function DocFlowShell() {
                   activeDoc={activeDoc}
                   activeBytes={activeBytes}
                   onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'tools')}
+                  onFormsFocusModeChange={setFormsFocusMode}
                   onSaveNewPdf={async (bytes, title, sourceType) => {
                     const created = await createAndStorePdfDocument(bytes, title, sourceType);
                     setActiveDoc(created);
@@ -3234,7 +3426,7 @@ function DocFlowShell() {
             </div>
           )}
 
-          {(section === 'organizer' || section === 'tools' || section === 'ai-studio') && (
+          {(section === 'organizer' || (section === 'tools' && !formsFocusMode) || section === 'ai-studio') && (
             <GoogleAdSlot
               placement="tool"
               isOnline={isOnline}
@@ -3248,10 +3440,11 @@ function DocFlowShell() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden h-14 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur-lg border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-6 shrink-0"
+        className={`${
+          section === 'tools' && formsFocusMode ? 'hidden' : 'lg:hidden grid'
+        } h-16 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur-lg border-t border-slate-200 dark:border-white/[0.08] grid-cols-6 shrink-0`}
       >
         {navItems.map((item) => {
-          const Icon = item.icon;
           const active = section === item.id;
           return (
             <button
@@ -3262,10 +3455,10 @@ function DocFlowShell() {
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
                 active
                   ? 'text-blue-600 bg-blue-50/70 dark:text-[#60a5fa] dark:bg-blue-500/10'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? 'text-blue-600 dark:text-[#60a5fa]' : item.iconColor}`} />
+              <Cartoon3DIcon name={item.cartoonIcon} size="sm" animate={active} />
               <span className="truncate max-w-full px-1">{item.label.split(' ')[0]}</span>
             </button>
           );
@@ -3278,36 +3471,6 @@ function DocFlowShell() {
       />
 
       <OfflineIndicator />
-
-      {showLaunchBuffBadge && !isAirGapDesktop && !getDocFlowNative()?.isNativeDesktop && isOnline && (
-        <div className="fixed bottom-16 lg:bottom-4 right-4 z-30 group flex items-start">
-          <a
-            href="https://launchbuff.com/products/123pdfworld-hot7tr"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Featured on LaunchBuff"
-            className="block rounded-xl overflow-hidden shadow-lg shadow-slate-900/20 ring-1 ring-slate-900/10 dark:ring-white/15 transition-transform duration-150 hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <img
-              src="https://launchbuff.com/badge-featured-dark.svg"
-              alt="Featured on LaunchBuff"
-              width={256}
-              height={80}
-              loading="lazy"
-              className="h-10 sm:h-11 w-auto block"
-            />
-          </a>
-          <button
-            type="button"
-            onClick={() => setShowLaunchBuffBadge(false)}
-            aria-label="Hide LaunchBuff badge"
-            title="Hide badge"
-            className="-ml-2 -mt-2 w-5 h-5 rounded-full bg-slate-900/90 text-slate-200 hover:bg-slate-800 hover:text-white border border-white/20 flex items-center justify-center shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        </div>
-      )}
 
       {toast && (
         <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-[#111c34] text-white text-xs font-medium shadow-2xl border border-slate-700 dark:border-blue-500/35">
@@ -3363,6 +3526,11 @@ function DocFlowShell() {
           <DemoVideoModal
             open={showDemoModal}
             onClose={() => setShowDemoModal(false)}
+            onNavigateSection={(target) => {
+              if (target === 'ai-studio') setAiStudioMode('ocr-office');
+              setShowDemoModal(false);
+              navigateSection(target);
+            }}
           />
         </Suspense>
       )}

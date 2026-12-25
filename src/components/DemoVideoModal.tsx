@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Film, Play, Volume2, X } from 'lucide-react';
+import { ArrowRight, Download, Film, Play, Volume2, X } from 'lucide-react';
+import type { WorkspaceSection } from '../types/docflow';
 
 export interface DemoChapter {
   id: string;
@@ -7,67 +8,77 @@ export interface DemoChapter {
   title: string;
   startSec: number;
   durationSec: number;
+  section?: WorkspaceSection;
 }
 
 export const DEMO_VIDEO_URL = '/demo/123pdfworld-complete-demo.mp4';
-export const DEMO_VIDEO_FILENAME = '123pdfworld-complete-demo.mp4';
+export const DEMO_CHAPTERS_URL = '/demo/demo-chapters.json';
+export const DEMO_VIDEO_FILENAME = '123pdfworld-live-walkthrough.mp4';
 
-const DEMO_CHAPTERS: DemoChapter[] = [
+const DEFAULT_DEMO_CHAPTERS: DemoChapter[] = [
   {
-    id: 'intro',
-    shortLabel: 'Intro',
-    title: '123PDFWORLD — Complete Free PDF Suite',
+    id: 'home',
+    shortLabel: '1. Home & Sample',
+    title: 'Home Dashboard, 1-Click Sample PDF & 5-Star Rating',
     startSec: 0,
-    durationSec: 14.75,
-  },
-  {
-    id: 'tools',
-    shortLabel: '25+ PDF Tools',
-    title: 'Merge, Split, Compress, Organize & Office Convert',
-    startSec: 14.75,
-    durationSec: 18.58,
+    durationSec: 29.72,
+    section: 'library',
   },
   {
     id: 'editor',
-    shortLabel: 'Edit & DSC Sign',
-    title: 'Click-to-Edit Text, Image Crop, Signatures & USB DSC',
-    startSec: 33.33,
-    durationSec: 17.85,
+    shortLabel: '2. Viewer & Edit',
+    title: 'Open PDF, Edit Text In-Place, Highlight & E-Sign',
+    startSec: 29.72,
+    durationSec: 27.66,
+    section: 'viewer',
   },
   {
-    id: 'readaloud',
-    shortLabel: 'Read Aloud (Live Telugu)',
-    title: '22 Indian + 60+ World Languages — Live Telugu Conjuncts',
-    startSec: 51.18,
-    durationSec: 27.63,
+    id: 'voice',
+    shortLabel: '3. Read & Sing Aloud',
+    title: 'Voice Reader, Audiobook Studio & Sing Aloud Controls',
+    startSec: 57.38,
+    durationSec: 25.66,
+    section: 'viewer',
   },
   {
-    id: 'audiobook',
-    shortLabel: 'Audiobook (Live)',
-    title: 'Audible-Style Studio Audiobook Experience',
-    startSec: 78.81,
-    durationSec: 26.58,
+    id: 'scanner',
+    shortLabel: '4. Camera Scanner',
+    title: 'Live Camera, USB/Wi-Fi Scanner, Auto-Crop & Editable OCR',
+    startSec: 83.04,
+    durationSec: 26,
+    section: 'scanner',
   },
   {
-    id: 'singing',
-    shortLabel: 'Sing Aloud (Live)',
-    title: 'Sing Aloud Musical Mode — Live Vocal Demo',
-    startSec: 105.39,
-    durationSec: 30.27,
+    id: 'organize',
+    shortLabel: '5. Organise & Merge',
+    title: 'Merge, Split, Rotate, Reorder & Compress PDFs Locally',
+    startSec: 109.05,
+    durationSec: 26.11,
+    section: 'organizer',
   },
   {
-    id: 'offline',
-    shortLabel: 'Offline Readers',
-    title: 'Windows, Linux/BOSS Air-Gap, Android, Chrome & PWA',
-    startSec: 135.66,
-    durationSec: 21.5,
+    id: 'tools',
+    shortLabel: '6. All PDF Tools',
+    title: 'Lock, Watermark, DSC Certificate Sign, Forms & Compare',
+    startSec: 135.16,
+    durationSec: 25.67,
+    section: 'tools',
   },
   {
-    id: 'finale',
-    shortLabel: 'Forever Free',
-    title: '123pdfworld.com — Forever Free For Everyone',
-    startSec: 157.16,
-    durationSec: 14.2,
+    id: 'convert',
+    shortLabel: '7. OCR & Convert',
+    title: 'Convert Scanned Tables to Word, Excel, PPT & 600 DPI Images',
+    startSec: 160.83,
+    durationSec: 31,
+    section: 'ai-studio',
+  },
+  {
+    id: 'apps',
+    shortLabel: '8. Themes & Offline Apps',
+    title: 'Full-Page Languages, Dark/Light Theme, Offline Apps & Rating',
+    startSec: 191.83,
+    durationSec: 29.46,
+    section: 'downloads',
   },
 ];
 
@@ -81,11 +92,38 @@ function formatTime(sec: number): string {
 interface DemoVideoModalProps {
   open: boolean;
   onClose: () => void;
+  onNavigateSection?: (section: WorkspaceSection) => void;
 }
 
-export const DemoVideoModal: React.FC<DemoVideoModalProps> = ({ open, onClose }) => {
+export const DemoVideoModal: React.FC<DemoVideoModalProps> = ({
+  open,
+  onClose,
+  onNavigateSection,
+}) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const [chapters, setChapters] = useState<DemoChapter[]>(DEFAULT_DEMO_CHAPTERS);
+  const [totalDuration, setTotalDuration] = useState<number>(221.3);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    fetch(`${DEMO_CHAPTERS_URL}?v=${Date.now()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.chapters) || data.chapters.length === 0) return;
+        setChapters(data.chapters as DemoChapter[]);
+        if (typeof data.totalDurationSec === 'number' && data.totalDurationSec > 0) {
+          setTotalDuration(data.totalDurationSec);
+        }
+      })
+      .catch(() => {
+        // Keep default chapter map
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -105,11 +143,11 @@ export const DemoVideoModal: React.FC<DemoVideoModalProps> = ({ open, onClose })
   if (!open) return null;
 
   const activeChapter =
-    DEMO_CHAPTERS.find(
+    chapters.find(
       (ch, idx) =>
         currentTime >= ch.startSec &&
-        (idx === DEMO_CHAPTERS.length - 1 || currentTime < DEMO_CHAPTERS[idx + 1].startSec),
-    ) || DEMO_CHAPTERS[0];
+        (idx === chapters.length - 1 || currentTime < chapters[idx + 1].startSec),
+    ) || chapters[0];
 
   const handleJumpChapter = (startSec: number) => {
     const v = videoRef.current;
@@ -141,10 +179,10 @@ export const DemoVideoModal: React.FC<DemoVideoModalProps> = ({ open, onClose })
                 id="demo-video-modal-title"
                 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate"
               >
-                123PDFWORLD Complete End-to-End Demo
+                123PDFWORLD Step-by-Step Live Walkthrough Demo
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                2m 51s HD Walkthrough &middot; Live Telugu Read Aloud, Audiobook &amp; Sing Aloud Demos
+                {formatTime(totalDuration)} Real Screen Tutorial &middot; Every Tab &amp; Feature Demonstrated Live
               </p>
             </div>
           </div>
@@ -178,25 +216,42 @@ export const DemoVideoModal: React.FC<DemoVideoModalProps> = ({ open, onClose })
             autoPlay
             playsInline
             preload="metadata"
+            onLoadedMetadata={(e) => {
+              if (e.currentTarget.duration > 0) {
+                setTotalDuration(e.currentTarget.duration);
+              }
+            }}
             onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
             className="w-full h-full object-contain bg-black"
           />
         </div>
 
-        {/* Chapter Jump Strip */}
+        {/* Chapter Jump Strip + Live Tryout CTA */}
         <div className="p-4 sm:p-5 space-y-3 bg-white dark:bg-[#0f172a]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <Volume2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" />
-              <span>Now playing: {activeChapter.title}</span>
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 min-w-0">
+              <Volume2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400 shrink-0" />
+              <span className="truncate">Now showing: {activeChapter.title}</span>
             </div>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              Jump to any chapter below
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onNavigateSection && activeChapter.section && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection(activeChapter.section!)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap shadow-xs"
+                >
+                  Try This Tab Live
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <span className="hidden sm:inline text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                Click any step to jump
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {DEMO_CHAPTERS.map((ch) => {
+            {chapters.map((ch) => {
               const isActive = activeChapter.id === ch.id;
               return (
                 <button

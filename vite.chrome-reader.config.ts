@@ -45,7 +45,16 @@ export function DownloadReaderButton() { return null; }
       'export const SITE_ADMIN_EMAIL = "";\nexport const OperationType = { CREATE: "create", UPDATE: "update", DELETE: "delete", LIST: "list", GET: "get", WRITE: "write" };\nexport function handleFirestoreError(err) { throw err; }\nexport function recordSiteTrafficHit() {}\nexport function isVerifiedFirebaseAdmin() { return false; }\nexport async function fetchAdminSiteTraffic() { throw new Error("OFFLINE"); }\n',
     'src/components/AdminTrafficModal.tsx': 'export function AdminTrafficModal() { return null; }\n',
     'src/components/SupportDonateModal.tsx': 'export function SupportDonateModal() { return null; }\n',
-    'src/components/DemoVideoModal.tsx': 'export const DEMO_VIDEO_URL = "";\nexport const DEMO_VIDEO_FILENAME = "";\nexport function DemoVideoModal() { return null; }\n',
+    'src/components/DemoVideoModal.tsx': 'export const DEMO_VIDEO_URL = "";\nexport const DEMO_CHAPTERS_URL = "";\nexport const DEMO_VIDEO_FILENAME = "";\nexport function DemoVideoModal() { return null; }\n',
+    'src/components/SiteRatingWidget.tsx': 'export function SiteRatingCompactBadge() { return null; }\nexport function SiteRatingWidget() { return null; }\n',
+    'src/lib/ratings.ts': `
+export const RATING_FEATURES = ['Overall'];
+export function getCachedRatingSummary() { return { totalRatings: 0, totalStars: 0, average: 0, star1: 0, star2: 0, star3: 0, star4: 0, star5: 0 }; }
+export function getUserLocalRating() { return null; }
+export async function fetchSiteRatingSummary() { return getCachedRatingSummary(); }
+export async function fetchRecentSiteRatings() { return []; }
+export async function submitSiteRating() { throw new Error('Offline mode'); }
+`,
     'src/lib/donations.ts': `
 export const BUY_ME_A_COFFEE_URL = 'https://buymeacoffee.com/123pdfworld';
 export const DONATION_UPI_ID = 'sreenu8389-9@okaxis';
