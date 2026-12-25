@@ -11,7 +11,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
@@ -36,7 +36,25 @@ interface PersistedDriveSessionPref {
 // intercepted by cached PWA service workers and cause a recursive home-page popup loop.
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+// Use HTTP long-polling transport from the first request so embedded preview iframes,
+// corporate proxies, VPNs, and strict firewalls do not drop the initial WebChannel stream
+// with `[code=unavailable]: Could not reach Cloud Firestore backend`.
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreInstance();
 
 // Strictly in-memory OAuth access token & session timers
 // (NEVER stored in localStorage or sessionStorage)

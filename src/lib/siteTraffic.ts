@@ -99,6 +99,12 @@ function isTrackableWebRuntime(): boolean {
   const proto = window.location.protocol;
   if (proto !== 'https:' && proto !== 'http:') return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (
+    window.location.search.includes('mode=reader') ||
+    window.location.pathname.endsWith('/reader.html')
+  ) {
+    return false;
+  }
   return true;
 }
 
