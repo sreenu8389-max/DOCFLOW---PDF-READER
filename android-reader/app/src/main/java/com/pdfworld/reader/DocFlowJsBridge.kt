@@ -130,7 +130,12 @@ class DocFlowJsBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun speakText(callbackId: String, text: String, lang: String, rate: Double) {
-        activity.speakNativeText(callbackId, text, lang, rate.toFloat())
+        activity.speakNativeText(callbackId, text, lang, rate.toFloat(), 1.0f)
+    }
+
+    @JavascriptInterface
+    fun speakTextWithPitch(callbackId: String, text: String, lang: String, rate: Double, pitch: Double) {
+        activity.speakNativeText(callbackId, text, lang, rate.toFloat(), pitch.toFloat())
     }
 
     @JavascriptInterface

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.5). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.6). Leave empty for artifacts only.'
         required: false
-        default: '1.2.5'
+        default: '1.2.6'
         type: string
       msix_identity_name:
         description: 'Microsoft Store Package/Identity/Name'

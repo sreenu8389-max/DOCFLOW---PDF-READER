@@ -576,7 +576,7 @@ export default defineConfig(() => {
         'tesseract.js',
         'firebase/app',
         'firebase/auth',
-        'firebase/firestore',
+        'firebase/firestore/lite',
       ],
     },
     server: {

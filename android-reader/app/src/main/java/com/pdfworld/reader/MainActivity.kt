@@ -78,7 +78,11 @@ class MainActivity : AppCompatActivity() {
     private var tts: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    @Volatile
+    private var ttsInitFailed = false
+    private val ttsReadyWaiters = CopyOnWriteArrayList<() -> Unit>()
     private val ttsCallbacks = ConcurrentHashMap<String, String>()
+    private val ttsWatchdogs = ConcurrentHashMap<String, Runnable>()
     private var activeUtteranceId: String? = null
 
     private lateinit var pdfPickerLauncher: ActivityResultLauncher<Intent>
@@ -133,9 +137,9 @@ class MainActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
             }
-            info.versionName ?: "1.2.1"
+            info.versionName ?: "1.2.6"
         } catch (_: Exception) {
-            "1.2.1"
+            "1.2.6"
         }
     }
 
@@ -253,47 +257,77 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun finishTtsUtterance(utteranceId: String?, jsonResult: String) {
+        if (utteranceId == null) return
+        ttsWatchdogs.remove(utteranceId)?.let { mainHandler.removeCallbacks(it) }
+        val cbId = ttsCallbacks.remove(utteranceId) ?: return
+        if (activeUtteranceId == utteranceId) activeUtteranceId = null
+        resolveJsCallback(cbId, jsonResult)
+    }
+
+    private fun flushAllPendingTtsCallbacks(errorCode: String) {
+        val pendingWatchdogs = ArrayList(ttsWatchdogs.values)
+        ttsWatchdogs.clear()
+        for (r in pendingWatchdogs) {
+            mainHandler.removeCallbacks(r)
+        }
+        val pending = ArrayList(ttsCallbacks.entries)
+        ttsCallbacks.clear()
+        activeUtteranceId = null
+        for ((_, cbId) in pending) {
+            resolveJsCallback(
+                cbId,
+                JSONObject().put("ok", false).put("error", errorCode).toString(),
+            )
+        }
+    }
+
     private fun initTextToSpeech() {
+        ttsReady = false
+        ttsInitFailed = false
+        try {
+            tts?.shutdown()
+        } catch (_: Exception) {
+            // ignore
+        }
         tts = TextToSpeech(applicationContext) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
+            ttsInitFailed = !ttsReady
             if (ttsReady) {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
 
                     override fun onDone(utteranceId: String?) {
-                        val cbId = utteranceId?.let { ttsCallbacks.remove(it) } ?: return
-                        if (activeUtteranceId == utteranceId) activeUtteranceId = null
-                        resolveJsCallback(cbId, JSONObject().put("ok", true).toString())
+                        finishTtsUtterance(utteranceId, JSONObject().put("ok", true).toString())
                     }
 
                     @Deprecated("Deprecated in API 21")
                     override fun onError(utteranceId: String?) {
-                        val cbId = utteranceId?.let { ttsCallbacks.remove(it) } ?: return
-                        if (activeUtteranceId == utteranceId) activeUtteranceId = null
-                        resolveJsCallback(
-                            cbId,
+                        finishTtsUtterance(
+                            utteranceId,
                             JSONObject().put("ok", false).put("error", "TTS_ERROR").toString(),
                         )
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        val cbId = utteranceId?.let { ttsCallbacks.remove(it) } ?: return
-                        if (activeUtteranceId == utteranceId) activeUtteranceId = null
-                        resolveJsCallback(
-                            cbId,
+                        finishTtsUtterance(
+                            utteranceId,
                             JSONObject().put("ok", false).put("error", "TTS_ERROR_$errorCode").toString(),
                         )
                     }
 
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        val cbId = utteranceId?.let { ttsCallbacks.remove(it) } ?: return
-                        if (activeUtteranceId == utteranceId) activeUtteranceId = null
-                        resolveJsCallback(
-                            cbId,
+                        finishTtsUtterance(
+                            utteranceId,
                             JSONObject().put("ok", false).put("error", "STOPPED").toString(),
                         )
                     }
                 })
+            }
+            val waiters = ArrayList(ttsReadyWaiters)
+            ttsReadyWaiters.clear()
+            for (w in waiters) {
+                mainHandler.post(w)
             }
         }
     }
@@ -311,6 +345,8 @@ class MainActivity : AppCompatActivity() {
             lower.endsWith(".png") -> "image/png"
             lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
             lower.endsWith(".ico") -> "image/x-icon"
+            lower.endsWith(".ttf") -> "font/ttf"
+            lower.endsWith(".otf") -> "font/otf"
             lower.endsWith(".woff2") -> "font/woff2"
             lower.endsWith(".woff") -> "font/woff"
             lower.endsWith(".pdf") -> "application/pdf"
@@ -335,16 +371,22 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            isFocusable = true
+            isFocusableInTouchMode = true
             isLongClickable = true
             isHapticFeedbackEnabled = true
         }
         container.addView(webView)
         setContentView(container)
+        webView.requestFocus()
 
-        // Respect system status & navigation bar insets cleanly across all Android phones
+        // Respect system status/navigation bars AND soft keyboard (IME) insets on Android 11-15
+        // so tapping fillable PDF text boxes cleanly resizes the WebView above the keyboard.
         ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
             insets
         }
 
@@ -862,69 +904,139 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    fun speakNativeText(callbackId: String, text: String, lang: String, rate: Float) {
+    private fun resolveBestTtsLocale(engine: TextToSpeech, lang: String): Locale? {
+        val normalizedTag = lang.replace('_', '-').trim()
+        val shortCode = normalizedTag.lowercase(Locale.ROOT).substringBefore('-')
+        val candidates = mutableListOf<Locale>()
+        if (normalizedTag.isNotEmpty()) {
+            candidates.add(Locale.forLanguageTag(normalizedTag))
+        }
+        if (shortCode.isNotEmpty()) {
+            candidates.add(Locale.forLanguageTag(shortCode))
+            candidates.add(Locale(shortCode))
+        }
+        val scriptFallback = when (shortCode) {
+            "sa", "mai", "doi", "brx", "sat", "kok" -> "hi-IN"
+            "ks", "sd" -> "ur-IN"
+            "mni", "as" -> "bn-IN"
+            else -> null
+        }
+        if (scriptFallback != null) {
+            candidates.add(Locale.forLanguageTag(scriptFallback))
+            candidates.add(Locale(scriptFallback.substringBefore('-')))
+        }
+        if (shortCode == "en" || shortCode.isEmpty()) {
+            candidates.add(Locale.US)
+            candidates.add(Locale.UK)
+            candidates.add(Locale.ENGLISH)
+            candidates.add(Locale.getDefault())
+        }
+        for (loc in candidates) {
+            try {
+                if (engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) {
+                    return loc
+                }
+            } catch (_: Exception) {
+                // try next candidate
+            }
+        }
+        return null
+    }
+
+    fun speakNativeText(callbackId: String, text: String, lang: String, rate: Float, pitch: Float = 1.0f) {
         val clean = text.trim()
         if (clean.isEmpty()) {
             resolveJsCallback(callbackId, JSONObject().put("ok", true).toString())
             return
         }
+
+        mainHandler.post {
+            if (!ttsReady && !ttsInitFailed) {
+                if (tts == null) initTextToSpeech()
+                var resumed = false
+                val runAfterInit = {
+                    if (!resumed) {
+                        resumed = true
+                        executeSpeakOnMain(callbackId, clean, lang, rate, pitch)
+                    }
+                }
+                ttsReadyWaiters.add(runAfterInit)
+                mainHandler.postDelayed({
+                    if (!resumed) {
+                        ttsReadyWaiters.remove(runAfterInit)
+                        resumed = true
+                        executeSpeakOnMain(callbackId, clean, lang, rate, pitch)
+                    }
+                }, 2500L)
+                return@post
+            }
+            executeSpeakOnMain(callbackId, clean, lang, rate, pitch)
+        }
+    }
+
+    private fun executeSpeakOnMain(callbackId: String, clean: String, lang: String, rate: Float, pitch: Float) {
         val engine = tts
         if (!ttsReady || engine == null) {
             resolveJsCallback(
                 callbackId,
-                JSONObject().put("ok", false).put("error", "NO_OS_VOICE").toString(),
+                JSONObject().put("ok", false).put("error", "TTS_NOT_READY").toString(),
             )
             return
         }
 
-        mainHandler.post {
-            try {
-                val normalizedTag = lang.replace('_', '-')
-                val primaryLocale = Locale.forLanguageTag(normalizedTag)
-                val fallbackTag = when (normalizedTag.lowercase(Locale.ROOT).substringBefore('-')) {
-                    "sa", "mai", "doi", "brx", "sat", "kok" -> "hi-IN"
-                    "ks", "sd" -> "ur-IN"
-                    "mni", "as" -> "bn-IN"
-                    else -> null
-                }
-                val chosenLocale = when {
-                    engine.isLanguageAvailable(primaryLocale) >= TextToSpeech.LANG_AVAILABLE -> primaryLocale
-                    fallbackTag != null && engine.isLanguageAvailable(Locale.forLanguageTag(fallbackTag)) >= TextToSpeech.LANG_AVAILABLE ->
-                        Locale.forLanguageTag(fallbackTag)
-                    else -> null
-                }
-                if (chosenLocale == null) {
-                    resolveJsCallback(
-                        callbackId,
-                        JSONObject().put("ok", false).put("error", "NO_OS_VOICE").toString(),
-                    )
-                    return@post
-                }
-                engine.language = chosenLocale
-                val clampedRate = rate.coerceIn(0.5f, 2.0f)
-                engine.setSpeechRate(clampedRate)
-                engine.setPitch(1.0f)
+        try {
+            // Cleanly flush any earlier uncompleted utterance callbacks so switching modes never hangs
+            flushAllPendingTtsCallbacks("STOPPED")
 
-                val uttId = UUID.randomUUID().toString()
-                activeUtteranceId = uttId
-                ttsCallbacks[uttId] = callbackId
-
-                val params = Bundle()
-                val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, uttId)
-                if (res != TextToSpeech.SUCCESS) {
-                    ttsCallbacks.remove(uttId)
-                    activeUtteranceId = null
-                    resolveJsCallback(
-                        callbackId,
-                        JSONObject().put("ok", false).put("error", "NO_OS_VOICE").toString(),
-                    )
-                }
-            } catch (_: Exception) {
+            val chosenLocale = resolveBestTtsLocale(engine, lang)
+            if (chosenLocale == null) {
                 resolveJsCallback(
                     callbackId,
                     JSONObject().put("ok", false).put("error", "NO_OS_VOICE").toString(),
                 )
+                return
             }
+
+            engine.language = chosenLocale
+            val clampedRate = rate.coerceIn(0.5f, 2.0f)
+            val clampedPitch = pitch.coerceIn(0.65f, 1.5f)
+            engine.setSpeechRate(clampedRate)
+            engine.setPitch(clampedPitch)
+
+            val uttId = UUID.randomUUID().toString()
+            activeUtteranceId = uttId
+            ttsCallbacks[uttId] = callbackId
+
+            // Safety watchdog: if an OEM TTS engine silently drops onDone/onError, auto-advance instead of sticking forever
+            val maxWaitMs = (clean.length * 140.0 / clampedRate.toDouble()).toLong().coerceIn(12_000L, 55_000L)
+            val watchdog = Runnable {
+                if (ttsCallbacks.containsKey(uttId)) {
+                    try {
+                        engine.stop()
+                    } catch (_: Exception) {
+                        // ignore
+                    }
+                    finishTtsUtterance(uttId, JSONObject().put("ok", true).toString())
+                }
+            }
+            ttsWatchdogs[uttId] = watchdog
+            mainHandler.postDelayed(watchdog, maxWaitMs)
+
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            }
+            val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, uttId)
+            if (res != TextToSpeech.SUCCESS) {
+                finishTtsUtterance(
+                    uttId,
+                    JSONObject().put("ok", false).put("error", "TTS_SPEAK_FAILED").toString(),
+                )
+            }
+        } catch (_: Exception) {
+            resolveJsCallback(
+                callbackId,
+                JSONObject().put("ok", false).put("error", "TTS_EXCEPTION").toString(),
+            )
         }
     }
 
@@ -935,15 +1047,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 // ignore
             }
-            val pending = ArrayList(ttsCallbacks.entries)
-            ttsCallbacks.clear()
-            activeUtteranceId = null
-            for ((_, cbId) in pending) {
-                resolveJsCallback(
-                    cbId,
-                    JSONObject().put("ok", false).put("error", "STOPPED").toString(),
-                )
-            }
+            flushAllPendingTtsCallbacks("STOPPED")
         }
     }
 

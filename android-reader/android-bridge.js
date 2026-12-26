@@ -93,9 +93,9 @@
     platform: 'android',
     appVersion: (function () {
       try {
-        return String(bridge.getAppVersion() || '1.2.1');
+        return String(bridge.getAppVersion() || '1.2.6');
       } catch (_) {
-        return '1.2.1';
+        return '1.2.6';
       }
     })(),
 
@@ -226,15 +226,47 @@
     },
 
     speakText: function (payload) {
-      return callAsync(function (cbId) {
-        bridge.speakText(
-          cbId,
-          String((payload && payload.text) || ''),
-          String((payload && payload.lang) || 'en-IN'),
-          Number((payload && payload.rate) || 1.0),
-        );
-      }).then(function (res) {
-        return res || { ok: false, error: 'NO_OS_VOICE' };
+      var text = String((payload && payload.text) || '');
+      var lang = String((payload && payload.lang) || 'en-IN');
+      var rate = Number((payload && payload.rate) || 1.0);
+      var pitch = Number((payload && payload.pitch) || 1.0);
+      return new Promise(function (resolve) {
+        var settled = false;
+        var cbId = 'cb_' + nextCallbackSeq++;
+        var timeoutMs = Math.max(15000, Math.min(60000, Math.round((text.length * 165) / Math.max(0.5, rate))));
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          delete pendingCallbacks[cbId];
+          try {
+            bridge.stopSpeak();
+          } catch (_) {
+            // ignore
+          }
+          resolve({ ok: true, timedOut: true });
+        }, timeoutMs);
+
+        pendingCallbacks[cbId] = function (res) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(res || { ok: false, error: 'NO_OS_VOICE' });
+        };
+
+        try {
+          if (typeof bridge.speakTextWithPitch === 'function') {
+            bridge.speakTextWithPitch(cbId, text, lang, rate, pitch);
+          } else {
+            bridge.speakText(cbId, text, lang, rate);
+          }
+        } catch (_) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            delete pendingCallbacks[cbId];
+            resolve({ ok: false, error: 'NO_OS_VOICE' });
+          }
+        }
       });
     },
 

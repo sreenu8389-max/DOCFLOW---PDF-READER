@@ -1,3 +1,5 @@
+import { getDocFlowNative } from '../types/docflowNative';
+
 export type SpeechReadingMode = 'standard' | 'audiobook' | 'sing';
 export type SingMusicStyle = 'folk' | 'classical' | 'rhythmic' | 'lullaby';
 export type BookAmbienceType = 'off' | 'rain' | 'tanpura' | 'piano';
@@ -44,9 +46,25 @@ export class SpeechAudioStudio {
   }
 
   /**
+   * Synchronously creates/resumes the Web Audio context directly inside a user gesture
+   * (Play, Audiobook, Sing tap) so mobile WebViews never stay suspended.
+   */
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+    } catch {
+      // ignore unlock errors
+    }
+  }
+
+  /**
    * Applies Audible-style warm studio EQ + gentle dynamics compression to same-origin/blob
    * HTMLAudioElements (Gemini WAV & Offline eSpeak-NG WAV). Never touches cross-origin URLs
-   * so CORS audio streams can never be muted.
+   * or Android WebView media elements (where routing through AudioContext can stall playback).
    */
   public attachVoiceMastering(
     audio: HTMLAudioElement,
@@ -55,8 +73,12 @@ export class SpeechAudioStudio {
   ): void {
     if (mode === 'standard') return;
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return;
+    const isAndroid =
+      getDocFlowNative()?.platform === 'android' ||
+      (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent));
+    if (isAndroid) return;
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state !== 'running') return;
 
     try {
       const src = ctx.createMediaElementSource(audio);

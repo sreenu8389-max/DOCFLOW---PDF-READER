@@ -182,6 +182,33 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
     }
   }, [isOwner, activeTab]);
 
+  const [requestedTarget] = useState<'windows' | 'android' | 'appimage' | 'deb' | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const q = new URLSearchParams(window.location.search).get('target')?.toLowerCase();
+      const h = window.location.hash.replace(/^#/, '').toLowerCase();
+      const raw = q || h;
+      if (raw === 'windows' || raw === 'android' || raw === 'appimage' || raw === 'deb') {
+        return raw;
+      }
+    } catch {
+      // ignore invalid URL params
+    }
+    return null;
+  });
+
+  // Smoothly scroll directly to the requested platform card (e.g. from PDF footer ?target=windows link)
+  useEffect(() => {
+    if (!requestedTarget || typeof document === 'undefined') return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`reader-card-${requestedTarget}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [requestedTarget]);
+
   // Fetch public GitHub Release metadata for Desktop Readers & Android App
   useEffect(() => {
     let mounted = true;
@@ -676,14 +703,18 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
               {publicApps.map((app) => {
                 const Icon = app.icon;
                 const isRecommended = app.id === recommendedApp.id;
+                const isTargeted = requestedTarget === app.id;
                 const isBusy = downloadingTarget === app.id;
                 return (
                   <article
                     key={app.id}
-                    className={`card-3d rounded-2xl bg-white dark:bg-[#111c34] border p-6 flex flex-col justify-between gap-5 ${
-                      isRecommended
-                        ? 'border-blue-300 dark:border-blue-500/45 shadow-sm'
-                        : 'border-slate-200 dark:border-white/[0.08]'
+                    id={`reader-card-${app.id}`}
+                    className={`card-3d rounded-2xl bg-white dark:bg-[#111c34] border p-6 flex flex-col justify-between gap-5 transition-all ${
+                      isTargeted
+                        ? 'border-blue-600 ring-2 ring-blue-500/40 shadow-md dark:border-blue-400'
+                        : isRecommended
+                          ? 'border-blue-300 dark:border-blue-500/45 shadow-sm'
+                          : 'border-slate-200 dark:border-white/[0.08]'
                     }`}
                   >
                     <div className="space-y-3">

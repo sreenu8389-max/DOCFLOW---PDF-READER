@@ -8,7 +8,7 @@ import {
   serverTimestamp,
   setDoc,
   type Timestamp,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import { db } from './firebase';
 import {
   handleFirestoreError,

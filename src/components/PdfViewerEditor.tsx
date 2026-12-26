@@ -4070,11 +4070,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         }
         return initialVals;
       });
+      if (Object.keys(nextByPage).length > 0) {
+        // Immediately activate interactive form filling when opening a fillable PDF
+        setActiveTool((cur) => (cur === 'select' ? cur : 'select'));
+        if (isMobileReader && !isReadingAloud) {
+          // Give maximum viewport height on Android/mobile phones for filling fields
+          setShowReadAloudBar(false);
+        }
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, numPages, pageRotations]);
+  }, [pdfDoc, numPages, pageRotations, isMobileReader]);
 
   const acroFieldStats = useMemo(() => {
     const uniqueNames = new Set<string>();
@@ -7178,12 +7186,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         sessionConfigForSave !== undefined ||
         (acroFieldStats.totalFields > 0 && (acroUseCustomFormat || acroFlattenOnSave));
       if (hasFormChanges) {
+        const mappedIndicChoice =
+          acroIndicLang === 'off' ? 'auto' : acroIndicLang === 'mr' ? 'hi' : acroIndicLang;
         const filledRes = await fillAndCreatePdfForm(result, {
           updates: acroFormValues,
           flatten: acroFlattenOnSave,
           formTextFormat: acroTextFormat,
           signatureStamps: sigStampsList,
           sessionConfig: sessionConfigForSave,
+          indicFontChoice: mappedIndicChoice,
           password: activePwd,
         });
         result = filledRes.bytes;
@@ -7244,6 +7255,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       acroFlattenOnSave,
       acroFormValues,
       acroTextFormat,
+      acroIndicLang,
       timedSessionConfig,
       timedSessionPhase,
       timedStartedAtMs,
@@ -8174,6 +8186,36 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             >
               <Languages className="w-3.5 h-3.5" />
             </button>
+            {acroFieldStats.totalFields > 0 && (
+              <>
+                {activeTool !== 'select' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTool('select')}
+                    title="Enable interactive form filling"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
+                  >
+                    <FileText className="w-3 h-3" />
+                    <span>Fill</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (timedSessionConfig) {
+                      void handleSaveTimedFormDraft();
+                    } else {
+                      void handleSaveDirectNative();
+                    }
+                  }}
+                  title={timedSessionConfig ? 'Save Draft progress' : 'Save Filled PDF'}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold"
+                >
+                  <Save className="w-3 h-3" />
+                  <span>Save</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowReadAloudBar((v) => !v)}
@@ -10289,7 +10331,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
       {/* Interactive Fillable PDF Form Bar (Auto-appears whenever PDF has AcroForm fields — Works 100% Offline) */}
       {acroFieldStats.totalFields > 0 && !flipBookMode && !isReadingAloud && (
-        <div className="bg-blue-50/90 border-b border-blue-200 px-3 sm:px-5 py-1.5 flex items-center gap-2 overflow-x-auto text-xs">
+        <div className="shrink-0 bg-blue-50/90 border-b border-blue-200 px-2 sm:px-5 py-1.5 flex items-center gap-2 overflow-x-auto text-xs">
           <span className="inline-flex items-center gap-1.5 font-semibold text-blue-950 whitespace-nowrap shrink-0">
             <FileText className="w-3.5 h-3.5 text-blue-600" />
             Fillable Form
@@ -10562,7 +10604,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               ? Math.max(0, Math.min(100, (remainingSec / fixedTotalSec) * 100))
               : 100;
         const totalElapsedSoFar = timedBaseElapsedSec + timedElapsedSec;
-        const isResumedDraft = timedBaseElapsedSec > 0 && fixedTotalSec > 0 && fixedTotalSec < originalDurationSec;
+        const isResumedDraft =
+          timedBaseElapsedSec > 0 ||
+          (fixedTotalSec > 0 && originalDurationSec > 0 && fixedTotalSec < originalDurationSec);
         const isCritical = fixedTotalSec > 0 && timedSessionPhase === 'running' && remainingSec <= 60;
         const isWarning = fixedTotalSec > 0 && timedSessionPhase === 'running' && remainingSec > 60 && remainingSec <= 300;
         const nonCoreList = timedSessionConfig.nonCoreFieldNames || [];
@@ -10580,22 +10624,44 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                       ? 'bg-amber-50 border-amber-300 text-amber-950'
                       : timedSessionPhase === 'running'
                         ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                        : isResumedDraft
+                          ? 'bg-blue-50 border-blue-200 text-blue-950'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-950'
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               {timedSessionPhase === 'idle' && (
                 <>
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
-                      <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                      Core fields are locked until you click Start (on the PDF or here)
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-bold ${
+                        isResumedDraft ? 'text-blue-900' : 'text-emerald-900'
+                      }`}
+                    >
+                      <Lock
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isResumedDraft ? 'text-blue-700' : 'text-emerald-700'
+                        }`}
+                      />
+                      {isResumedDraft
+                        ? 'Form paused — fields are locked until you click Continue (on the PDF or here)'
+                        : 'Core fields are locked until you click Start (on the PDF or here)'}
                     </span>
                     {timedSessionConfig.enableTimer && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-emerald-900 font-semibold tabular-nums text-[11px]">
-                        <Clock className="w-3 h-3 text-emerald-700" />
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white font-semibold tabular-nums text-[11px] border ${
+                          isResumedDraft
+                            ? 'border-blue-300 text-blue-900'
+                            : 'border-emerald-300 text-emerald-900'
+                        }`}
+                      >
+                        <Clock
+                          className={`w-3 h-3 ${isResumedDraft ? 'text-blue-700' : 'text-emerald-700'}`}
+                        />
                         {isResumedDraft
-                          ? `Draft Resumed: ${formatClock(fixedTotalSec)} left`
+                          ? fixedTotalSec > 0
+                            ? `Paused: ${formatClock(fixedTotalSec)} left (${formatClock(timedBaseElapsedSec)} lapsed)`
+                            : `Paused: ${formatClock(timedBaseElapsedSec)} lapsed`
                           : fixedTotalSec > 0
                             ? `Fixed Time: ${timedSessionConfig.durationMinutes} min${
                                 timedSessionConfig.autoSaveAndLockOnExpiry !== false ? ' (auto-save & lock)' : ''
@@ -10604,7 +10670,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                       </span>
                     )}
                     {nonCoreList.length > 0 && (
-                      <span className="text-[11px] text-emerald-800/90">
+                      <span
+                        className={`text-[11px] ${
+                          isResumedDraft ? 'text-blue-800/90' : 'text-emerald-800/90'
+                        }`}
+                      >
                         Editable anytime: {nonCoreList.slice(0, 4).join(', ')}
                         {nonCoreList.length > 4 ? ` +${nonCoreList.length - 4} more` : ''}
                       </span>
@@ -10613,11 +10683,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   <button
                     type="button"
                     onClick={handleStartTimedSession}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition cursor-pointer shrink-0"
+                    className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-white font-bold text-xs shadow-sm transition cursor-pointer shrink-0 ${
+                      isResumedDraft
+                        ? 'bg-blue-600 hover:bg-blue-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
                     {isResumedDraft
-                      ? 'Resume Filling'
+                      ? 'Continue'
                       : timedSessionConfig.startButtonLabel || 'Start Filling'}
                   </button>
                 </>
@@ -11355,7 +11429,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   acroUnlockedFieldNames={acroSessionLocks.unlocked}
                   acroLockReason={acroSessionLocks.reason}
                   timedSessionPhase={timedSessionPhase}
-                  timedStartLabel={timedSessionConfig?.startButtonLabel}
+                  timedStartLabel={
+                    timedBaseElapsedSec > 0 ||
+                    (timedSessionConfig?.enableTimer &&
+                      timedSessionConfig.durationMinutes > 0 &&
+                      timedInitialDurationSec > 0 &&
+                      timedInitialDurationSec < Math.round(timedSessionConfig.durationMinutes * 60))
+                      ? 'Continue'
+                      : timedSessionConfig?.startButtonLabel
+                  }
                   timedTimerText={timedTimerDisplayText}
                   onClickStartButton={handleStartTimedSession}
                   acroIndicLang={acroIndicLang}

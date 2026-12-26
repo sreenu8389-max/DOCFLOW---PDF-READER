@@ -1,7 +1,7 @@
 import {
   collection,
   doc,
-  getDocFromServer,
+  getDoc,
   getDocs,
   increment,
   limit,
@@ -10,7 +10,7 @@ import {
   serverTimestamp,
   setDoc,
   type Timestamp,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import { auth, db } from './firebase';
 
 export const SITE_ADMIN_EMAIL = 'sreenu8389@gmail.com';
@@ -114,7 +114,8 @@ async function testFirestoreConnectionOnce(): Promise<void> {
   if (connectionTested || !isTrackableWebRuntime()) return;
   connectionTested = true;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    // In firebase/firestore/lite, getDoc always fetches directly from the Firestore server over HTTPS REST.
+    await getDoc(doc(db, 'site_rating_summary', 'global'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');

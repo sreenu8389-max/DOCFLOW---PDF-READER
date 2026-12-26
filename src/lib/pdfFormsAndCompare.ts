@@ -27,6 +27,11 @@ import {
 import { drawUnicodeSafeLine } from './pdfUnicodeDraw';
 import { hasNonWinAnsiChars } from './ocrLanguages';
 import { hexToRgb01 } from './pdfCoreTools';
+import {
+  detectIndicScriptInText,
+  embedIndicAcroFont,
+  type IndicAcroFontChoice,
+} from './indicPdfFonts';
 
 // ============================================================================
 // 1. PDF FORMS (Inspect, Fill, Direct Edit, Visual Builder & Flatten AcroForm)
@@ -67,8 +72,7 @@ export const DOCFLOW_START_BUTTON_FIELD = 'DocFlow_Start_Button';
 export const DOCFLOW_TIMER_DISPLAY_FIELD = 'DocFlow_Timer_Display';
 export const DOCFLOW_TIMER_STATE_FIELD = 'DocFlow_Timer_State';
 export const DOCFLOW_FOOTER_TOOLS_URL = 'https://123pdfworld.com/tools';
-export const DOCFLOW_FOOTER_READER_URL =
-  'https://apps.microsoft.com/detail/9N0RB2RW6W5T?hl=en-us&gl=IN&ocid=pdpshare';
+export const DOCFLOW_FOOTER_READER_URL = 'https://123pdfworld.com/downloads?target=windows';
 
 export interface TimedFormSessionConfig {
   /** Stable unique ID for this generated timed form (tracks elapsed time across reopens) */
@@ -1136,8 +1140,9 @@ function buildAcroDefaultAppearanceString(
   fontFamily: AcroFormFontFamily,
   fontSize: number,
   colorHex: string,
+  overrideFontName?: string,
 ): string {
-  const alias = ACRO_FONT_META[fontFamily]?.alias || 'Helv';
+  const alias = overrideFontName || ACRO_FONT_META[fontFamily]?.alias || 'Helv';
   const fs = clampAcroFontSize(fontSize);
   const { r, g, b } = hexToRgb01(colorHex || '#0f172a');
   return `/${alias} ${fs} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`;
@@ -1147,6 +1152,7 @@ function ensureAcroFormFontResources(
   pdfDoc: PDFDocument,
   form: ReturnType<PDFDocument['getForm']>,
   embeddedFonts: Record<AcroFormFontFamily, PDFFont>,
+  indicFont?: PDFFont | null,
 ) {
   try {
     const acroDict = form.acroForm.dict;
@@ -1167,14 +1173,19 @@ function ensureAcroFormFontResources(
         fontDict!.set(PDFName.of(alias), f.ref);
       }
     });
-    // Ensure AcroForm-level /DA also never falls back to 0 Tf (auto-giant)
-    if (!acroDict.has(PDFName.of('DA'))) {
+    if (indicFont && indicFont.ref && indicFont.name) {
+      fontDict.set(PDFName.of(indicFont.name), indicFont.ref);
+      acroDict.set(
+        PDFName.of('DA'),
+        PDFString.of(`/${indicFont.name} 10.5 Tf 0.059 0.090 0.165 rg`),
+      );
+    } else if (!acroDict.has(PDFName.of('DA'))) {
+      // Ensure AcroForm-level /DA also never falls back to 0 Tf (auto-giant)
       acroDict.set(PDFName.of('DA'), PDFString.of('/Helv 10 Tf 0.059 0.090 0.165 rg'));
     }
     // CRITICAL FOR INDIC & UNICODE TEXT (Telugu, Hindi, Tamil, Kannada, Malayalam, etc.):
-    // Setting /NeedAppearances true instructs Adobe Acrobat, Chrome PDFium, Edge, Firefox PDF.js,
-    // and Foxit to render live field appearances with full OS Unicode / Indic font fallback instead
-    // of blocking or garbling non-WinAnsi Indic characters!
+    // Setting /NeedAppearances true together with the embedded full Latin+Indic TrueType CIDFont
+    // in /DR /Font lets Adobe Acrobat, Foxit, Chrome, Edge, and Preview render live typed Indic glyphs cleanly!
     acroDict.set(PDFName.of('NeedAppearances'), PDFBool.True);
   } catch {
     // Non-fatal fallback
@@ -1185,13 +1196,25 @@ function applyAcroFieldTextFormat(
   field: PDFTextField | PDFDropdown | PDFOptionList,
   fmt: AcroFormTextFormatOptions,
   embeddedFonts: Record<AcroFormFontFamily, PDFFont>,
+  indicFont?: PDFFont | null,
 ) {
   const family: AcroFormFontFamily =
     fmt.fontFamily && ACRO_FONT_META[fmt.fontFamily] ? fmt.fontFamily : 'Helvetica';
   const fs = clampAcroFontSize(fmt.fontSize);
   const colorHex = fmt.textColorHex || '#0f172a';
-  const daStr = buildAcroDefaultAppearanceString(family, fs, colorHex);
-  const matchedFont = embeddedFonts[family] || embeddedFonts.Helvetica;
+  const fname = field.getName();
+  const isInternalControl =
+    fname === DOCFLOW_TIMER_DISPLAY_FIELD ||
+    fname === DOCFLOW_TIMER_STATE_FIELD ||
+    fname === DOCFLOW_START_BUTTON_FIELD;
+  const activeIndicFont = !isInternalControl && indicFont ? indicFont : null;
+  const daStr = buildAcroDefaultAppearanceString(
+    family,
+    fs,
+    colorHex,
+    activeIndicFont?.name,
+  );
+  const matchedFont = activeIndicFont || embeddedFonts[family] || embeddedFonts.Helvetica;
 
   // Check if field currently holds non-WinAnsi Unicode / Indic text
   const rawV = decodePdfStringValue(field.acroField.dict.get(PDFName.of('V')));
@@ -1217,8 +1240,8 @@ function applyAcroFieldTextFormat(
         const q = fmt.textAlign === 'center' ? 1 : fmt.textAlign === 'right' ? 2 : 0;
         widget.dict.set(PDFName.of('Q'), PDFNumber.of(q));
       }
-      if (hasUnicodeText) {
-        // Remove stale WinAnsi /AP stream so Acrobat & browser viewers synthesize crisp Unicode/Indic glyphs from UTF-16BE /V
+      if (hasUnicodeText && !activeIndicFont) {
+        // Without an embedded Unicode TrueType font, drop WinAnsi /AP so viewers synthesize glyphs from UTF-16BE /V
         widget.dict.delete(PDFName.of('AP'));
       }
     }
@@ -1226,7 +1249,20 @@ function applyAcroFieldTextFormat(
     // Keep going
   }
 
-  if (!hasUnicodeText) {
+  let updatedWithIndicFont = false;
+  if (activeIndicFont) {
+    try {
+      if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList) {
+        field.updateAppearances(activeIndicFont);
+        updatedWithIndicFont = true;
+      }
+    } catch {
+      // If text contains a script outside activeIndicFont, drop stale /AP so viewer uses /NeedAppearances
+      for (const widget of field.acroField.getWidgets()) {
+        widget.dict.delete(PDFName.of('AP'));
+      }
+    }
+  } else if (!hasUnicodeText) {
     try {
       if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList) {
         field.defaultUpdateAppearances(matchedFont);
@@ -1236,14 +1272,19 @@ function applyAcroFieldTextFormat(
     }
   }
 
-  // Re-assert exact custom /DA (with color & alias) after defaultUpdateAppearances
-  // because pdf-lib's defaultUpdateAppearances may rewrite /DA with its internal font name
+  // Re-assert exact custom /DA (with color & font resource name) after updateAppearances
+  // because pdf-lib's updateAppearances may rewrite /DA without custom ink color
   try {
-    const postDa = buildAcroDefaultAppearanceString(family, fs, colorHex);
+    const postDa = buildAcroDefaultAppearanceString(
+      family,
+      fs,
+      colorHex,
+      activeIndicFont?.name,
+    );
     field.acroField.dict.set(PDFName.of('DA'), PDFString.of(postDa));
     for (const widget of field.acroField.getWidgets()) {
       widget.dict.set(PDFName.of('DA'), PDFString.of(postDa));
-      if (hasUnicodeText) {
+      if (hasUnicodeText && !updatedWithIndicFont) {
         widget.dict.delete(PDFName.of('AP'));
       }
     }
@@ -1559,6 +1600,8 @@ export async function fillAndCreatePdfForm(
     disablePaste?: boolean;
     /** Stamp non-removable 123PDFWorld generator & Reader app footer with active clickable links on every page */
     addGeneratorFooter?: boolean;
+    /** Embed a full Latin + Indic TrueType CIDFont so Adobe Acrobat displays Telugu/Hindi/Tamil/etc. visibly instead of dots */
+    indicFontChoice?: IndicAcroFontChoice;
   },
 ): Promise<{ bytes: Uint8Array; fieldCount: number; textEditCount: number }> {
   const pdfDoc = await loadReadablePdfDocument(bytes, options.password || '');
@@ -1580,7 +1623,74 @@ export async function fillAndCreatePdfForm(
     Courier: courier,
     'Courier-Bold': courierBold,
   };
-  ensureAcroFormFontResources(pdfDoc, form, embeddedFonts);
+
+  // Resolve optional full Latin + Indic Unicode TrueType CIDFont (prevents Acrobat from showing dots ••• for Telugu/Hindi/etc.)
+  const fontChoice: IndicAcroFontChoice = options.indicFontChoice || 'auto';
+  let resolvedIndicScript: Exclude<IndicAcroFontChoice, 'auto' | 'none'> | null = null;
+  if (fontChoice !== 'auto' && fontChoice !== 'none') {
+    resolvedIndicScript = fontChoice;
+  } else if (fontChoice === 'auto' && !options.flatten) {
+    // 1. Fast check across form values, new fields, text edits, and document metadata
+    const quickTextParts: string[] = [
+      pdfDoc.getTitle() || '',
+      pdfDoc.getSubject() || '',
+    ];
+    for (const v of Object.values(options.updates || {})) {
+      if (typeof v === 'string' && v) quickTextParts.push(v);
+    }
+    for (const nf of [...(options.newFields || []), ...(options.modifiedFields || [])]) {
+      if (nf.defaultValue) quickTextParts.push(nf.defaultValue);
+      if (nf.placeholder) quickTextParts.push(nf.placeholder);
+      if (nf.name) quickTextParts.push(nf.name);
+    }
+    for (const te of options.textEdits || []) {
+      if (te.newText) quickTextParts.push(te.newText);
+    }
+    for (const f of form.getFields()) {
+      const rawVal = decodePdfStringValue(f.acroField.dict.get(PDFName.of('V')));
+      if (rawVal) quickTextParts.push(rawVal);
+    }
+    resolvedIndicScript = detectIndicScriptInText(quickTextParts.join(' '));
+
+    // 2. Scan PDF page text (up to first 16 pages) to catch Indic questions or instructions like "Write in Telugu"
+    if (!resolvedIndicScript) {
+      let scanProxy: Awaited<ReturnType<typeof loadPdfJsDocument>> | null = null;
+      try {
+        scanProxy = await loadPdfJsDocument(bytes, options.password || undefined);
+        const maxScan = Math.min(scanProxy.numPages, 16);
+        let acc = '';
+        for (let p = 1; p <= maxScan; p++) {
+          const pg = await scanProxy.getPage(p);
+          const tc = await pg.getTextContent();
+          const pageTxt = tc.items
+            .map((it) => ('str' in it && typeof it.str === 'string' ? it.str : ''))
+            .join(' ');
+          acc += ' ' + pageTxt;
+          const hit = detectIndicScriptInText(pageTxt);
+          if (hit) {
+            resolvedIndicScript = hit;
+            break;
+          }
+        }
+        if (!resolvedIndicScript && acc) {
+          resolvedIndicScript = detectIndicScriptInText(acc);
+        }
+      } catch {
+        // Non-fatal if PDF.js text scan is unavailable
+      } finally {
+        if (scanProxy) {
+          await destroyPdfProxy(scanProxy).catch(() => {});
+        }
+      }
+    }
+  }
+
+  let indicEmbeddedFont: PDFFont | null = null;
+  if (resolvedIndicScript && !options.flatten) {
+    indicEmbeddedFont = await embedIndicAcroFont(pdfDoc, resolvedIndicScript);
+  }
+
+  ensureAcroFormFontResources(pdfDoc, form, embeddedFonts, indicEmbeddedFont);
 
   // 0. Apply direct PDF text edits (in-place replacements & new static labels) first
   let textEditCount = 0;
@@ -1811,13 +1921,34 @@ export async function fillAndCreatePdfForm(
     }
   }
 
-  // If caller provided global formTextFormat (e.g. user changed font size/color while filling),
-  // apply it to any remaining text fields that weren't already queued
-  if (globalFmt) {
+  // If caller provided global formTextFormat OR an embedded Indic Unicode TrueType font is active,
+  // upgrade remaining user text/dropdown fields so Acrobat renders Indic scripts visibly (never dots •••)!
+  if (globalFmt || indicEmbeddedFont) {
     for (const f of form.getFields()) {
-      if (updatedFieldNames.has(f.getName())) continue;
+      const fn = f.getName();
+      if (
+        updatedFieldNames.has(fn) ||
+        fn === DOCFLOW_START_BUTTON_FIELD ||
+        fn === DOCFLOW_TIMER_DISPLAY_FIELD ||
+        fn === DOCFLOW_TIMER_STATE_FIELD
+      ) {
+        continue;
+      }
       if (f instanceof PDFTextField || f instanceof PDFDropdown) {
-        formattedFieldsQueue.push({ field: f, fmt: globalFmt });
+        if (globalFmt) {
+          formattedFieldsQueue.push({ field: f, fmt: globalFmt });
+        } else {
+          const existingDa = decodePdfStringValue(f.acroField.dict.get(PDFName.of('DA')));
+          const parsedExisting = parseDaString(existingDa);
+          formattedFieldsQueue.push({
+            field: f,
+            fmt: {
+              fontFamily: parsedExisting.fontFamily || 'Helvetica',
+              fontSize: clampAcroFontSize(parsedExisting.fontSize ?? 10.5),
+              textColorHex: parsedExisting.textColorHex || '#0f172a',
+            },
+          });
+        }
       }
     }
   }
@@ -2211,9 +2342,9 @@ export async function fillAndCreatePdfForm(
     }
   }
 
-  // Apply explicit custom font family, explicit font size (never giant 0 Tf!), text color, and alignment
+  // Apply explicit custom font family (or embedded Indic Unicode font), explicit font size (never giant 0 Tf!), text color, and alignment
   for (const item of formattedFieldsQueue) {
-    applyAcroFieldTextFormat(item.field, item.fmt, embeddedFonts);
+    applyAcroFieldTextFormat(item.field, item.fmt, embeddedFonts, indicEmbeddedFont);
   }
 
   // Apply crisp circular Bezier OMR appearance streams ONLY on newly created/modified OMR widgets
@@ -2408,12 +2539,30 @@ export async function fillAndCreatePdfForm(
         }
       }
 
-      // If active (not yet finalized/expired), embed a real clickable Start Button + Timer Display + hidden persistent State + Document-Level JS
+      // If active (not yet finalized/expired), embed a real clickable Start / Continue Button + Timer Display + hidden persistent State + Document-Level JS
       if (cfg.requireStartButton && !cfg.lockedAfterExpiry && pages[0]) {
         const p1 = pages[0];
         const crop1 = p1.getCropBox();
-        const startLabel = (cfg.startButtonLabel || 'Start Filling').slice(0, 28);
-        const btnW = Math.min(144, Math.max(92, startLabel.length * 6.5 + 22));
+        const initialBudgetSecs =
+          cfg.enableTimer && cfg.durationMinutes > 0 ? Math.round(cfg.durationMinutes * 60) : 0;
+        const effectiveTotalSecs =
+          initialBudgetSecs > 0
+            ? typeof cfg.remainingSeconds === 'number' && cfg.remainingSeconds >= 0
+              ? Math.min(initialBudgetSecs, Math.round(cfg.remainingSeconds))
+              : initialBudgetSecs
+            : 0;
+        const initialElapsedSecs =
+          cfg.enableTimer && typeof cfg.elapsedSeconds === 'number'
+            ? Math.max(0, Math.round(cfg.elapsedSeconds))
+            : initialBudgetSecs > 0 && effectiveTotalSecs < initialBudgetSecs
+              ? Math.max(0, initialBudgetSecs - effectiveTotalSecs)
+              : 0;
+        const isResumingSavedDraft =
+          initialElapsedSecs > 0 || (initialBudgetSecs > 0 && effectiveTotalSecs < initialBudgetSecs);
+
+        const freshStartLabel = (cfg.startButtonLabel || 'Start Filling').slice(0, 28);
+        const startLabel = isResumingSavedDraft ? 'Continue' : freshStartLabel;
+        const btnW = Math.min(144, Math.max(96, Math.max(startLabel.length, freshStartLabel.length) * 6.5 + 24));
         const btnH = 22;
         const btnX = Math.max(crop1.x + 8, crop1.x + crop1.width - btnW - 14);
         const btnY = Math.max(crop1.y + 8, crop1.y + crop1.height - btnH - 10);
@@ -2426,28 +2575,21 @@ export async function fillAndCreatePdfForm(
           height: btnH,
           font: fontBold,
           textColor: rgb(1, 1, 1),
-          backgroundColor: rgb(0.06, 0.46, 0.34),
-          borderColor: rgb(0.04, 0.35, 0.25),
+          backgroundColor: isResumingSavedDraft ? rgb(0.11, 0.31, 0.72) : rgb(0.06, 0.46, 0.34),
+          borderColor: isResumingSavedDraft ? rgb(0.08, 0.22, 0.56) : rgb(0.04, 0.35, 0.25),
           borderWidth: 1,
         });
         startBtn.acroField.dict.set(
           PDFName.of('TU'),
-          PDFString.of('Click Start to unlock fillable fields and begin the timer'),
+          PDFString.of(
+            isResumingSavedDraft
+              ? 'Click Continue to unlock fillable fields and resume the timer from remaining time'
+              : 'Click Start to unlock fillable fields and begin the timer',
+          ),
         );
 
-        const effectiveTotalSecs =
-          cfg.enableTimer && cfg.durationMinutes > 0
-            ? typeof cfg.remainingSeconds === 'number' && cfg.remainingSeconds > 0
-              ? Math.round(cfg.remainingSeconds)
-              : Math.round(cfg.durationMinutes * 60)
-            : 0;
-        const initialElapsedSecs =
-          cfg.enableTimer && typeof cfg.elapsedSeconds === 'number'
-            ? Math.max(0, Math.round(cfg.elapsedSeconds))
-            : 0;
-
         if (cfg.enableTimer) {
-          const timerW = 118;
+          const timerW = 124;
           const timerX = Math.max(crop1.x + 8, btnX - timerW - 6);
           const timerTf = form.createTextField(DOCFLOW_TIMER_DISPLAY_FIELD);
           timerTf.enableReadOnly();
@@ -2461,9 +2603,9 @@ export async function fillAndCreatePdfForm(
           };
           const initStr =
             effectiveTotalSecs > 0
-              ? `Time: ${fmtInit(effectiveTotalSecs)}`
+              ? `${isResumingSavedDraft ? 'Paused' : 'Time'}: ${fmtInit(effectiveTotalSecs)}`
               : initialElapsedSecs > 0
-                ? `Time: ${fmtInit(initialElapsedSecs)}`
+                ? `Paused: ${fmtInit(initialElapsedSecs)}`
                 : 'Timer: Ready';
           timerTf.setText(initStr);
           timerTf.addToPage(p1, {
@@ -2487,7 +2629,7 @@ export async function fillAndCreatePdfForm(
           );
 
           // Hidden persistent timer state field saved automatically by Acrobat/Foxit/123PDFReader on Save
-          // so reopening the PDF resumes ONLY from remaining time (and stays permanently locked once expired)!
+          // so reopening the PDF locks fields until clicking "Continue" and resumes strictly from remaining time!
           const stateTf = form.createTextField(DOCFLOW_TIMER_STATE_FIELD);
           stateTf.enableReadOnly();
           stateTf.setText(
@@ -2511,7 +2653,8 @@ export async function fillAndCreatePdfForm(
         }
 
         // Embed Document-Level JavaScript engine for Adobe Acrobat Reader (9/X/XI/DC), Foxit (9+), PDF-XChange (8+)
-        // Persists elapsed & remaining time into DocFlow_Timer_State every second and restores on reopen!
+        // On reopen: re-locks core fields, unhides button with "Continue" caption, displays paused remaining time,
+        // and only unlocks fields & resumes countdown from previous lapsed time once the user clicks "Continue"!
         const nonCoreJson = JSON.stringify(Array.from(nonCoreSet));
         const autoLockFlag = cfg.autoSaveAndLockOnExpiry !== false ? 'true' : 'false';
         const docLevelEngineJs = [
@@ -2520,6 +2663,7 @@ export async function fillAndCreatePdfForm(
           `var _dfStarted = false;`,
           `var _dfLocked = false;`,
           `var _dfNonCore = ${nonCoreJson};`,
+          `var _dfInitialBudget = ${initialBudgetSecs};`,
           `var _dfTotalSecs = ${effectiveTotalSecs};`,
           `var _dfPriorElapsed = ${initialElapsedSecs};`,
           `var _dfSessionElapsed = 0;`,
@@ -2542,14 +2686,24 @@ export async function fillAndCreatePdfForm(
           `    if (sf) sf.value = '{"rem":' + Math.max(0, rem) + ',"elap":' + Math.max(0, elap) + ',"locked":' + (lockedFlag ? 1 : 0) + '}';`,
           `  } catch (e) {}`,
           `}`,
-          `function dfLockCoreFields(doc, labelText, alertMsg, triggerSave) {`,
+          `function dfSetCoreReadOnly(doc, roFlag) {`,
           `  if (!doc) return;`,
-          `  _dfLocked = true;`,
           `  for (var k = 0; k < doc.numFields; k++) {`,
           `    var nm = doc.getNthFieldName(k);`,
           `    if (nm === "${DOCFLOW_START_BUTTON_FIELD}" || nm === "${DOCFLOW_TIMER_DISPLAY_FIELD}" || nm === "${DOCFLOW_TIMER_STATE_FIELD}") continue;`,
-          `    if (!dfIsNonCore(nm)) { var ff = doc.getField(nm); if (ff) ff.readonly = true; }`,
+          `    var ff = doc.getField(nm);`,
+          `    if (!ff) continue;`,
+          `    if (roFlag) {`,
+          `      ff.readonly = !dfIsNonCore(nm);`,
+          `    } else {`,
+          `      ff.readonly = false;`,
+          `    }`,
           `  }`,
+          `}`,
+          `function dfLockCoreFields(doc, labelText, alertMsg, triggerSave) {`,
+          `  if (!doc) return;`,
+          `  _dfLocked = true;`,
+          `  dfSetCoreReadOnly(doc, true);`,
           `  var td = doc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
           `  if (td) td.value = labelText;`,
           `  var sb = doc.getField("${DOCFLOW_START_BUTTON_FIELD}");`,
@@ -2569,14 +2723,33 @@ export async function fillAndCreatePdfForm(
           `      var rmM = raw.match(/"rem"\\s*:\\s*(\\d+)/);`,
           `      var elM = raw.match(/"elap"\\s*:\\s*(\\d+)/);`,
           `      var lkM = raw.match(/"locked"\\s*:\\s*(1|true)/);`,
-          `      if (rmM) { var rVal = parseInt(rmM[1], 10); if (!isNaN(rVal)) _dfTotalSecs = Math.min(_dfTotalSecs || rVal, rVal); }`,
+          `      if (rmM) { var rVal = parseInt(rmM[1], 10); if (!isNaN(rVal)) _dfTotalSecs = _dfInitialBudget > 0 ? Math.min(_dfInitialBudget, rVal) : rVal; }`,
           `      if (elM) { var eVal = parseInt(elM[1], 10); if (!isNaN(eVal)) _dfPriorElapsed = Math.max(_dfPriorElapsed, eVal); }`,
-          `      if (lkM || (${effectiveTotalSecs} > 0 && _dfTotalSecs <= 0)) {`,
+          `      if (lkM || (_dfInitialBudget > 0 && _dfTotalSecs <= 0)) {`,
           `        dfLockCoreFields(doc, "TIME UP - LOCKED", null, false);`,
           `        return;`,
           `      }`,
-          `      var td = doc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
-          `      if (td && _dfTotalSecs > 0) td.value = "Time: " + dfFmtTime(_dfTotalSecs);`,
+          `    }`,
+          `    // ALWAYS lock core fields on open/reopen until user explicitly clicks Start or Continue!`,
+          `    dfSetCoreReadOnly(doc, true);`,
+          `    var isResume = (_dfPriorElapsed > 0) || (_dfInitialBudget > 0 && _dfTotalSecs > 0 && _dfTotalSecs < _dfInitialBudget);`,
+          `    var sb = doc.getField("${DOCFLOW_START_BUTTON_FIELD}");`,
+          `    if (sb) {`,
+          `      sb.readonly = false;`,
+          `      sb.display = display.visible;`,
+          `      if (isResume) {`,
+          `        try { sb.buttonSetCaption("Continue"); } catch (e1) {}`,
+          `        try { sb.fillColor = ["RGB", 0.11, 0.31, 0.72]; } catch (e2) {}`,
+          `        try { sb.userName = "Click Continue to unlock fields and resume the timer from remaining time"; } catch (e3) {}`,
+          `      }`,
+          `    }`,
+          `    var td = doc.getField("${DOCFLOW_TIMER_DISPLAY_FIELD}");`,
+          `    if (td) {`,
+          `      if (_dfTotalSecs > 0) {`,
+          `        td.value = (isResume ? "Paused: " : "Time: ") + dfFmtTime(_dfTotalSecs);`,
+          `      } else if (isResume) {`,
+          `        td.value = "Paused: " + dfFmtTime(_dfPriorElapsed);`,
+          `      }`,
           `    }`,
           `  } catch (e) {}`,
           `}`,
@@ -2611,12 +2784,7 @@ export async function fillAndCreatePdfForm(
           `  }`,
           `  if (_dfStarted) return;`,
           `  _dfStarted = true;`,
-          `  for (var i = 0; i < _dfDoc.numFields; i++) {`,
-          `    var fn = _dfDoc.getNthFieldName(i);`,
-          `    if (fn === "${DOCFLOW_START_BUTTON_FIELD}" || fn === "${DOCFLOW_TIMER_DISPLAY_FIELD}" || fn === "${DOCFLOW_TIMER_STATE_FIELD}") continue;`,
-          `    var fld = _dfDoc.getField(fn);`,
-          `    if (fld) fld.readonly = false;`,
-          `  }`,
+          `  dfSetCoreReadOnly(_dfDoc, false);`,
           `  var sb = _dfDoc.getField("${DOCFLOW_START_BUTTON_FIELD}");`,
           `  if (sb) sb.display = display.hidden;`,
           cfg.enableTimer
@@ -2754,7 +2922,8 @@ function stampGeneratorFooterOnPages(
 
   for (const page of pages) {
     try {
-      // Idempotency guard: check if footer link is already present on this page
+      // Idempotency guard: check if footer link is already present on this page,
+      // and automatically migrate any legacy Microsoft Store link in-place to the website Windows Reader download URL!
       let alreadyStamped = false;
       const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
       if (annots) {
@@ -2764,7 +2933,9 @@ function stampGeneratorFooterOnPages(
           const uriStr = aDict ? decodePdfStringValue(aDict.get(PDFName.of('URI'))) : '';
           if (uriStr.includes('123pdfworld.com/tools')) {
             alreadyStamped = true;
-            break;
+          }
+          if (aDict && uriStr.includes('apps.microsoft.com/detail/9N0RB2RW6W5T')) {
+            aDict.set(PDFName.of('URI'), PDFString.of(DOCFLOW_FOOTER_READER_URL));
           }
         }
       }

@@ -11,7 +11,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, type Firestore } from 'firebase/firestore/lite';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
@@ -37,24 +37,11 @@ interface PersistedDriveSessionPref {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
-// Use HTTP long-polling transport from the first request so embedded preview iframes,
-// corporate proxies, VPNs, and strict firewalls do not drop the initial WebChannel stream
-// with `[code=unavailable]: Could not reach Cloud Firestore backend`.
-function createFirestoreInstance(): Firestore {
-  try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-      },
-      firebaseConfig.firestoreDatabaseId,
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-
-export const db = createFirestoreInstance();
+// Use the stateless HTTPS REST Firestore Lite SDK (this app performs one-shot reads/writes
+// and has zero real-time onSnapshot listeners), completely eliminating persistent WebChannel
+// Listen/channel streams that fail with `[code=unavailable]: The operation could not be completed`
+// in embedded preview iframes, corporate proxies, VPNs, and strict firewalls.
+export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 // Strictly in-memory OAuth access token & session timers
 // (NEVER stored in localStorage or sessionStorage)

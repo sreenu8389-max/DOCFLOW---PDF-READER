@@ -863,25 +863,40 @@ async function synthesizeOfflineWav(
   langBcp47: string,
   opts?: { speedWpm?: number; pitch?: number },
 ): Promise<Blob> {
-  const { factory, wasmBytes } = await loadOfflineEspeakEngine();
-  const espeakVoice = getEspeakVoiceCode(langBcp47);
-  const wpm = Math.max(95, Math.min(220, Math.round(opts?.speedWpm ?? 150)));
-  const pitch = Math.max(20, Math.min(88, Math.round(opts?.pitch ?? 50)));
-  const speechReadyText = prepareIndicTextForSpeech(text);
-  const inst = await factory({
-    wasmBinary: wasmBytes.slice(),
-    locateFile: (file) => getTtsAssetUrl(file),
-    print: () => {},
-    printErr: () => {},
-    arguments: ['-v', espeakVoice, '-s', String(wpm), '-p', String(pitch), '-w', 'out.wav', speechReadyText],
+  const synthWork = (async () => {
+    const { factory, wasmBytes } = await loadOfflineEspeakEngine();
+    const espeakVoice = getEspeakVoiceCode(langBcp47);
+    const wpm = Math.max(95, Math.min(220, Math.round(opts?.speedWpm ?? 150)));
+    const pitch = Math.max(20, Math.min(88, Math.round(opts?.pitch ?? 50)));
+    const speechReadyText = prepareIndicTextForSpeech(text);
+    const inst = await factory({
+      wasmBinary: wasmBytes.slice(),
+      locateFile: (file) => getTtsAssetUrl(file),
+      print: () => {},
+      printErr: () => {},
+      arguments: ['-v', espeakVoice, '-s', String(wpm), '-p', String(pitch), '-w', 'out.wav', speechReadyText],
+    });
+    const wavBytes = inst.FS.readFile('out.wav');
+    if (!wavBytes || wavBytes.byteLength < 64) {
+      throw new Error('Offline synthesizer produced empty audio.');
+    }
+    const copy = new Uint8Array(wavBytes.byteLength);
+    copy.set(wavBytes);
+    return new Blob([copy.buffer], { type: 'audio/wav' });
+  })();
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error('Offline speech synthesis timed out.'));
+    }, 12_000);
   });
-  const wavBytes = inst.FS.readFile('out.wav');
-  if (!wavBytes || wavBytes.byteLength < 64) {
-    throw new Error('Offline synthesizer produced empty audio.');
+
+  try {
+    return await Promise.race([synthWork, timeoutPromise]);
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
   }
-  const copy = new Uint8Array(wavBytes.byteLength);
-  copy.set(wavBytes);
-  return new Blob([copy.buffer], { type: 'audio/wav' });
 }
 
 export interface SpeechHighlightRect {
@@ -1287,6 +1302,8 @@ export class DocFlowSpeechController {
     bookAmbience?: BookAmbienceType;
   }): Promise<void> {
     this.stop();
+    // Unlock Web Audio synchronously inside user tap before any async step (critical on Android WebView)
+    this.studio.unlock();
     const targetMode: SpeechReadingMode = options.readingMode || 'standard';
     const maxChunkLen = targetMode === 'audiobook' ? 240 : targetMode === 'sing' ? 120 : 165;
     const validItems = (options.chunkItems || []).filter((item) => item.text.trim().length > 0);
@@ -1312,10 +1329,16 @@ export class DocFlowSpeechController {
     this.singStyle = options.singStyle || 'classical';
     this.bookAmbience = options.bookAmbience || 'off';
     this.cloudTtsFailed = false;
-    this.geminiTtsFailed = false;
+    const isStandaloneAndroidAssets =
+      getDocFlowNative()?.platform === 'android' &&
+      typeof window !== 'undefined' &&
+      window.location?.hostname === 'appassets.androidplatform.net';
+    this.geminiTtsFailed = isStandaloneAndroidAssets;
     this.geminiPrefetchCache.clear();
-    this.ensureNoReferrerAudioFrame();
-    this.voices = await loadSpeechVoices(600);
+    if (!isStandaloneAndroidAssets) {
+      this.ensureNoReferrerAudioFrame();
+    }
+    this.voices = getDocFlowNative()?.platform === 'android' ? [] : await loadSpeechVoices(600);
     this.status = 'speaking';
     this.sessionId += 1;
     this.syncStudioAccompaniment();
@@ -1348,6 +1371,7 @@ export class DocFlowSpeechController {
 
   public setReadingMode(mode: SpeechReadingMode): void {
     if (this.readingMode === mode) return;
+    this.studio.unlock();
     this.readingMode = mode;
     this.geminiPrefetchCache.clear();
     this.syncStudioAccompaniment();
@@ -1371,6 +1395,7 @@ export class DocFlowSpeechController {
 
   public setSingStyle(style: SingMusicStyle): void {
     if (this.singStyle === style) return;
+    this.studio.unlock();
     this.singStyle = style;
     this.geminiPrefetchCache.clear();
     this.syncStudioAccompaniment();
@@ -1382,6 +1407,7 @@ export class DocFlowSpeechController {
   }
 
   public setBookAmbience(ambience: BookAmbienceType): void {
+    this.studio.unlock();
     this.bookAmbience = ambience;
     this.syncStudioAccompaniment();
   }
@@ -1455,6 +1481,7 @@ export class DocFlowSpeechController {
 
   public resume(): void {
     if (this.status !== 'paused' || this.chunks.length === 0) return;
+    this.studio.unlock();
     this.status = 'speaking';
     this.syncStudioAccompaniment();
     if (this.activeAudio && this.activeAudio.paused && !this.activeAudio.ended) {
@@ -1579,6 +1606,9 @@ export class DocFlowSpeechController {
       this.activeAudioBaseRate = baseRate;
 
       let settled = false;
+      let startedPlaying = false;
+      let lastCurrentTime = 0;
+      let lastProgressAt = Date.now();
       let audioSyncTimer: ReturnType<typeof setInterval> | null = null;
       const stopAudioSync = () => {
         if (audioSyncTimer !== null) {
@@ -1591,6 +1621,7 @@ export class DocFlowSpeechController {
         if (settled) return;
         settled = true;
         clearTimeout(loadWatchdog);
+        clearTimeout(maxDurationWatchdog);
         stopAudioSync();
         if (this.activeAudio === audio) {
           this.cleanupActiveAudio();
@@ -1604,11 +1635,20 @@ export class DocFlowSpeechController {
         resolve(ok);
       };
 
+      // Fail fast if network/iframe audio never starts playing
+      const loadTimeoutMs = options.useNoReferrerFrame ? 5000 : 8000;
       const loadWatchdog = setTimeout(() => {
-        if (!settled && audio.readyState < 2) {
+        if (!settled && (!startedPlaying || audio.readyState < 2)) {
           finish(false);
         }
-      }, 9000);
+      }, loadTimeoutMs);
+
+      // Absolute safety ceiling so a chunk can never hang forever even if onended never fires
+      const maxDurationWatchdog = setTimeout(() => {
+        if (!settled && this.status === 'speaking' && !audio.paused) {
+          finish(audio.currentTime > 0.5);
+        }
+      }, 55_000);
 
       audio.preload = 'auto';
       this.applyAudioRate(audio, baseRate);
@@ -1617,13 +1657,38 @@ export class DocFlowSpeechController {
       audio.onloadedmetadata = () => this.applyAudioRate(audio, baseRate);
       audio.oncanplay = () => this.applyAudioRate(audio, baseRate);
       audio.onplaying = () => {
+        startedPlaying = true;
+        lastCurrentTime = audio.currentTime || 0;
+        lastProgressAt = Date.now();
         clearTimeout(loadWatchdog);
         this.applyAudioRate(audio, baseRate);
         stopAudioSync();
         audioSyncTimer = setInterval(() => {
-          if (settled || sid !== this.sessionId || this.status !== 'speaking' || audio.paused) return;
+          if (settled) return;
+          if (sid !== this.sessionId) {
+            finish(false);
+            return;
+          }
+          if (this.status !== 'speaking' || audio.paused) {
+            // Reset stall timer while user has paused playback
+            lastProgressAt = Date.now();
+            return;
+          }
+          const ct = audio.currentTime || 0;
+          if (ct > lastCurrentTime + 0.015) {
+            lastCurrentTime = ct;
+            lastProgressAt = Date.now();
+          } else if (Date.now() - lastProgressAt > 6500) {
+            // Audio stalled silently (common in mobile WebViews); either finish cleanly or fall back
+            if (Number.isFinite(audio.duration) && audio.duration > 0 && ct >= audio.duration - 0.35) {
+              finish(true);
+            } else {
+              finish(false);
+            }
+            return;
+          }
           if (Number.isFinite(audio.duration) && audio.duration > 0) {
-            this.setActiveWordByProgress(sid, audio.currentTime / audio.duration);
+            this.setActiveWordByProgress(sid, ct / audio.duration);
           }
         }, 60);
       };
@@ -1831,6 +1896,9 @@ export class DocFlowSpeechController {
     const native = getDocFlowNative();
     const browserVoiceUsable = Boolean(matchedVoice && (!isOffline || matchedVoice.localService));
 
+    const isNativeAndroid = native?.platform === 'android';
+    const shortLang = targetLang.toLowerCase().split(/[-_]/)[0];
+
     // Tier 0: Online Gemini AI Voice (when online, AI Voice enabled, and user didn't lock a specific local browser voice)
     if (!isOffline && this.useOnlineAiVoice && !this.preferredVoiceURI && !this.geminiTtsFailed) {
       const aiOk = await this.tryOnlineGeminiAiSpeech(chunk, targetLang, sid);
@@ -1838,6 +1906,20 @@ export class DocFlowSpeechController {
       if (aiOk) {
         this.scheduleNextChunk(sid, chunk);
         return;
+      }
+    }
+
+    // Tier 1 (Android Priority): Native Android TextToSpeech runs BEFORE hidden-iframe cloud audio
+    // so Read, Audiobook, and Sing never stall on cross-origin WebView audio buffering.
+    if (isNativeAndroid && native?.speakText && !this.unavailableNativeLangs.has(shortLang)) {
+      const nativeOutcome = await this.speakViaNativeBridge(chunk, targetLang, langName, sid);
+      if (nativeOutcome === 'cancelled') return;
+      if (nativeOutcome === 'ok') {
+        this.scheduleNextChunk(sid, chunk);
+        return;
+      }
+      if (nativeOutcome === 'no_voice') {
+        this.unavailableNativeLangs.add(shortLang);
       }
     }
 
@@ -1869,37 +1951,17 @@ export class DocFlowSpeechController {
       }
     }
 
-    // Tier 3: Native OS Voice (Android TextToSpeech, Windows OneCore/SAPI, or Linux espeak-ng)
-    const shortLang = targetLang.toLowerCase().split(/[-_]/)[0];
-    if (native?.speakText && !this.unavailableNativeLangs.has(shortLang)) {
-      this.usingNativeTts = true;
-      const modePrefix =
-        this.readingMode === 'audiobook'
-          ? 'Audiobook · '
-          : this.readingMode === 'sing'
-            ? 'Sing Aloud · '
-            : '';
-      this.emit(targetLang, `${modePrefix}System ${langName} Voice`, '');
-      this.startRateCalibratedWordSync(sid, chunk);
-      const nativeRate =
-        this.readingMode === 'sing'
-          ? Math.max(0.55, this.rate * 0.88)
-          : this.readingMode === 'audiobook'
-            ? Math.max(0.55, this.rate * 0.94)
-            : this.rate;
-      const res = await native.speakText({
-        text: chunk,
-        lang: targetLang,
-        rate: nativeRate,
-      });
-      this.stopWordSync();
-      this.usingNativeTts = false;
-      if (sid !== this.sessionId || this.status !== 'speaking') return;
-      if (res.ok) {
+    // Tier 3: Native OS Voice (Windows OneCore/SAPI, Linux espeak-ng, or Android if not already tried)
+    if (!isNativeAndroid && native?.speakText && !this.unavailableNativeLangs.has(shortLang)) {
+      const nativeOutcome = await this.speakViaNativeBridge(chunk, targetLang, langName, sid);
+      if (nativeOutcome === 'cancelled') return;
+      if (nativeOutcome === 'ok') {
         this.scheduleNextChunk(sid, chunk);
         return;
       }
-      this.unavailableNativeLangs.add(shortLang);
+      if (nativeOutcome === 'no_voice') {
+        this.unavailableNativeLangs.add(shortLang);
+      }
     }
 
     // Tier 4: Bundled 100% Offline WASM Speech Synthesizer (All Indian Languages + World Languages)
@@ -1928,6 +1990,72 @@ export class DocFlowSpeechController {
       '',
       `Unable to play ${langName} audio on this device. Check system audio output and try again.`,
     );
+  }
+
+  private async speakViaNativeBridge(
+    chunk: string,
+    targetLang: string,
+    langName: string,
+    sid: number,
+  ): Promise<'ok' | 'cancelled' | 'no_voice' | 'failed'> {
+    const native = getDocFlowNative();
+    if (!native?.speakText) return 'failed';
+    this.usingNativeTts = true;
+    const modePrefix =
+      this.readingMode === 'audiobook'
+        ? 'Audiobook · '
+        : this.readingMode === 'sing'
+          ? 'Sing Aloud · '
+          : '';
+    this.emit(targetLang, `${modePrefix}System ${langName} Voice`, '');
+    this.startRateCalibratedWordSync(sid, chunk);
+    const nativeRate =
+      this.readingMode === 'sing'
+        ? Math.max(0.55, this.rate * 0.88)
+        : this.readingMode === 'audiobook'
+          ? Math.max(0.55, this.rate * 0.94)
+          : this.rate;
+    const nativePitch =
+      this.readingMode === 'sing'
+        ? Math.max(0.78, Math.min(1.38, this.getOfflineSingPitchMultiplier()))
+        : this.readingMode === 'audiobook'
+          ? 0.95
+          : 1.0;
+
+    const safetyTimeoutMs = Math.max(
+      15_000,
+      Math.min(60_000, Math.round((chunk.length * 165) / Math.max(0.5, nativeRate)) + 7000),
+    );
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const res = await Promise.race([
+        native.speakText({
+          text: chunk,
+          lang: targetLang,
+          rate: nativeRate,
+          pitch: nativePitch,
+        }),
+        new Promise<{ ok: boolean; error?: string }>((resolve) => {
+          safetyTimer = setTimeout(() => {
+            void native.stopSpeak?.();
+            resolve({ ok: true });
+          }, safetyTimeoutMs);
+        }),
+      ]);
+      if (safetyTimer !== null) clearTimeout(safetyTimer);
+      this.stopWordSync();
+      this.usingNativeTts = false;
+      if (sid !== this.sessionId || this.status !== 'speaking') return 'cancelled';
+      if (res?.ok) return 'ok';
+      if (res?.error === 'NO_OS_VOICE') return 'no_voice';
+      return 'failed';
+    } catch {
+      if (safetyTimer !== null) clearTimeout(safetyTimer);
+      this.stopWordSync();
+      this.usingNativeTts = false;
+      if (sid !== this.sessionId || this.status !== 'speaking') return 'cancelled';
+      return 'failed';
+    }
   }
 
   private speakViaBrowserSpeechSynthesis(

@@ -212,6 +212,7 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
             source === 'firebase/app' ||
             source === 'firebase/auth' ||
             source === 'firebase/firestore' ||
+            source === 'firebase/firestore/lite' ||
             source.startsWith('@firebase/') ||
             source === '@google/genai'
           ) {

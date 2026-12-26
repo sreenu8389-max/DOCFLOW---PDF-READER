@@ -456,7 +456,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
 
     return (
       <div
-        className={`absolute inset-0 z-20 ${interactive ? 'pointer-events-none' : 'pointer-events-none'}`}
+        className="absolute inset-0 z-[25] pointer-events-none select-none"
         aria-label="Interactive PDF Form Fields"
       >
         {widgets.map((w) => {
@@ -485,23 +485,42 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
           const stopAll = (e: React.SyntheticEvent) => {
             e.stopPropagation();
           };
+          const needsExpandedTouchHit = boxW < 24 || boxH < 24;
+          const handleTouchFocusScroll = (el: HTMLElement | null) => {
+            if (!el || typeof window === 'undefined') return;
+            const isTouch = 'ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0;
+            if (!isTouch) return;
+            window.setTimeout(() => {
+              try {
+                el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+              } catch {
+                // ignore scroll errors
+              }
+            }, 260);
+          };
 
           if (w.kind === 'start-button') {
             const isIdle = !timedSessionPhase || timedSessionPhase === 'idle';
             const isLockedDone =
               timedSessionPhase === 'locked_expired' || timedSessionPhase === 'completed_saved';
             const btnLabel = timedStartLabel || 'Start Filling';
+            const isContinue = btnLabel.trim().toLowerCase() === 'continue';
             return isIdle ? (
               <button
                 key={w.id}
                 type="button"
                 onPointerDown={stopAll}
+                onTouchStart={stopAll}
                 onMouseDown={stopAll}
                 onClick={(e) => {
                   e.stopPropagation();
                   onClickStartButton?.();
                 }}
-                title="Click Start to unlock fillable fields and begin the timer"
+                title={
+                  isContinue
+                    ? 'Click Continue to unlock fields and resume the timer from remaining time'
+                    : 'Click Start to unlock fillable fields and begin the timer'
+                }
                 style={{
                   left: leftPx,
                   top: topPx,
@@ -509,7 +528,11 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   height: boxH,
                   fontSize: `${Math.max(8, Math.min(13, boxH * 0.5))}px`,
                 }}
-                className="absolute pointer-events-auto cursor-pointer flex items-center justify-center gap-1 px-1.5 rounded-[3px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold border border-emerald-800 shadow-sm transition select-none"
+                className={`absolute pointer-events-auto touch-manipulation cursor-pointer flex items-center justify-center gap-1 px-1.5 rounded-[3px] active:scale-[0.98] text-white font-bold border shadow-sm transition select-none ${
+                  isContinue
+                    ? 'bg-blue-600 hover:bg-blue-700 border-blue-800'
+                    : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-800'
+                }`}
               >
                 <Play
                   className="shrink-0 fill-current"
@@ -600,6 +623,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 disabled={isReadOnly || !interactive}
                 title={isSessionLocked && lockReason ? `${w.fieldName} — ${lockReason}` : w.tooltip || `${w.fieldName}${targetOpt ? ` (${targetOpt})` : ''}`}
                 onPointerDown={stopAll}
+                onTouchStart={stopAll}
                 onMouseDown={stopAll}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -613,7 +637,9 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   height: boxH,
                   fontSize: `${Math.max(7, Math.min(boxH * 0.56, 15))}px`,
                 }}
-                className={`absolute flex items-center justify-center rounded-full transition-all select-none ${
+                className={`absolute flex items-center justify-center rounded-full transition-all select-none touch-manipulation ${
+                  needsExpandedTouchHit ? "after:content-[''] after:absolute after:-inset-1.5 after:rounded-full" : ''
+                } ${
                   interactive && !isReadOnly
                     ? 'pointer-events-auto cursor-pointer hover:scale-105'
                     : isSessionLocked
@@ -666,6 +692,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 disabled={isReadOnly || !interactive}
                 title={fieldTitle}
                 onPointerDown={stopAll}
+                onTouchStart={stopAll}
                 onMouseDown={stopAll}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -678,7 +705,9 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   width: boxW,
                   height: boxH,
                 }}
-                className={`absolute flex items-center justify-center transition-colors select-none ${
+                className={`absolute flex items-center justify-center transition-colors select-none touch-manipulation ${
+                  needsExpandedTouchHit ? "after:content-[''] after:absolute after:-inset-1.5" : ''
+                } ${
                   w.isOmrStyle ? 'rounded-full' : 'rounded-[3px]'
                 } ${
                   interactive && !isReadOnly
@@ -733,6 +762,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 disabled={isReadOnly || !interactive}
                 title={fieldTitle}
                 onPointerDown={stopAll}
+                onTouchStart={stopAll}
                 onMouseDown={stopAll}
                 onClick={stopAll}
                 onKeyDown={stopAll}
@@ -747,7 +777,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   fontWeight: cssFont.fontWeight,
                   color: globalColor,
                 }}
-                className={`absolute px-1 rounded-[2px] outline-none transition-colors ${
+                className={`absolute px-1 rounded-[2px] outline-none transition-colors touch-manipulation ${
                   interactive && !isReadOnly
                     ? 'pointer-events-auto cursor-pointer'
                     : isSessionLocked
@@ -793,6 +823,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 }}
                 className={`absolute ${interactive ? 'pointer-events-auto' : 'pointer-events-none'}`}
                 onPointerDown={stopAll}
+                onTouchStart={stopAll}
                 onMouseDown={stopAll}
                 onClick={stopAll}
               >
@@ -801,6 +832,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   readOnly={isReadOnly || !interactive}
                   maxLength={w.maxLen}
                   title={fieldTitle}
+                  onFocus={(e) => handleTouchFocusScroll(e.currentTarget)}
                   placeholder={
                     isSessionLocked && !currentVal
                       ? lockReason || 'Locked'
@@ -856,7 +888,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                     color: globalColor,
                     textAlign: align,
                   }}
-                  className={`w-full h-full px-1.5 py-1 rounded-[2px] resize-none outline-none overflow-y-auto transition-colors ${
+                  className={`w-full h-full px-1.5 py-1 rounded-[2px] resize-none outline-none overflow-y-auto transition-colors select-text touch-manipulation ${
                     isSessionLocked
                       ? 'bg-slate-200/70 border border-slate-400/75 cursor-not-allowed text-slate-700'
                       : isDirty || currentVal.length > 0
@@ -905,9 +937,10 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   height: boxH,
                 }}
                 onPointerDown={stopAll}
+                onTouchStart={stopAll}
                 onMouseDown={stopAll}
                 onClick={stopAll}
-                className={`absolute group rounded-[3px] transition-all overflow-hidden ${
+                className={`absolute group rounded-[3px] transition-all overflow-hidden touch-manipulation ${
                   canClick ? 'pointer-events-auto' : isSessionLocked ? 'pointer-events-auto cursor-not-allowed' : 'pointer-events-none'
                 } ${
                   isSessionLocked
@@ -1015,6 +1048,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                     : 'pointer-events-none'
               }`}
               onPointerDown={stopAll}
+              onTouchStart={stopAll}
               onMouseDown={stopAll}
               onClick={stopAll}
             >
@@ -1024,6 +1058,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                 readOnly={isReadOnly || !interactive}
                 maxLength={w.maxLen}
                 title={fieldTitle}
+                onFocus={(e) => handleTouchFocusScroll(e.currentTarget)}
                 placeholder={
                   isSessionLocked && !currentVal
                     ? lockReason || 'Locked'
@@ -1079,7 +1114,7 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                   color: globalColor,
                   textAlign: align,
                 }}
-                className={`w-full h-full px-1.5 rounded-[2px] outline-none transition-colors ${
+                className={`w-full h-full px-1.5 rounded-[2px] outline-none transition-colors select-text touch-manipulation ${
                   isSessionLocked
                     ? 'bg-slate-200/70 border border-slate-400/75 cursor-not-allowed text-slate-700'
                     : isDirty || currentVal.length > 0

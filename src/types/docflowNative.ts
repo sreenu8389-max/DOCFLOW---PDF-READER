@@ -79,6 +79,7 @@ export interface DocFlowNativeBridge {
     text: string;
     lang: string;
     rate?: number;
+    pitch?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   stopSpeak?: () => Promise<void>;
   usbTokens: {

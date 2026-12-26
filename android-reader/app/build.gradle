@@ -3,8 +3,8 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-def resolvedVersionName = (project.findProperty('DOCFLOW_VERSION_NAME') ?: '1.2.1').toString()
-def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '10201').toString().toInteger()
+def resolvedVersionName = (project.findProperty('DOCFLOW_VERSION_NAME') ?: '1.2.6').toString()
+def resolvedVersionCode = (project.findProperty('DOCFLOW_VERSION_CODE') ?: '10206').toString().toInteger()
 
 android {
     namespace 'com.pdfworld.reader'
@@ -56,8 +56,8 @@ android {
     }
 
     androidResources {
-        // Keep pre-compressed OCR traineddata (.gz) and WASM binaries uncompressed for fast mmap/streaming
-        noCompress 'gz', 'wasm', 'mjs'
+        // Keep pre-compressed OCR traineddata (.gz), WASM binaries, and embedded Indic TrueType fonts uncompressed
+        noCompress 'gz', 'wasm', 'mjs', 'ttf'
     }
 
     bundle {

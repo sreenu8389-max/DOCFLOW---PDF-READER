@@ -45,6 +45,7 @@ import {
 import type { DocFlowDocument, SourceType } from '../types/docflow';
 import { triggerDownload } from '../lib/pdfEngine';
 import { idbGetPdfBytes } from '../lib/indexedDb';
+import { INDIC_ACRO_FONT_OPTIONS, type IndicAcroFontChoice } from '../lib/indicPdfFonts';
 import {
   completeBackgroundTask,
   failBackgroundTask,
@@ -374,6 +375,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   const [selectedTextEditId, setSelectedTextEditId] = useState<string | null>(null);
   const [defaultMaxWords, setDefaultMaxWords] = useState<number>(100);
   const [formDisablePaste, setFormDisablePaste] = useState(false);
+  const [formIndicFont, setFormIndicFont] = useState<IndicAcroFontChoice>('auto');
   const [formWasFlattenedHint, setFormWasFlattenedHint] = useState(false);
   // Optional Start button gate, countdown timer & selective Non-Core field lock settings
   const [formRequireStart, setFormRequireStart] = useState(false);
@@ -1011,6 +1013,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           flatten: false,
           disablePaste: formDisablePaste,
           addGeneratorFooter: true,
+          indicFontChoice: formIndicFont,
           password: pdfPassword,
         });
         const editPart = res.textEditCount > 0 ? ` and ${res.textEditCount} direct text edit(s)` : '';
@@ -1995,6 +1998,23 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                             />
                             <span>Disable Paste</span>
                           </label>
+                          <select
+                            value={formIndicFont}
+                            onChange={(e) => setFormIndicFont(e.target.value as IndicAcroFontChoice)}
+                            aria-label="Acrobat Indic Unicode Font"
+                            title="Embed a full Latin + Indic Unicode TrueType font so Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali & Gujarati render visibly in Adobe Acrobat Reader (instead of dots)"
+                            className={`px-2 py-1 rounded-lg text-xs font-semibold border cursor-pointer max-w-[165px] ${
+                              formIndicFont !== 'none'
+                                ? 'border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {INDIC_ACRO_FONT_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             type="button"
                             disabled={busy || !effectivePdfBytes}
@@ -2125,6 +2145,23 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                             />
                             <span>Disable Paste</span>
                           </label>
+                          <select
+                            value={formIndicFont}
+                            onChange={(e) => setFormIndicFont(e.target.value as IndicAcroFontChoice)}
+                            aria-label="Acrobat Indic Unicode Font"
+                            title="Embed a full Latin + Indic Unicode TrueType font so Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali & Gujarati render visibly in Adobe Acrobat Reader"
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer max-w-[150px] ${
+                              formIndicFont !== 'none'
+                                ? 'border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {INDIC_ACRO_FONT_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             type="button"
                             disabled={busy || !effectivePdfBytes}
