@@ -9,7 +9,7 @@ This folder contains the complete, Flathub-ready Flatpak submission package for 
 
 Copy these 7 files into your `flathub/flathub` pull request:
 
-- `com._123pdfworld.Reader.yml` — Flatpak manifest (`org.electronjs.Electron2.BaseApp` 24.08, `x86_64` `.deb` repackage with `zypak-wrapper` and `flathubbot` auto-update metadata)
+- `com._123pdfworld.Reader.yml` — Flatpak manifest (`org.electronjs.Electron2.BaseApp` 26.08, `x86_64` `.deb` repackage with `zypak-wrapper` and `flathubbot` auto-update metadata)
 - `com._123pdfworld.Reader.metainfo.xml` — AppStream metadata, OARS rating, release notes, and verified 1280×800 screenshots
 - `com._123pdfworld.Reader.desktop` — Freedesktop `.desktop` launcher with `application/pdf` association
 - `com._123pdfworld.Reader.svg` — Scalable vector application icon
@@ -19,12 +19,12 @@ Copy these 7 files into your `flathub/flathub` pull request:
 
 ## 1. Test & Lint via GitHub Actions (No Linux PC Required)
 
-Run **Actions → Build & Lint Flathub Flatpak (`com._123pdfworld.Reader`)** in your GitHub repository. It runs Flathub's official `flatpak-builder-lint` on both the manifest and the built OSTree repo, and uploads a standalone `.flatpak` bundle you can test or attach to releases.
+Run **Actions → Build & Lint Flathub Flatpak (`com._123pdfworld.Reader`)** in your GitHub repository. It runs Flathub's official `flatpak-builder-lint` on the manifest, AppStream metainfo, and built OSTree repo, and uploads a standalone `.flatpak` bundle you can test or attach to releases.
 
 Or run locally on any Linux machine:
 
 ```bash
-flatpak install -y flathub org.flatpak.Builder org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08 org.electronjs.Electron2.BaseApp//24.08
+flatpak install -y flathub org.flatpak.Builder org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.electronjs.Electron2.BaseApp//26.08
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest com._123pdfworld.Reader.yml
 flatpak run --command=flathub-build org.flatpak.Builder --install com._123pdfworld.Reader.yml
 flatpak run com._123pdfworld.Reader
