@@ -18,8 +18,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Electron BaseApp 24.08 & Flatpak Builder Linter
+      - name: Initialize D-Bus machine-id & install Electron BaseApp 24.08 + Flathub Linter
         run: |
+          mkdir -p /var/lib/dbus
+          if [ ! -s /etc/machine-id ]; then
+            if command -v dbus-uuidgen >/dev/null 2>&1; then
+              dbus-uuidgen --ensure=/etc/machine-id
+            else
+              cat /proc/sys/kernel/random/uuid | tr -d '-' > /etc/machine-id
+            fi
+          fi
+          ln -sf /etc/machine-id /var/lib/dbus/machine-id
+
           flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install -y --noninteractive flathub \
             org.electronjs.Electron2.BaseApp//24.08 \
@@ -33,7 +43,7 @@ jobs:
       - name: Build Flatpak repository & standalone .flatpak bundle
         working-directory: desktop-reader/flathub
         run: |
-          flatpak-builder --force-clean --repo=repo --install-deps-from=flathub build-dir com._123pdfworld.Reader.yml
+          flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo --install-deps-from=flathub build-dir com._123pdfworld.Reader.yml
           flatpak build-bundle repo com._123pdfworld.Reader.flatpak com._123pdfworld.Reader
 
       - name: Lint built Flatpak OSTree repo (AppStream + permissions check)
