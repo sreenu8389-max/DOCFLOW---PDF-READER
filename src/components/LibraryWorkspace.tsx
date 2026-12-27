@@ -1788,7 +1788,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               }}
               className="text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
             >
-              About Us
+              About &amp; Team
             </a>
             <a
               href="/privacy"

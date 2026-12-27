@@ -192,11 +192,15 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
       .replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/@tesseract\.js-data\//g, './ocr/data/')
       .replace(/https:\/\/cdn\.jsdelivr\.net\/[^"'`\s)]+/g, './ocr/local')
       .replace(/https:\/\/unpkg\.com\/[^"'`\s)]+/g, './ocr/local')
-      .replace(/https:\/\/tessdata\.projectnaptha\.com[^"'`\s)]*/g, './ocr');
+      .replace(/https:\/\/tessdata\.projectnaptha\.com[^"'`\s)]*/g, './ocr')
+      .replace(/"function"\s*!=\s*typeof\s+([a-zA-Z0-9_$]+)\s*&&\s*\(\1\s*=\s*new Function\(""\s*\+\s*\1\)\)/g, '"function" != typeof $1 && ($1 = function() {})');
   }
 
   return {
     base: './',
+    define: {
+      __DOCFLOW_PDF_WORKER_FILE__: JSON.stringify('pdf.worker.mjs'),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -301,13 +305,14 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
         closeBundle(error?: Error): void {
           if (error || !fs.existsSync(outDir)) return;
 
-          // Sync exact PDF.js worker matching installed pdfjs-dist version
-          const legacyWorkerSrc = path.resolve(
+          // Sync exact modern, human-readable (non-minified, non-legacy) PDF.js worker for Chrome 102+ MV3.
+          // Avoids legacy core-js IE8 polyfills (ActiveXObject / "java" + "script:") flagged by Chrome Web Store Red Titanium.
+          const modernWorkerSrc = path.resolve(
             rootDir,
-            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+            'node_modules/pdfjs-dist/build/pdf.worker.mjs',
           );
-          if (fs.existsSync(legacyWorkerSrc)) {
-            fs.copyFileSync(legacyWorkerSrc, path.join(outDir, 'pdf.worker.min.mjs'));
+          if (fs.existsSync(modernWorkerSrc)) {
+            fs.copyFileSync(modernWorkerSrc, path.join(outDir, 'pdf.worker.mjs'));
           }
 
           // Copy synchronous Chrome extension native bridge into reader/
@@ -317,14 +322,22 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
           }
 
           // Sanitize copied ocr/worker.min.js to remove unused jsDelivr CDN fallback strings
+          // and dead webpack IE `new Function("return this")()` fallback (Chrome 102+ has native globalThis).
           const ocrWorkerPath = path.join(outDir, 'ocr/worker.min.js');
           if (fs.existsSync(ocrWorkerPath)) {
             const rawWorker = fs.readFileSync(ocrWorkerPath, 'utf8');
-            fs.writeFileSync(ocrWorkerPath, stripRemoteCodeUrls(rawWorker), 'utf8');
+            const sanitizedWorker = stripRemoteCodeUrls(rawWorker).replace(
+              /try\{return this\|\|new Function\("return this"\)\(\)\}catch\(([a-zA-Z0-9_$]+)\)\{/g,
+              'try{return self}catch($1){',
+            );
+            fs.writeFileSync(ocrWorkerPath, sanitizedWorker, 'utf8');
           }
 
-          // Prune web-only / desktop-only static files to keep Chrome Web Store package lean
+          // Prune web-only / desktop-only static files and legacy minified PDF worker
           for (const rel of [
+            'pdf.worker.min.mjs',
+            'astachamma',
+            '.well-known',
             'og-card.jpg',
             'og-banner.png',
             'ads.txt',
@@ -367,6 +380,8 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
     build: {
       outDir,
       emptyOutDir: true,
+      // Emit human-readable, non-obfuscated JS/CSS bundles for Chrome Web Store Code Readability compliance
+      minify: false,
       rollupOptions: {
         output: {
           manualChunks(id) {
@@ -385,7 +400,7 @@ export async function detectEditableRegionsWithGoogleAccount() { return []; }
     },
     resolve: {
       alias: [
-        { find: /^pdfjs-dist$/, replacement: 'pdfjs-dist/legacy/build/pdf.mjs' },
+        { find: /^pdfjs-dist$/, replacement: 'pdfjs-dist/build/pdf.mjs' },
         { find: '@', replacement: path.resolve(rootDir, '.') },
       ],
     },

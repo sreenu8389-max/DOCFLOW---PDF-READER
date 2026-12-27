@@ -1,0 +1,55 @@
+id: com._123pdfworld.Reader
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: 123pdfworld-reader
+separate-locales: false
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --env=ELECTRON_OZONE_PLATFORM_HINT=auto
+
+modules:
+  - name: 123pdfworld-reader
+    buildsystem: simple
+    only-arches:
+      - x86_64
+    build-commands:
+      - ar x 123pdfworld-reader.deb
+      - tar -xf data.tar.*
+      - mkdir -p /app/lib/123pdfworld-reader
+      - cp -a "opt/123PDFWORLD Reader/." /app/lib/123pdfworld-reader/
+      - rm -f /app/lib/123pdfworld-reader/chrome-sandbox
+      - install -Dm755 123pdfworld-reader.sh /app/bin/123pdfworld-reader
+      - install -Dm644 com._123pdfworld.Reader.desktop /app/share/applications/com._123pdfworld.Reader.desktop
+      - install -Dm644 com._123pdfworld.Reader.metainfo.xml /app/share/metainfo/com._123pdfworld.Reader.metainfo.xml
+      - install -Dm644 com._123pdfworld.Reader.svg /app/share/icons/hicolor/scalable/apps/com._123pdfworld.Reader.svg
+      - install -Dm644 com._123pdfworld.Reader.png /app/share/icons/hicolor/512x512/apps/com._123pdfworld.Reader.png
+    sources:
+      - type: file
+        only-arches:
+          - x86_64
+        url: https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/download/v1.3.0/123pdfworld-reader_1.3.0_amd64.deb
+        sha256: 01a05680180c954f93c5809f7f9aa19a6592f4ad87eed1c4d1b4ace1618230d2
+        dest-filename: 123pdfworld-reader.deb
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/sreenu8389-max/DOCFLOW---PDF-READER/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: .assets[] | select(.name | test("^123pdfworld-reader_[0-9].*_amd64\\.deb$")) | .browser_download_url
+      - type: file
+        path: 123pdfworld-reader.sh
+      - type: file
+        path: com._123pdfworld.Reader.desktop
+      - type: file
+        path: com._123pdfworld.Reader.metainfo.xml
+      - type: file
+        path: com._123pdfworld.Reader.svg
+      - type: file
+        path: com._123pdfworld.Reader.png

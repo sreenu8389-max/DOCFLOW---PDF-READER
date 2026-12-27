@@ -178,7 +178,7 @@ function parseLegalRoute(pathname: string): LegalPageKind | null {
   if (p === '/privacy-policy' || p === '/privacy') return 'privacy-policy';
   if (p === '/terms-and-conditions' || p === '/terms') return 'terms-and-conditions';
   if (p === '/support' || p === '/help') return 'support';
-  if (p === '/about' || p === '/developer') return 'about';
+  if (p === '/about' || p === '/developer' || p === '/team' || p === '/founders') return 'about';
   return null;
 }
 

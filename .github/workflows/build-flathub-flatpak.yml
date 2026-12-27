@@ -1,0 +1,48 @@
+name: Build & Lint Flathub Flatpak (com._123pdfworld.Reader)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop-reader/flathub/**'
+
+jobs:
+  build-and-lint-flatpak:
+    name: Flatpak Build & Flathub Linter
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
+      options: --privileged
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Electron BaseApp 24.08 & Flatpak Builder Linter
+        run: |
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
+            org.electronjs.Electron2.BaseApp//24.08 \
+            org.flatpak.Builder
+
+      - name: Lint Flatpak manifest (Flathub policy check)
+        working-directory: desktop-reader/flathub
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest com._123pdfworld.Reader.yml
+
+      - name: Build Flatpak repository & standalone .flatpak bundle
+        working-directory: desktop-reader/flathub
+        run: |
+          flatpak-builder --force-clean --repo=repo --install-deps-from=flathub build-dir com._123pdfworld.Reader.yml
+          flatpak build-bundle repo com._123pdfworld.Reader.flatpak com._123pdfworld.Reader
+
+      - name: Lint built Flatpak OSTree repo (AppStream + permissions check)
+        working-directory: desktop-reader/flathub
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
+
+      - name: Upload standalone .flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: 123PDFWORLD-Reader-Linux-Flatpak
+          path: desktop-reader/flathub/com._123pdfworld.Reader.flatpak

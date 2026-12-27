@@ -36,8 +36,8 @@ def should_exclude_dist_rel(rel_posix: str) -> bool:
     # Already Vite-bundled & hashed in dist/assets/
     if rel_posix.startswith('dist/src/assets/'):
         return True
-    # Never publish private chat-uploaded docs/guides (keep only referenced images like donation QR)
-    if rel_posix.startswith('dist/assets/aistudio/') and rel_posix.lower().endswith(('.pdf', '.md', '.html')):
+    # Never publish private chat-uploaded docs or screenshots (keep only the referenced donation QR image)
+    if rel_posix.startswith('dist/assets/aistudio/') and not rel_posix.endswith('WhatsApp_Image_2026-12-23_at_12.23.12_AM_3c6b921e.jpeg'):
         return True
     return False
 

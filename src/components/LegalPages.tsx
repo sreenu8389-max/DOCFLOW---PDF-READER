@@ -61,7 +61,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                   : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
               }`}
             >
-              About Us
+              About &amp; Team
             </a>
             <a
               href="/privacy"
@@ -146,6 +146,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 <>
                   <span>
                     <strong className="text-slate-900">Developer:</strong> VIKSHIT BHARAT TECHNOLOGIES
+                  </span>
+                  <span>
+                    <strong className="text-slate-900">Founded:</strong> 2026 &middot; Individual (Proprietorship)
                   </span>
                   <span>
                     <strong className="text-slate-900">Headquarters:</strong> Hyderabad, Telangana, India
@@ -257,38 +260,156 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
           ) : isAbout ? (
             <div className="space-y-6 text-sm text-slate-700 leading-relaxed">
               <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 text-slate-800">
-                <strong>VIKSHIT BHARAT TECHNOLOGIES</strong> is an independent software developer headquartered in Hyderabad, India, founded by <strong>Gunturu Srinivasa Reddy</strong>. We build privacy-first, offline-capable document productivity tools and consumer apps for individuals, students, businesses, and institutions worldwide.
+                <strong>VIKSHIT BHARAT TECHNOLOGIES</strong> (operating <strong>123PDFWORLD / DocFlow PDF</strong> at{' '}
+                <a href="https://123pdfworld.com/" className="text-[#2563EB] underline underline-offset-2">
+                  123pdfworld.com
+                </a>{' '}
+                and <code className="font-mono text-xs bg-white/80 rounded px-1">docflowpdf.online</code>) is an independent, founder-led software venture founded in <strong>2026</strong> in Hyderabad, India (Individual Proprietorship). We build privacy-first, offline-capable PDF productivity software, Indic-language OCR &amp; Read Aloud tools, Chrome extensions, and Android apps.
               </div>
 
-              <section className="space-y-2">
-                <h2 className="font-display text-lg font-bold text-slate-900">1. Our Mission</h2>
-                <p>
-                  We believe everyday PDF editing, scanning, signing, OCR, and voice reading should be fast, private, and accessible offline without uploading sensitive files to third-party servers. Our local-first architecture supports English and all 22 official Indian languages directly on users&rsquo; devices.
-                </p>
+              <section id="team" className="space-y-3">
+                <h2 className="font-display text-lg font-bold text-slate-900">1. Founding Team &amp; Leadership</h2>
+                <div className="rounded-2xl border-2 border-slate-900 bg-slate-50/60 p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-14 h-14 rounded-xl bg-slate-900 text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0">
+                        GSR
+                      </div>
+                      <div>
+                        <h3 className="font-display text-lg font-extrabold text-slate-900">
+                          Gunturu Srinivasa Reddy
+                        </h3>
+                        <p className="text-xs font-mono font-bold text-blue-600">
+                          Founder &amp; Lead Developer (Sole Founder)
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Hyderabad, Telangana, India &middot; Executive MBA, VALAR Institute (2026)
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href="https://www.linkedin.com/in/gsreddyoffl1/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
+                      >
+                        LinkedIn &nearr;
+                      </a>
+                      <a
+                        href="https://github.com/sreenu8389-max"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 transition-colors"
+                      >
+                        GitHub &nearr;
+                      </a>
+                      <a
+                        href="mailto:ceo@123pdfworld.com"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 transition-colors"
+                      >
+                        Email
+                      </a>
+                    </div>
+                  </div>
+
+                  <p>
+                    <strong>Gunturu Srinivasa Reddy</strong> is a Hyderabad-based finance executive and independent software builder behind <strong>123PDFWORLD / DocFlow PDF</strong>. He currently serves as <strong>Finance Director at Mahila Abhivruddhi Society (APMAS)</strong> in Hyderabad, bringing deep domain expertise in enterprise finance, compliance, and document-heavy institutional workflows. He holds an <strong>Executive MBA in Strategic Leadership from VALAR Institute (2026)</strong>.
+                  </p>
+                  <p>
+                    Combining his operational background with modern cloud and AI tooling &mdash; including <strong>Google Cloud Platform, Google AI Studio, Firebase, and Android Studio</strong> &mdash; he solely builds and maintains the 123PDFWORLD web studio, Chrome extension, Windows/Linux offline readers, and Android apps designed for privacy-first local processing and accessibility across <strong>40+ Indic and world languages</strong>.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200 text-xs">
+                    <div className="rounded-xl bg-white border border-slate-200 p-3">
+                      <div className="font-mono uppercase text-[10px] text-slate-500 mb-1">Executive Role</div>
+                      <div className="font-semibold text-slate-900">Finance Director, APMAS (Hyderabad)</div>
+                    </div>
+                    <div className="rounded-xl bg-white border border-slate-200 p-3">
+                      <div className="font-mono uppercase text-[10px] text-slate-500 mb-1">Education</div>
+                      <div className="font-semibold text-slate-900">Executive MBA, VALAR Institute (2026)</div>
+                    </div>
+                    <div className="rounded-xl bg-white border border-slate-200 p-3">
+                      <div className="font-mono uppercase text-[10px] text-slate-500 mb-1">Entity &amp; Roles</div>
+                      <div className="font-semibold text-slate-900">Solo-Founded Proprietorship (Est. 2026)</div>
+                    </div>
+                  </div>
+                </div>
               </section>
 
               <section className="space-y-2">
-                <h2 className="font-display text-lg font-bold text-slate-900">2. Products Built by VIKSHIT BHARAT TECHNOLOGIES</h2>
+                <h2 className="font-display text-lg font-bold text-slate-900">2. Our Mission</h2>
+                <p>
+                  We believe everyday PDF editing, scanning, signing, OCR, and voice reading should be fast, private, and accessible offline without uploading sensitive files to third-party servers. Our local-first architecture brings full document tools and Indic-language accessibility directly to users&rsquo; devices.
+                </p>
+              </section>
+
+              <section className="space-y-3">
+                <h2 className="font-display text-lg font-bold text-slate-900">3. Competitive Advantages &amp; Product Firsts</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+                    <h3 className="font-display font-bold text-slate-900">100% Zero-Upload Local Engine</h3>
+                    <p className="text-slate-600">
+                      Editing, signing, OCR, compression, and Office conversion execute inside local device memory via WebAssembly—free, with zero server uploads or daily paywalls.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+                    <h3 className="font-display font-bold text-slate-900">Single-Window Merge, Move-to-Page &amp; Compress</h3>
+                    <p className="text-slate-600">
+                      Merge PDFs, jump/move pages straight to an exact target page number, reorder, split, and run cancellable low-memory compression in one continuous window.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+                    <h3 className="font-display font-bold text-slate-900">3D Flipbook Mode + Indic OCR &amp; Read Aloud</h3>
+                    <p className="text-slate-600">
+                      Interactive two-page 3D Flipbook reading combined with offline OCR and Read Aloud / Audiobook playback across English and 22 official Indian languages (40+ languages accessible).
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+                    <h3 className="font-display font-bold text-slate-900">USB DSC Tokens, Direct Save &amp; Local PC Fonts</h3>
+                    <p className="text-slate-600">
+                      Native X.509 &amp; USB DSC hardware token signing (keys never leave the token), Chrome/Edge direct in-place save, local PC font access, and live camera/flatbed scanning.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+                    <h3 className="font-display font-bold text-slate-900">Client-Side Preflight, Print-Ready &amp; Batch ZIP</h3>
+                    <p className="text-slate-600">
+                      Built-in PDF Preflight audit (XFA, DRM, fonts, color spaces), Print-Ready PDF preparation, fillable AcroForm design, and sequential Batch Processing with ZIP export.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+                    <h3 className="font-display font-bold text-slate-900">Cross-Platform Offline + BOSS Linux Air-Gap</h3>
+                    <p className="text-slate-600">
+                      Unified Web PWA, Chrome Extension, Windows, Android, and GPG-signed Linux / BOSS Linux zero-outbound air-gap packages built for institutional and enterprise compliance.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">4. Products Built by VIKSHIT BHARAT TECHNOLOGIES</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
-                  <li><strong>123PDFWORLD Web Studio:</strong> Browser-based PDF editor, scanner, organizer, compressor, OCR, and Office converter with optional Google Drive&trade; integration.</li>
-                  <li><strong>123PDFWORLD-READER for Windows:</strong> Offline Windows desktop reader with 500% HiDPI zoom, offline OCR &amp; Read Aloud, 128-bit encryption, and USB DSC hardware token signing.</li>
+                  <li><strong>123PDFWORLD / DocFlow PDF Web Studio:</strong> Browser-based PDF editor, fillable form builder, scanner, organizer, compressor, OCR, voice reader, and Office converter with optional Google Drive&trade; integration.</li>
+                  <li><strong>123PDFWORLD-READER (Windows &amp; Linux):</strong> Offline desktop reader with 500% HiDPI zoom, offline OCR &amp; Read Aloud, 128-bit encryption, BOSS Linux air-gap support, and USB DSC hardware token signing.</li>
                   <li><strong>123PDFWORLD for Google Chrome&trade;:</strong> Offline PDF reader extension for Google Chrome&trade;.</li>
-                  <li><strong>Mobile Apps for Android&trade;:</strong> 123PDFWORLD Android&trade; Reader and JiggyBoard puzzle game.</li>
+                  <li><strong>Mobile Apps for Android&trade;:</strong> 123PDFWORLD Android&trade; Reader and our traditional board game <strong>Asta Chamma</strong> on Google Play.</li>
                 </ul>
               </section>
 
               <section className="space-y-2">
-                <h2 className="font-display text-lg font-bold text-slate-900">3. Official Developer Contact</h2>
+                <h2 className="font-display text-lg font-bold text-slate-900">5. Company Details &amp; Official Contact</h2>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li><strong>Developer / Publisher:</strong> VIKSHIT BHARAT TECHNOLOGIES</li>
-                  <li><strong>Founder:</strong> Gunturu Srinivasa Reddy</li>
+                  <li><strong>Entity / Publisher:</strong> VIKSHIT BHARAT TECHNOLOGIES (Individual Proprietorship, Founded 2026)</li>
+                  <li><strong>Sole Founder &amp; Lead Developer:</strong> Gunturu Srinivasa Reddy</li>
+                  <li><strong>LinkedIn:</strong> <a href="https://www.linkedin.com/in/gsreddyoffl1/" target="_blank" rel="noopener noreferrer" className="text-[#2563EB] underline underline-offset-2">linkedin.com/in/gsreddyoffl1</a></li>
+                  <li><strong>GitHub:</strong> <a href="https://github.com/sreenu8389-max" target="_blank" rel="noopener noreferrer" className="text-[#2563EB] underline underline-offset-2">github.com/sreenu8389-max</a></li>
                   <li><strong>Email:</strong> <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">ceo@123pdfworld.com</a></li>
                   <li><strong>Office Address:</strong> HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad – 500089, Telangana, India</li>
                 </ul>
               </section>
 
               <p className="text-xs text-slate-500 pt-2 border-t border-slate-200">
-                Google Drive&trade;, Google Workspace&trade;, Google Workspace Marketplace&trade;, Google Docs&trade;, Google Chrome&trade;, Google Play&trade;, and Android&trade; are trademarks of Google LLC. VIKSHIT BHARAT TECHNOLOGIES and 123PDFWORLD are independent and are not affiliated with or endorsed by Google LLC.
+                Google Cloud&trade;, Google Drive&trade;, Google Workspace&trade;, Google Chrome&trade;, Firebase&trade;, Google Play&trade;, and Android&trade; are trademarks of Google LLC. VIKSHIT BHARAT TECHNOLOGIES and 123PDFWORLD are independent and are not affiliated with or endorsed by Google LLC.
               </p>
             </div>
           ) : isPrivacy ? (

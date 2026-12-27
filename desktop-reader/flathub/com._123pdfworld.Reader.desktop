@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=123PDFWORLD Reader
+GenericName=Offline PDF Reader
+Comment=Offline PDF reader with 22 Indian language OCR, Read Aloud, eSign, and password lock
+Exec=123pdfworld-reader %U
+Icon=com._123pdfworld.Reader
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupNotify=true
+StartupWMClass=123pdfworld-reader
+Keywords=PDF;Reader;Viewer;OCR;Signature;eSign;Offline;Indian Languages;

@@ -164,6 +164,14 @@
         "destination": "/about.html"
       },
       {
+        "source": "/team",
+        "destination": "/about.html"
+      },
+      {
+        "source": "/founders",
+        "destination": "/about.html"
+      },
+      {
         "source": "/astachamma/join",
         "destination": "/astachamma/join.html"
       },

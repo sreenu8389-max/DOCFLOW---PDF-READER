@@ -159,6 +159,7 @@ export default defineConfig(() => {
             /^\/terms-and-conditions(\/|\.html)?$/,
             /^\/privacy(\/|\.html)?$/,
             /^\/terms(\/|\.html)?$/,
+            /^\/(about|team|founders|developer)(\/|\.html)?$/,
           ],
           runtimeCaching: [
             {

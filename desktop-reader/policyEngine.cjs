@@ -119,7 +119,7 @@ function resolveDesktopPolicy(options = {}) {
   }
 
   const envDisableUpdates = parseBoolEnv(env.DOCFLOW_DISABLE_UPDATES);
-  if (envDisableUpdates === true) disableUpdates = true;
+  if (envDisableUpdates === true || Boolean(env.FLATPAK_ID)) disableUpdates = true;
 
   // Low-RAM hardware optimization (auto-enabled on <= 4.5 GB RAM terminals like 2-4 GB BOSS desktops)
   const autoLowRam = totalRamBytes <= LOW_RAM_AUTO_THRESHOLD_BYTES;

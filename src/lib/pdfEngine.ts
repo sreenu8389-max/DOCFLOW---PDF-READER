@@ -36,9 +36,15 @@ import { getDocFlowNative } from '../types/docflowNative';
 import { decryptPdfDocumentLosslessly, isPdfEncrypted } from './pdfSecurity';
 import { releaseCanvasMemory, yieldToMainThread } from './pdfBrowserCapabilities';
 
+declare const __DOCFLOW_PDF_WORKER_FILE__: string | undefined;
+
 // Served as a static asset from public/ so Vite never injects /@vite/client (which references HTMLElement) into the Web Worker.
 const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
-const rawWorkerPath = `${baseUrl}pdf.worker.min.mjs`;
+const workerFilename =
+  typeof __DOCFLOW_PDF_WORKER_FILE__ !== 'undefined' && __DOCFLOW_PDF_WORKER_FILE__
+    ? __DOCFLOW_PDF_WORKER_FILE__
+    : 'pdf.worker.min.mjs';
+const rawWorkerPath = `${baseUrl}${workerFilename}`;
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   typeof window !== 'undefined' && window.location?.href
     ? new URL(rawWorkerPath, window.location.href).href

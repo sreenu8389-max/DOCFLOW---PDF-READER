@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com._123pdfworld.Reader</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>123PDFWORLD Reader</name>
+  <summary>Offline PDF reader with 22 Indian language OCR and eSign</summary>
+
+  <developer id="com._123pdfworld">
+    <name>Gunturu Srinivasa Reddy</name>
+  </developer>
+
+  <launchable type="desktop-id">com._123pdfworld.Reader.desktop</launchable>
+
+  <description>
+    <p>
+      123PDFWORLD Reader is a standalone, offline PDF reader and annotation desktop
+      application. Every document is rendered, searched, annotated, and signed locally on
+      your computer with zero cloud uploads.
+    </p>
+    <p>Key features:</p>
+    <ul>
+      <li>Crisp HiDPI PDF viewing with up to 500% zoom, thumbnails, text search, and print preview</li>
+      <li>Built-in offline OCR and Read Aloud for English and all 22 scheduled Indian languages</li>
+      <li>5-color highlights, sticky notes, redaction, handwritten eSign, and X.509 certificate signing</li>
+      <li>128-bit PDF password protection and decryption processed completely offline</li>
+      <li>Sandboxed offline execution with zero outbound network access required</li>
+    </ul>
+  </description>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#2563eb</color>
+    <color type="primary" scheme_preference="dark">#1e3a8a</color>
+  </branding>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/sreenu8389-max/DOCFLOW---PDF-READER/main/store-assets/screenshot-1-workspace-1280x800.png</image>
+      <caption>Document workspace and library view</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/sreenu8389-max/DOCFLOW---PDF-READER/main/store-assets/screenshot-2-editor-esign-1280x800.png</image>
+      <caption>PDF viewer with annotations and handwritten eSign</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/sreenu8389-max/DOCFLOW---PDF-READER/main/store-assets/screenshot-3-organize-compress-1280x800.png</image>
+      <caption>Page organization and offline document tools</caption>
+    </screenshot>
+  </screenshots>
+
+  <url type="homepage">https://123pdfworld.com</url>
+  <url type="bugtracker">https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/issues</url>
+  <url type="vcs-browser">https://github.com/sreenu8389-max/DOCFLOW---PDF-READER</url>
+  <url type="help">https://123pdfworld.com/support</url>
+
+  <content_rating type="oars-1.1" />
+
+  <provides>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+
+  <keywords>
+    <keyword>PDF</keyword>
+    <keyword>Reader</keyword>
+    <keyword>Viewer</keyword>
+    <keyword>OCR</keyword>
+    <keyword>eSign</keyword>
+    <keyword>Offline</keyword>
+  </keywords>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <releases>
+    <release version="1.3.0" date="2026-12-27">
+      <url type="details">https://github.com/sreenu8389-max/DOCFLOW---PDF-READER/releases/tag/v1.3.0</url>
+      <description>
+        <p>Initial Flathub release of 123PDFWORLD Reader v1.3.0.</p>
+        <ul>
+          <li>Bundled offline OCR language packs for English and all 22 scheduled Indian languages</li>
+          <li>Offline Read Aloud speech synthesis and HiDPI PDF rendering up to 500% zoom</li>
+          <li>Sandboxed Flatpak packaging with Wayland and X11 support</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+</component>
