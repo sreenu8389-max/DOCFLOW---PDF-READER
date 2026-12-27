@@ -27,6 +27,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   FolderOpen,
+  HardDrive,
   Headphones,
   Highlighter,
   ImagePlus,
@@ -85,6 +86,17 @@ import type {
   StampLabel,
 } from '../types/docflow';
 import { getDocFlowNative } from '../types/docflowNative';
+import {
+  computeSafeRenderDpr,
+  getBrowserFileHandle,
+  getCachedSystemFonts,
+  loadLocalSystemFonts,
+  releaseCanvasMemory,
+  savePdfDirectInBrowser,
+  supportsBrowserFileSystemAccess,
+  supportsLocalFontAccess,
+} from '../lib/pdfBrowserCapabilities';
+import { runPdfPreflight, type PdfPreflightReport } from '../lib/pdfPreflight';
 import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 import {
   computeDifferentialEdit,
@@ -332,8 +344,14 @@ function measureCssTextWidth(
 function cssFontFamily(
   fontFamily?: 'Helvetica' | 'Times' | 'Courier',
   textSample?: string,
+  customCssFont?: string,
 ): string {
-  return buildWorldCssFontStack(fontFamily || 'Helvetica', textSample);
+  const base = buildWorldCssFontStack(fontFamily || 'Helvetica', textSample);
+  if (customCssFont && customCssFont.startsWith('local:')) {
+    const fam = customCssFont.slice(6).replace(/"/g, '').trim();
+    if (fam) return `"${fam}", ${base}`;
+  }
+  return base;
 }
 
 function boxesOverlapStrongly(
@@ -493,6 +511,8 @@ interface PageCanvasProps {
   timedTimerText?: string;
   onClickStartButton?: () => void;
   acroIndicLang?: IndicPhoneticLang;
+  totalPages?: number;
+  fileSizeBytes?: number;
 }
 
 const PageSurface: React.FC<PageCanvasProps> = React.memo(({
@@ -578,6 +598,8 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
   timedTimerText,
   onClickStartButton,
   acroIndicLang = 'off',
+  totalPages = 1,
+  fileSizeBytes = 0,
 }) => {
   const wrapperElRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -678,9 +700,10 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     }
   }, [croppingAnnId, selectedAnnId]);
 
-  // Lazy-activate pages only when scrolled within 600px of the viewport
+  // Smart Memory Manager: lazy-activate pages near viewport and recycle far-offscreen
+  // canvas bitmaps on multi-page / large PDFs so browser tab RAM stays flat instead of crashing.
+  const shouldRecycleOffscreen = totalPages >= 12 || fileSizeBytes >= 15 * 1024 * 1024;
   useEffect(() => {
-    if (isNearViewport) return;
     const el = wrapperElRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
       setIsNearViewport(true);
@@ -688,16 +711,23 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
     }
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
+        const visible = entries.some((e) => e.isIntersecting);
+        if (visible) {
           setIsNearViewport(true);
-          io.disconnect();
+          if (!shouldRecycleOffscreen) {
+            io.disconnect();
+          }
+        } else if (shouldRecycleOffscreen) {
+          setIsNearViewport(false);
+          setHasRenderedCanvas(false);
+          releaseCanvasMemory(canvasRef.current);
         }
       },
-      { rootMargin: '600px 0px' },
+      { rootMargin: shouldRecycleOffscreen ? '1200px 0px' : '600px 0px' },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [isNearViewport]);
+  }, [shouldRecycleOffscreen]);
 
   // Reset per-document caches when a new PDF is opened
   useEffect(() => {
@@ -796,13 +826,15 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        // Native-reader crispness: supersample at least 2.0x on standard monitors and up to 3.0x
-        // on Retina/Android HiDPI displays, bounded cleanly by memory-safe canvas dimensions.
+        // Native-reader crispness with automatic Low-Memory DPR throttling on huge PDFs
         const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
         const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 640;
-        const desiredScale = Math.min(Math.max(rawDpr, 2), 3);
-        const maxSide = isSmallScreen ? 4096 : 6144;
-        const maxPixels = isSmallScreen ? 14_000_000 : 28_000_000;
+        const isHeavyDoc = totalPages >= 45 || fileSizeBytes >= 25 * 1024 * 1024;
+        const desiredScale = isHeavyDoc
+          ? computeSafeRenderDpr(totalPages, fileSizeBytes, zoomPct, true)
+          : Math.min(Math.max(rawDpr, 2), 3);
+        const maxSide = isSmallScreen || isHeavyDoc ? 3600 : 6144;
+        const maxPixels = isSmallScreen || isHeavyDoc ? 11_000_000 : 28_000_000;
         const sideCap = Math.min(maxSide / cssW, maxSide / cssH);
         const areaCap = Math.sqrt(maxPixels / (cssW * cssH));
         const outputScale = Math.max(1, Math.min(desiredScale, sideCap, areaCap));
@@ -810,43 +842,48 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
         const pixelW = Math.max(1, Math.floor(vp.width * outputScale));
         const pixelH = Math.max(1, Math.floor(vp.height * outputScale));
 
-        // Render to an offscreen buffer first so zooming never flashes blank white
+        // Render to an offscreen buffer first so zooming never flashes blank white,
+        // then immediately release buffer GPU/RAM after blitting onto the display canvas.
         const buffer = document.createElement('canvas');
-        buffer.width = pixelW;
-        buffer.height = pixelH;
-        const bufCtx = buffer.getContext('2d', { alpha: false });
-        if (!bufCtx) return;
+        try {
+          buffer.width = pixelW;
+          buffer.height = pixelH;
+          const bufCtx = buffer.getContext('2d', { alpha: false });
+          if (!bufCtx) return;
 
-        bufCtx.fillStyle = '#FFFFFF';
-        bufCtx.fillRect(0, 0, pixelW, pixelH);
-        bufCtx.imageSmoothingEnabled = true;
-        bufCtx.imageSmoothingQuality = 'high';
+          bufCtx.fillStyle = '#FFFFFF';
+          bufCtx.fillRect(0, 0, pixelW, pixelH);
+          bufCtx.imageSmoothingEnabled = true;
+          bufCtx.imageSmoothingQuality = 'high';
 
-        const renderTransform =
-          outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
+          const renderTransform =
+            outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
 
-        renderTask = page.render({
-          canvasContext: bufCtx,
-          viewport: vp,
-          transform: renderTransform,
-          intent: 'display',
-          canvas: buffer,
-        });
-        await renderTask.promise;
-        if (cancelled) return;
+          renderTask = page.render({
+            canvasContext: bufCtx,
+            viewport: vp,
+            transform: renderTransform,
+            intent: 'display',
+            canvas: buffer,
+          });
+          await renderTask.promise;
+          if (cancelled) return;
 
-        // Atomically blit the crisp rendered page onto the GPU-accelerated visible canvas
-        if (canvas.width !== pixelW || canvas.height !== pixelH) {
-          canvas.width = pixelW;
-          canvas.height = pixelH;
+          // Atomically blit the crisp rendered page onto the GPU-accelerated visible canvas
+          if (canvas.width !== pixelW || canvas.height !== pixelH) {
+            canvas.width = pixelW;
+            canvas.height = pixelH;
+          }
+          const displayCtx = canvas.getContext('2d', { alpha: false });
+          if (displayCtx) {
+            displayCtx.imageSmoothingEnabled = true;
+            displayCtx.imageSmoothingQuality = 'high';
+            displayCtx.drawImage(buffer, 0, 0);
+          }
+          setHasRenderedCanvas(true);
+        } finally {
+          releaseCanvasMemory(buffer);
         }
-        const displayCtx = canvas.getContext('2d', { alpha: false });
-        if (displayCtx) {
-          displayCtx.imageSmoothingEnabled = true;
-          displayCtx.imageSmoothingQuality = 'high';
-          displayCtx.drawImage(buffer, 0, 0);
-        }
-        setHasRenderedCanvas(true);
 
         // Extract selectable text spans, clickable links & embedded PDF images once per (page, effectiveRotation)
         // so native text selection, hyperlinks, and Adobe/Sejda image editing work across Web, Desktop & Android
@@ -3301,7 +3338,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
-                      fontFamily: cssFontFamily(ann.fontFamily, ann.text || ''),
+                      fontFamily: cssFontFamily(ann.fontFamily, ann.text || '', ann.cssFont),
                       fontWeight: ann.bold ? 700 : 400,
                       fontStyle: ann.italic ? 'italic' : 'normal',
                       textDecoration: ann.underline ? 'underline' : 'none',
@@ -3324,7 +3361,7 @@ const PageSurface: React.FC<PageCanvasProps> = React.memo(({
                     style={{
                       color: ann.color || '#111827',
                       fontSize: `${freeformFontPx}px`,
-                      fontFamily: cssFontFamily(ann.fontFamily, ann.text || ''),
+                      fontFamily: cssFontFamily(ann.fontFamily, ann.text || '', ann.cssFont),
                       fontWeight: ann.bold ? 700 : 400,
                       fontStyle: ann.italic ? 'italic' : 'normal',
                       textDecoration: ann.underline ? 'underline' : 'none',
@@ -3737,6 +3774,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [newBookmarkLabel, setNewBookmarkLabel] = useState('');
   const [docMeta, setDocMeta] = useState<PdfMetadataSummary | null>(null);
   const [showDocInfo, setShowDocInfo] = useState(false);
+  const [preflightReport, setPreflightReport] = useState<PdfPreflightReport | null>(null);
+  const [dismissedCompatBanner, setDismissedCompatBanner] = useState(false);
+  const [localSystemFonts, setLocalSystemFonts] = useState<string[]>(() => getCachedSystemFonts());
+  const [loadingSystemFonts, setLoadingSystemFonts] = useState(false);
+  const [activeLocalFont, setActiveLocalFont] = useState<string>('');
 
   // Interactive AcroForm Fillable PDF State (Works 100% Offline in Standalone Readers & Web Viewer)
   const [acroWidgetsByPage, setAcroWidgetsByPage] = useState<Record<number, ExtractedPdfWidget[]>>({});
@@ -4083,6 +4125,26 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       cancelled = true;
     };
   }, [pdfDoc, numPages, pageRotations, isMobileReader]);
+
+  // Automatic client-side PDF Preflight (XFA, DRM, Unembedded Fonts, CMYK/Print, Memory Risk)
+  useEffect(() => {
+    setDismissedCompatBanner(false);
+    if (!pdfBytes || pdfBytes.byteLength === 0 || !pdfDoc) {
+      setPreflightReport(null);
+      return;
+    }
+    let cancelled = false;
+    void runPdfPreflight(pdfBytes, pdfDoc)
+      .then((report) => {
+        if (!cancelled) setPreflightReport(report);
+      })
+      .catch(() => {
+        if (!cancelled) setPreflightReport(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfBytes, pdfDoc]);
 
   const acroFieldStats = useMemo(() => {
     const uniqueNames = new Set<string>();
@@ -7633,10 +7695,79 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     onUpdateNativeFilePath,
   ]);
 
+  const handleSaveDirectBrowser = useCallback(
+    async (forceSaveAs = false) => {
+      if (!docItem || !pdfBytes) return;
+      setEditingAnnId(null);
+      setSavingError('');
+      setSavingStatus('Saving directly to file...');
+      try {
+        if (timedSessionPhase === 'running') {
+          preserveRunningSessionOnReloadRef.current = {
+            startedAtMs: timedStartedAtMs ?? Date.now(),
+            elapsedSec: timedElapsedSec,
+            initialDurationSec: timedInitialDurationSec,
+            baseElapsedSec: timedBaseElapsedSec,
+          };
+        }
+        const baked = await buildFinalPdfBytes({ mode: 'draft' });
+        const filename = docItem.title.toLowerCase().endsWith('.pdf')
+          ? docItem.title
+          : `${docItem.title}.pdf`;
+        const res = await savePdfDirectInBrowser(docItem.id, baked, filename, forceSaveAs);
+        if (res.saved) {
+          await onSaveFlattenedPdf(docItem.id, baked);
+          setAnnotations([]);
+          setUndoStack([]);
+          setRedoStack([]);
+          setPageRotations({});
+          setAcroDirtyFields(new Set());
+          setAcroSignatureStamps({});
+          setActiveSigningAcroWidget(null);
+          setPendingCertRequest(null);
+          setCertPlacedPage(null);
+          setPendingImageUrl(null);
+          setSavingStatus(
+            res.mode === 'overwrite'
+              ? `Saved directly over ${res.fileName || filename}`
+              : `Saved to ${res.fileName || filename}`,
+          );
+          setTimeout(() => setSavingStatus(''), 3200);
+        } else if (res.mode === 'cancelled') {
+          preserveRunningSessionOnReloadRef.current = null;
+          setSavingStatus('');
+        } else {
+          preserveRunningSessionOnReloadRef.current = null;
+          await handleFlattenAndDownload();
+        }
+      } catch (err) {
+        preserveRunningSessionOnReloadRef.current = null;
+        const msg = err instanceof Error ? err.message : 'Unable to save PDF directly.';
+        setSavingStatus('');
+        setSavingError(msg);
+      }
+    },
+    [
+      docItem,
+      pdfBytes,
+      timedSessionPhase,
+      timedStartedAtMs,
+      timedElapsedSec,
+      timedInitialDurationSec,
+      timedBaseElapsedSec,
+      buildFinalPdfBytes,
+      onSaveFlattenedPdf,
+    ],
+  );
+
   const handleSaveDirectNative = useCallback(async () => {
     if (!docItem || !pdfBytes) return;
     const native = getDocFlowNative();
     if (!native) {
+      if (supportsBrowserFileSystemAccess() && getBrowserFileHandle(docItem.id)) {
+        await handleSaveDirectBrowser(false);
+        return;
+      }
       await handleFlattenAndSaveToLibrary();
       return;
     }
@@ -8568,10 +8699,22 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           <button
             type="button"
             onClick={() => setShowDocInfo(true)}
-            title="Document Properties & Metadata"
-            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+            title="Document Properties, Fonts & PDF Preflight Inspector"
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium ${
+              preflightReport?.issues.some((i) => i.severity === 'critical')
+                ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                : preflightReport?.issues.some((i) => i.severity === 'warning')
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
           >
             <Info className="w-4 h-4" />
+            <span className="hidden xl:inline">Preflight</span>
+            {preflightReport && preflightReport.issues.length > 0 && (
+              <span className="px-1 rounded text-[10px] font-bold bg-white/80">
+                {preflightReport.issues.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -8608,6 +8751,23 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             <span className="hidden sm:inline">{isReader ? 'Save Local' : 'Apply Changes'}</span>
             <span className="sm:hidden">Save</span>
           </button>
+          {supportsBrowserFileSystemAccess() && (
+            <button
+              type="button"
+              onClick={() => void handleSaveDirectBrowser(false)}
+              title={
+                getBrowserFileHandle(docItem.id)
+                  ? 'Overwrite the original local PDF file directly without extra download copies'
+                  : 'Save directly to a chosen local PDF file via Chrome/Edge File System Access'
+              }
+              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap"
+            >
+              <HardDrive className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">
+                {getBrowserFileHandle(docItem.id) ? 'Save Over File' : 'Save Direct'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleFlattenAndDownload}
@@ -8620,6 +8780,44 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       </div>
       )}
+
+      {/* Automatic XFA / Enterprise DRM / Heavy-File Compatibility Banner */}
+      {preflightReport &&
+        !dismissedCompatBanner &&
+        (preflightReport.isPureXfa || preflightReport.drmVendor) && (
+          <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="leading-snug">
+                <strong>
+                  {preflightReport.drmVendor
+                    ? `${preflightReport.drmVendor} detected:`
+                    : 'Dynamic XFA Form detected:'}
+                </strong>{' '}
+                {preflightReport.drmVendor
+                  ? 'Proprietary enterprise DRM files require Adobe Acrobat Reader with its authorized plugin.'
+                  : 'Browser PDF engines cannot run Adobe LiveCycle XFA scripts. Open in Adobe Acrobat Reader if fields appear blank.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowDocInfo(true)}
+                className="px-2 py-1 rounded bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100"
+              >
+                View Preflight
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedCompatBanner(true)}
+                className="p-1 rounded text-amber-700 hover:bg-amber-100"
+                title="Dismiss notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Shared Hidden Image Picker Input (works in both Offline Reader and Studio modes) */}
       <input
@@ -9778,22 +9976,75 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             selectedAnn?.kind === 'editText') && (
             <div className="flex items-center gap-1.5 shrink-0">
               <select
-                value={selectedAnn?.fontFamily || activeFontFamily}
+                value={
+                  selectedAnn?.cssFont?.startsWith('local:')
+                    ? selectedAnn.cssFont
+                    : activeLocalFont
+                      ? `local:${activeLocalFont}`
+                      : selectedAnn?.fontFamily || activeFontFamily
+                }
                 onChange={(e) => {
-                  const val = e.target.value as 'Helvetica' | 'Times' | 'Courier';
-                  setActiveFontFamily(val);
-                  if (selectedAnn) {
-                    commitAnnotations(
-                      annotations.map((a) => (a.id === selectedAnn.id ? { ...a, fontFamily: val } : a)),
-                    );
+                  const rawVal = e.target.value;
+                  if (rawVal.startsWith('local:')) {
+                    const fam = rawVal.slice(6);
+                    setActiveLocalFont(fam);
+                    if (selectedAnn) {
+                      commitAnnotations(
+                        annotations.map((a) => (a.id === selectedAnn.id ? { ...a, cssFont: rawVal } : a)),
+                      );
+                    }
+                  } else {
+                    const val = rawVal as 'Helvetica' | 'Times' | 'Courier';
+                    setActiveLocalFont('');
+                    setActiveFontFamily(val);
+                    if (selectedAnn) {
+                      commitAnnotations(
+                        annotations.map((a) =>
+                          a.id === selectedAnn.id ? { ...a, fontFamily: val, cssFont: undefined } : a,
+                        ),
+                      );
+                    }
                   }
                 }}
-                className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white"
+                className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white max-w-[160px]"
               >
-                <option value="Helvetica">Sans (Helvetica)</option>
-                <option value="Times">Serif (Times)</option>
-                <option value="Courier">Mono (Courier)</option>
+                <optgroup label="Standard PDF Fonts">
+                  <option value="Helvetica">Sans (Helvetica)</option>
+                  <option value="Times">Serif (Times)</option>
+                  <option value="Courier">Mono (Courier)</option>
+                </optgroup>
+                {localSystemFonts.length > 0 && (
+                  <optgroup label={`PC System Fonts (${localSystemFonts.length})`}>
+                    {localSystemFonts.map((fam) => (
+                      <option key={fam} value={`local:${fam}`}>
+                        {fam}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+              {supportsLocalFontAccess() && localSystemFonts.length === 0 && (
+                <button
+                  type="button"
+                  disabled={loadingSystemFonts}
+                  onClick={async () => {
+                    setLoadingSystemFonts(true);
+                    const res = await loadLocalSystemFonts();
+                    setLoadingSystemFonts(false);
+                    if (res.ok && res.fonts.length > 0) {
+                      setLocalSystemFonts(res.fonts);
+                      setSavingStatus(`Loaded ${res.fonts.length} PC system fonts`);
+                      setTimeout(() => setSavingStatus(''), 2500);
+                    } else if (res.error) {
+                      setSavingError(res.error);
+                    }
+                  }}
+                  title="Grant browser permission to use fonts installed on your PC when editing PDF text"
+                  className="px-2 py-1 text-[11px] font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 whitespace-nowrap"
+                >
+                  {loadingSystemFonts ? 'Loading...' : '+ PC Fonts'}
+                </button>
+              )}
               <select
                 value={Math.round(selectedAnn?.fontSize || activeFontSize)}
                 onChange={(e) => {
@@ -11350,6 +11601,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   key={pageNum}
                   pdfDoc={pdfDoc}
                   pageNumber={pageNum}
+                  totalPages={numPages}
+                  fileSizeBytes={pdfBytes.byteLength}
                   zoomPct={zoomPct}
                   rotationDelta={pageRotations[pageNum] || 0}
                   containerWidth={containerWidth}
@@ -11629,6 +11882,96 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                     : 'None'}
                 </span>
               </div>
+
+              {preflightReport && (
+                <div className="mt-3 pt-3 border-t border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900 text-xs">
+                      PDF Preflight &amp; Compatibility
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        preflightReport.memoryRisk === 'heavy'
+                          ? 'bg-amber-100 text-amber-800'
+                          : preflightReport.memoryRisk === 'moderate'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {preflightReport.memoryRisk === 'heavy'
+                        ? 'Low-Memory Recycling Active'
+                        : preflightReport.memoryRisk === 'moderate'
+                          ? 'Smart Memory Recycling'
+                          : 'Optimal Browser Memory'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                    <span className="font-semibold text-slate-500">Color Space</span>
+                    <span>
+                      {preflightReport.hasSpotOrOverprint
+                        ? 'CMYK + Spot Colors / Overprint (Screen previews in sRGB)'
+                        : preflightReport.hasCmykColors
+                          ? 'CMYK Print Color Profile (Screen previews in sRGB)'
+                          : 'sRGB / Standard'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                    <span className="font-semibold text-slate-500">Forms / DRM</span>
+                    <span>
+                      {preflightReport.drmVendor
+                        ? preflightReport.drmVendor
+                        : preflightReport.isPureXfa
+                          ? 'Dynamic XFA Form (Requires Acrobat)'
+                          : preflightReport.hasXfa
+                            ? 'Hybrid XFA + AcroForm'
+                            : acroFieldStats.totalFields > 0
+                              ? `Standard AcroForm (${acroFieldStats.totalFields} fields)`
+                              : 'Standard Document'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                    <span className="font-semibold text-slate-500">Fonts Audit</span>
+                    <span>
+                      {preflightReport.embeddedFonts.length} embedded
+                      {preflightReport.unembeddedFonts.length > 0 ? (
+                        <span className="text-amber-700 font-semibold">
+                          {' '}
+                          · {preflightReport.unembeddedFonts.length} unembedded (
+                          {preflightReport.unembeddedFonts.slice(0, 3).join(', ')}
+                          {preflightReport.unembeddedFonts.length > 3 ? '…' : ''})
+                        </span>
+                      ) : (
+                        ' · All custom fonts embedded'
+                      )}
+                    </span>
+                  </div>
+                  {preflightReport.pdfALevel && (
+                    <div className="grid grid-cols-[110px_1fr] gap-2">
+                      <span className="font-semibold text-slate-500">Archival</span>
+                      <span className="text-emerald-700 font-semibold">{preflightReport.pdfALevel}</span>
+                    </div>
+                  )}
+                  {preflightReport.issues.length > 0 && (
+                    <div className="space-y-1.5 pt-1 max-h-40 overflow-y-auto">
+                      {preflightReport.issues.map((issue) => (
+                        <div
+                          key={issue.code}
+                          className={`p-2 rounded-lg border text-[11px] leading-snug ${
+                            issue.severity === 'critical'
+                              ? 'bg-rose-50 border-rose-200 text-rose-900'
+                              : issue.severity === 'warning'
+                                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <div className="font-bold">{issue.title}</div>
+                          <div className="opacity-90 mt-0.5">{issue.detail}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
               <button

@@ -34,6 +34,7 @@ import {
 import { regionsToReadingOrderOutput } from './readingOrder';
 import { getDocFlowNative } from '../types/docflowNative';
 import { decryptPdfDocumentLosslessly, isPdfEncrypted } from './pdfSecurity';
+import { releaseCanvasMemory, yieldToMainThread } from './pdfBrowserCapabilities';
 
 // Served as a static asset from public/ so Vite never injects /@vite/client (which references HTMLElement) into the Web Worker.
 const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
@@ -490,6 +491,7 @@ async function renderUnicodeLinesToPng(
   colorHex: string,
   maxWidthPt?: number,
   underline = false,
+  customCssFont?: string,
 ): Promise<{
   bytes: Uint8Array;
   widthPt: number;
@@ -509,10 +511,14 @@ async function renderUnicodeLinesToPng(
 
   const joinedSample = lines.join(' ');
   const isRtl = isRtlScriptText(joinedSample);
-  const stack = getCanvasFontStack(fontFamily, joinedSample);
+  const baseStack = getCanvasFontStack(fontFamily, joinedSample);
+  const stack = customCssFont ? `"${customCssFont.replace(/"/g, '')}", ${baseStack}` : baseStack;
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
-  if (!mCtx) return null;
+  if (!mCtx) {
+    releaseCanvasMemory(measureCanvas);
+    return null;
+  }
 
   let effectiveFontSizePt = fontSizePt;
   const setMeasureFont = (sz: number) => {
@@ -527,6 +533,8 @@ async function renderUnicodeLinesToPng(
   }
 
   const finalMaxLineW = Math.max(...lines.map((l) => mCtx.measureText(l).width), 8);
+  releaseCanvasMemory(measureCanvas);
+
   const padXPt = Math.max(2, effectiveFontSizePt * 0.15);
   const padTopPt = Math.max(2, effectiveFontSizePt * 0.35);
   const padBottomPt = Math.max(3, effectiveFontSizePt * 0.45);
@@ -541,47 +549,51 @@ async function renderUnicodeLinesToPng(
 
   const scale = 4; // 288 DPI crisp vector-like multilingual glyphs
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.ceil(widthPt * scale));
-  canvas.height = Math.max(1, Math.ceil(heightPt * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
+  try {
+    canvas.width = Math.max(1, Math.ceil(widthPt * scale));
+    canvas.height = Math.max(1, Math.ceil(heightPt * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
 
-  ctx.scale(scale, scale);
-  ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${effectiveFontSizePt}px ${stack}`;
-  ctx.fillStyle = colorHex || '#111827';
-  ctx.textBaseline = 'alphabetic';
-  if ('direction' in ctx) {
-    ctx.direction = isRtl ? 'rtl' : 'ltr';
-  }
-  ctx.textAlign = isRtl ? 'right' : 'left';
-
-  const baselineFromTopPt = padTopPt + ascentPt;
-  const ulThick = Math.max(0.75, effectiveFontSizePt * 0.068);
-  const ulOffset = Math.max(1.2, effectiveFontSizePt * 0.14);
-  lines.forEach((line, idx) => {
-    if (!line) return;
-    const baseY = baselineFromTopPt + idx * lineHeightPt;
-    const drawX = isRtl ? widthPt - padXPt : padXPt;
-    ctx.fillText(line, drawX, baseY);
-    if (underline) {
-      const lw = ctx.measureText(line).width;
-      if (lw > 1) {
-        const ulStartX = isRtl ? Math.max(padXPt, widthPt - padXPt - lw) : padXPt;
-        ctx.fillRect(ulStartX, baseY + ulOffset, lw, ulThick);
-      }
+    ctx.scale(scale, scale);
+    ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${effectiveFontSizePt}px ${stack}`;
+    ctx.fillStyle = colorHex || '#111827';
+    ctx.textBaseline = 'alphabetic';
+    if ('direction' in ctx) {
+      ctx.direction = isRtl ? 'rtl' : 'ltr';
     }
-  });
+    ctx.textAlign = isRtl ? 'right' : 'left';
 
-  const dataUrl = canvas.toDataURL('image/png');
-  const { bytes } = dataUrlToUint8(dataUrl);
-  return {
-    bytes,
-    widthPt,
-    heightPt,
-    padXPt,
-    baselineFromTopPt,
-    effectiveFontSizePt,
-  };
+    const baselineFromTopPt = padTopPt + ascentPt;
+    const ulThick = Math.max(0.75, effectiveFontSizePt * 0.068);
+    const ulOffset = Math.max(1.2, effectiveFontSizePt * 0.14);
+    lines.forEach((line, idx) => {
+      if (!line) return;
+      const baseY = baselineFromTopPt + idx * lineHeightPt;
+      const drawX = isRtl ? widthPt - padXPt : padXPt;
+      ctx.fillText(line, drawX, baseY);
+      if (underline) {
+        const lw = ctx.measureText(line).width;
+        if (lw > 1) {
+          const ulStartX = isRtl ? Math.max(padXPt, widthPt - padXPt - lw) : padXPt;
+          ctx.fillRect(ulStartX, baseY + ulOffset, lw, ulThick);
+        }
+      }
+    });
+
+    const dataUrl = canvas.toDataURL('image/png');
+    const { bytes } = dataUrlToUint8(dataUrl);
+    return {
+      bytes,
+      widthPt,
+      heightPt,
+      padXPt,
+      baselineFromTopPt,
+      effectiveFontSizePt,
+    };
+  } finally {
+    releaseCanvasMemory(canvas);
+  }
 }
 
 export function makeRegionEditId(pageNumber: number, x: number, baselineY: number): string {
@@ -3063,7 +3075,8 @@ export async function flattenAnnotationsToPdf(
       if (ann.kind === 'editText') {
         const diff = computeDifferentialEdit(ann);
         const rawDiffText = diff.drawText || '';
-        const useUnicodeCanvas = hasNonWinAnsiChars(rawDiffText);
+        const customLocalFont = ann.cssFont && ann.cssFont.startsWith('local:') ? ann.cssFont.slice(6) : undefined;
+        const useUnicodeCanvas = Boolean(customLocalFont) || hasNonWinAnsiChars(rawDiffText);
         const renderText = useUnicodeCanvas ? rawDiffText : sanitizeWinAnsiText(rawDiffText);
         const diffLines = renderText.split('\n');
         const isSingleLine = diffLines.length === 1;
@@ -3121,6 +3134,7 @@ export async function flattenAnnotationsToPdf(
               ann.color || '#111827',
               maxAvailPt,
               Boolean(ann.underline),
+              customLocalFont,
             );
             if (rendered) {
               const embedded = await pdfDoc.embedPng(rendered.bytes);
@@ -3200,7 +3214,8 @@ export async function flattenAnnotationsToPdf(
         }
       } else {
         const rawText = ann.text || '';
-        const useUnicodeCanvas = hasNonWinAnsiChars(rawText);
+        const customLocalFont = ann.cssFont && ann.cssFont.startsWith('local:') ? ann.cssFont.slice(6) : undefined;
+        const useUnicodeCanvas = Boolean(customLocalFont) || hasNonWinAnsiChars(rawText);
         const renderText = useUnicodeCanvas ? rawText : sanitizeWinAnsiText(rawText);
         const lines = renderText.split('\n');
         const isSingleLine = lines.length === 1;
@@ -3216,6 +3231,7 @@ export async function flattenAnnotationsToPdf(
               ann.color || '#111827',
               undefined,
               Boolean(ann.underline),
+              customLocalFont,
             );
             if (rendered) {
               const embedded = await pdfDoc.embedPng(rendered.bytes);
@@ -3728,6 +3744,12 @@ async function rebuildPdfViaPdfJs(
   pageIndicesZeroBased?: number[],
   desiredScale = 2.25,
   jpegQuality = 0.92,
+  extraOpts?: {
+    colorMode?: 'color' | 'grayscale' | 'bw';
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number) => void;
+    autoLowMemory?: boolean;
+  },
 ): Promise<PDFDocument> {
   if (typeof document === 'undefined') {
     throw new Error(
@@ -3746,21 +3768,45 @@ async function rebuildPdfViaPdfJs(
       throw new Error('No valid pages found in this PDF.');
     }
 
+    // Automatically throttle raster scale on large multi-page PDFs to avoid browser tab OOM
+    const isHeavy =
+      extraOpts?.autoLowMemory !== false &&
+      (targets.length >= 45 || bytes.byteLength >= 25 * 1024 * 1024);
+    const effectiveScale = isHeavy ? Math.min(desiredScale, 1.45) : desiredScale;
+    const colorMode = extraOpts?.colorMode || 'color';
+
     const rebuilt = await PDFDocument.create();
-    for (const idx of targets) {
+    for (let step = 0; step < targets.length; step++) {
+      if (extraOpts?.signal?.aborted) {
+        throw new Error('Operation cancelled by user.');
+      }
+      const idx = targets[step];
       const page = await pdfJsDoc.getPage(idx + 1);
       const canvas = document.createElement('canvas');
       try {
         const vp1 = page.getViewport({ scale: 1.0 });
-        const safeScale = computeSafeCanvasScale(vp1.width, vp1.height, desiredScale);
+        const safeScale = computeSafeCanvasScale(vp1.width, vp1.height, effectiveScale);
         const vp = page.getViewport({ scale: safeScale });
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { willReadFrequently: colorMode !== 'color' });
         if (ctx) {
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+
+          if (colorMode === 'grayscale' || colorMode === 'bw') {
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const d = imgData.data;
+            for (let p = 0; p < d.length; p += 4) {
+              const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+              const v = colorMode === 'bw' ? (lum < 178 ? 0 : 255) : Math.round(lum);
+              d[p] = v;
+              d[p + 1] = v;
+              d[p + 2] = v;
+            }
+            ctx.putImageData(imgData, 0, 0);
+          }
         }
         const jpgDataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
         const { bytes: jpgBytes } = dataUrlToUint8(jpgDataUrl);
@@ -3773,18 +3819,22 @@ async function rebuildPdfViaPdfJs(
           height: vp1.height,
         });
       } finally {
-        canvas.width = 0;
-        canvas.height = 0;
+        releaseCanvasMemory(canvas);
         try {
           page.cleanup();
         } catch {
           // ignore
         }
       }
+      extraOpts?.onProgress?.(step + 1, targets.length);
+      await yieldToMainThread();
     }
     return rebuilt;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err ?? '');
+    if (/cancelled by user/i.test(msg)) {
+      throw err;
+    }
     if (/password/i.test(msg)) {
       throw new Error(
         'This PDF is locked with an open password. Unlock it first before merging or modifying.',
@@ -3915,6 +3965,7 @@ export async function compressPdf(
   bytes: Uint8Array,
   preset: CompressionPreset,
   password = '',
+  opts?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void },
 ): Promise<Uint8Array> {
   if (!bytes || bytes.byteLength < 8) {
     throw new Error('The PDF file is empty or corrupted.');
@@ -3942,7 +3993,11 @@ export async function compressPdf(
 
   const desiredScale = preset === 'extreme' ? 1.15 : 1.65;
   const quality = preset === 'extreme' ? 0.45 : 0.72;
-  const outDoc = await rebuildPdfViaPdfJs(bytes, password, undefined, desiredScale, quality);
+  const outDoc = await rebuildPdfViaPdfJs(bytes, password, undefined, desiredScale, quality, {
+    signal: opts?.signal,
+    onProgress: opts?.onProgress,
+    autoLowMemory: true,
+  });
   const rasterBytes = await saveAsPdf20(outDoc);
 
   // Never embarrassingly inflate a compact vector PDF by returning a larger rasterized copy
@@ -3954,6 +4009,38 @@ export async function compressPdf(
     best = new Uint8Array(bytes);
   }
   return best;
+}
+
+/**
+ * Print-Ready PDF Generator: converts a PDF into crisp 150 or 300 DPI print-safe pages
+ * in Full Color, True Luminance Grayscale, or High-Contrast Black & White (Ink-Saver).
+ */
+export async function convertPdfToPrintReady(
+  bytes: Uint8Array,
+  options: {
+    colorMode: 'color' | 'grayscale' | 'bw';
+    dpi: 150 | 300;
+    password?: string;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number) => void;
+  },
+): Promise<Uint8Array> {
+  const desiredScale = options.dpi === 300 ? 300 / 72 : 150 / 72;
+  const jpegQuality = options.colorMode === 'bw' ? 0.82 : options.dpi === 300 ? 0.92 : 0.86;
+  const outDoc = await rebuildPdfViaPdfJs(
+    bytes,
+    options.password || '',
+    undefined,
+    desiredScale,
+    jpegQuality,
+    {
+      colorMode: options.colorMode,
+      signal: options.signal,
+      onProgress: options.onProgress,
+      autoLowMemory: options.dpi !== 300,
+    },
+  );
+  return saveAsPdf20(outDoc, { title: 'Print-Ready PDF' });
 }
 
 export async function createPdfFromScannedCanvases(dataUrls: string[]): Promise<Uint8Array> {

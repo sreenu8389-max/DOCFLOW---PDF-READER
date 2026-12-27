@@ -4,6 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {
+  FEATURE_PAGES,
+  FEATURE_PAGES_BY_SLUG,
+  SITE_ORIGIN,
+} from './src/lib/featurePages';
 
 export default defineConfig(() => {
   return {
@@ -131,6 +136,9 @@ export default defineConfig(() => {
             '**/demo/**',
             '**/ocr/**',
             '**/tts/**',
+            '**/tools/**',
+            '**/.well-known/**',
+            '**/astachamma/**',
             '**/assets/PhotoScanner-*.js',
             '**/assets/AiStudio-*.js',
             '**/assets/PdfOrganizer-*.js',
@@ -140,6 +148,8 @@ export default defineConfig(() => {
             /^\/__\//,
             /^\/api\//,
             /^\/demo\//,
+            /^\/\.well-known\//,
+            /^\/astachamma\//,
             /^\/ads\.txt$/,
             /^\/app-ads\.txt$/,
             /^\/llms\.txt$/,
@@ -431,63 +441,91 @@ export default defineConfig(() => {
                 </footer>
               </main>`,
             },
+            {
+              file: 'tools.html',
+              path: '/tools',
+              title: 'All-in-One Free Online PDF Tools Suite | 123PDFWORLD',
+              description:
+                'Use 16+ free offline PDF tools in one place: fillable PDF forms, watermarks, page numbers, crop, unlock, repair, PDF/A-2b, compare, redact, print-ready, batch ZIP, and Office to PDF.',
+              crumbName: 'PDF Tools Suite',
+              bodyHtml: `<main class="max-w-4xl mx-auto my-10 p-7 bg-white border border-slate-200 rounded-2xl">
+                <header class="border-b border-slate-200 pb-5 mb-6">
+                  <h1 class="text-3xl font-extrabold text-slate-900 mb-2">All-in-One Browser PDF Tools Suite — 100% Free &amp; On-Device</h1>
+                  <p class="text-slate-600">Access every specialized PDF utility in one unified browser workspace without uploading documents to external servers. Design fillable PDF forms with timers and Indic fonts, stamp watermarks or page numbers, crop margins, unlock or repair files, archive to ISO PDF/A-2b, compare revisions, permanently redact sensitive text, export print-ready grayscale PDFs, and batch process multiple PDFs into a single ZIP.</p>
+                </header>
+                <section class="mb-6">
+                  <h2 class="text-xl font-bold text-slate-800 mb-3">Every Dedicated Tool Page</h2>
+                  <ul class="grid grid-cols-1 sm:grid-cols-2 gap-2 list-disc pl-5 text-slate-700">
+                    ${FEATURE_PAGES.map(
+                      (f) =>
+                        `<li><a href="${f.path}" class="text-blue-600 font-semibold underline">${escAttr(f.name)}</a> — ${escAttr(f.description)}</li>`,
+                    ).join('')}
+                  </ul>
+                </section>
+                <footer class="mt-8 pt-4 border-t border-slate-200 text-sm text-slate-600 flex flex-wrap gap-4">
+                  <a href="/" class="text-blue-600 underline">Home Library</a>
+                  <a href="/editor" class="text-blue-600 underline">PDF Editor</a>
+                  <a href="/scanner" class="text-blue-600 underline">Document Scanner</a>
+                  <a href="/organize" class="text-blue-600 underline">Organize &amp; Compress</a>
+                  <a href="/convert" class="text-blue-600 underline">OCR &amp; Convert</a>
+                  <a href="/downloads" class="text-blue-600 underline">Downloads</a>
+                  <a href="/privacy" class="text-blue-600 underline">Privacy Policy</a>
+                  <a href="/terms" class="text-blue-600 underline">Terms &amp; Conditions</a>
+                </footer>
+              </main>`,
+            },
+            {
+              file: 'downloads.html',
+              path: '/downloads',
+              title: 'Downloads — Offline PDF Reader & Asta Chamma on Google Play | 123PDFWORLD',
+              description:
+                'Download 123PDFWORLD Offline PDF Reader for Windows, Linux, Android, and Chrome Extension, plus Asta Chamma on Google Play.',
+              crumbName: 'Downloads',
+              bodyHtml: `<main class="max-w-4xl mx-auto my-10 p-7 bg-white border border-slate-200 rounded-2xl">
+                <header class="border-b border-slate-200 pb-5 mb-6">
+                  <h1 class="text-3xl font-extrabold text-slate-900 mb-2">Downloads — Offline PDF Readers &amp; Asta Chamma on Google Play</h1>
+                  <p class="text-slate-600">Download native 123PDFWORLD Offline PDF Reader installers for Windows, Linux, Android, and Chrome, or install our Android strategy board game <strong>Asta Chamma</strong> from Google Play.</p>
+                </header>
+                <section class="mb-6">
+                  <h2 class="text-xl font-bold text-slate-800 mb-3">Asta Chamma — Classic Board Game (Google Play)</h2>
+                  <p class="text-slate-700 mb-2">Play offline or in real-time online 2P, 3P, 4P, and 2&times;2 team matches with clickable invite links, live voice chat, Fair Bot teammates, and interactive 3D boards &amp; coin packs.</p>
+                  <p><a href="https://play.google.com/store/apps/details?id=com.aistudio.jiggyboard.svsiwn" target="_blank" rel="noopener noreferrer" class="text-blue-600 font-semibold underline">Get Asta Chamma on Google Play</a> &middot; <a href="/astachamma/privacy-policy" class="text-blue-600 underline">Privacy Policy &amp; Subscription Terms</a></p>
+                </section>
+                <section class="mb-6">
+                  <h2 class="text-xl font-bold text-slate-800 mb-3">Why Use the Offline Desktop &amp; Mobile PDF Reader?</h2>
+                  <ul class="space-y-2 list-disc pl-5 text-slate-700">
+                    <li><strong>Higher Local Memory Support:</strong> Open large multi-hundred-megabyte PDFs smoothly on Windows and Linux without browser tab caps.</li>
+                    <li><strong>Direct In-Place Save &amp; File Association:</strong> Double-click any .pdf file on your computer to open, edit, fill forms, and save directly over the original file.</li>
+                    <li><strong>Multilingual Read Aloud &amp; Flipbook Mode:</strong> Listen hands-free on Android or desktop in English and Indian languages, or read books in two-page Flipbook mode.</li>
+                    <li><strong>X.509 &amp; USB DSC Token Digital Signatures:</strong> Sign official documents locally with hardware tokens without exposing private keys to the internet.</li>
+                  </ul>
+                </section>
+                <footer class="mt-8 pt-4 border-t border-slate-200 text-sm text-slate-600 flex flex-wrap gap-4">
+                  <a href="/" class="text-blue-600 underline">Home Library</a>
+                  <a href="/editor" class="text-blue-600 underline">PDF Editor</a>
+                  <a href="/tools" class="text-blue-600 underline">All PDF Tools</a>
+                  <a href="/tools/pdf-form" class="text-blue-600 underline">Fillable PDF Forms</a>
+                  <a href="/support" class="text-blue-600 underline">Support</a>
+                  <a href="/privacy" class="text-blue-600 underline">Privacy Policy</a>
+                </footer>
+              </main>`,
+            },
           ];
 
-          for (const route of routeDefs) {
-            const canonical = `https://123pdfworld.com${route.path}`;
-            const routeJsonLd = JSON.stringify({
-              '@context': 'https://schema.org',
-              '@graph': [
-                {
-                  '@type': 'Organization',
-                  '@id': 'https://123pdfworld.com/#organization',
-                  name: '123PDFWORLD',
-                  url: 'https://123pdfworld.com/',
-                  logo: 'https://123pdfworld.com/logo-123pdfworld.png',
-                  email: 'ceo@123pdfworld.com',
-                },
-                {
-                  '@type': 'WebSite',
-                  '@id': 'https://123pdfworld.com/#website',
-                  url: 'https://123pdfworld.com/',
-                  name: '123PDFWORLD',
-                  publisher: { '@id': 'https://123pdfworld.com/#organization' },
-                },
-                {
-                  '@type': 'WebPage',
-                  '@id': `${canonical}#webpage`,
-                  url: canonical,
-                  name: route.title,
-                  description: route.description,
-                  isPartOf: { '@id': 'https://123pdfworld.com/#website' },
-                  breadcrumb: { '@id': `${canonical}#breadcrumb` },
-                },
-                {
-                  '@type': 'BreadcrumbList',
-                  '@id': `${canonical}#breadcrumb`,
-                  itemListElement: [
-                    {
-                      '@type': 'ListItem',
-                      position: 1,
-                      name: 'Home',
-                      item: 'https://123pdfworld.com/',
-                    },
-                    {
-                      '@type': 'ListItem',
-                      position: 2,
-                      name: route.crumbName,
-                      item: canonical,
-                    },
-                  ],
-                },
-              ],
-            });
-
+          const writeStaticRouteHtml = (opts: {
+            relFile: string;
+            routePath: string;
+            title: string;
+            description: string;
+            jsonLd: object;
+            bodyHtml: string;
+          }) => {
+            const canonical = `${SITE_ORIGIN}${opts.routePath}`;
             let html = baseIndexHtml;
-            html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escAttr(route.title)}</title>`);
+            html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escAttr(opts.title)}</title>`);
             html = html.replace(
               /<meta\s+name="description"\s+content="[\s\S]*?"\s*\/>/i,
-              `<meta name="description" content="${escAttr(route.description)}" />`,
+              `<meta name="description" content="${escAttr(opts.description)}" />`,
             );
             html = html.replace(
               /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
@@ -499,30 +537,270 @@ export default defineConfig(() => {
             );
             html = html.replace(
               /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/i,
-              `<meta property="og:title" content="${escAttr(route.title)}" />`,
+              `<meta property="og:title" content="${escAttr(opts.title)}" />`,
             );
             html = html.replace(
               /<meta\s+property="og:description"\s+content="[\s\S]*?"\s*\/>/i,
-              `<meta property="og:description" content="${escAttr(route.description)}" />`,
+              `<meta property="og:description" content="${escAttr(opts.description)}" />`,
             );
             html = html.replace(
               /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/i,
-              `<meta name="twitter:title" content="${escAttr(route.title)}" />`,
+              `<meta name="twitter:title" content="${escAttr(opts.title)}" />`,
             );
             html = html.replace(
               /<meta\s+name="twitter:description"\s+content="[\s\S]*?"\s*\/>/i,
-              `<meta name="twitter:description" content="${escAttr(route.description)}" />`,
+              `<meta name="twitter:description" content="${escAttr(opts.description)}" />`,
             );
             html = html.replace(
               /<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
-              `<script type="application/ld+json">${routeJsonLd}</script>`,
+              `<script type="application/ld+json">${JSON.stringify(opts.jsonLd)}</script>`,
             );
             html = html.replace(
               /<div\s+id="root">[\s\S]*?<\/main>\s*<\/div>/i,
-              `<div id="root">${route.bodyHtml}</div>`,
+              `<div id="root">${opts.bodyHtml}</div>`,
             );
 
-            fs.writeFileSync(path.join(distDir, route.file), compactHtml(html), 'utf8');
+            const targetPath = path.join(distDir, opts.relFile);
+            fs.mkdirSync(path.dirname(targetPath), {recursive: true});
+            fs.writeFileSync(targetPath, compactHtml(html), 'utf8');
+          };
+
+          for (const route of routeDefs) {
+            const canonical = `${SITE_ORIGIN}${route.path}`;
+            writeStaticRouteHtml({
+              relFile: route.file,
+              routePath: route.path,
+              title: route.title,
+              description: route.description,
+              bodyHtml: route.bodyHtml,
+              jsonLd: {
+                '@context': 'https://schema.org',
+                '@graph': [
+                  {
+                    '@type': 'Organization',
+                    '@id': `${SITE_ORIGIN}/#organization`,
+                    name: '123PDFWORLD',
+                    url: `${SITE_ORIGIN}/`,
+                    logo: `${SITE_ORIGIN}/logo-123pdfworld.png`,
+                    email: 'ceo@123pdfworld.com',
+                  },
+                  {
+                    '@type': 'WebSite',
+                    '@id': `${SITE_ORIGIN}/#website`,
+                    url: `${SITE_ORIGIN}/`,
+                    name: '123PDFWORLD',
+                    publisher: {'@id': `${SITE_ORIGIN}/#organization`},
+                  },
+                  {
+                    '@type': 'WebPage',
+                    '@id': `${canonical}#webpage`,
+                    url: canonical,
+                    name: route.title,
+                    description: route.description,
+                    isPartOf: {'@id': `${SITE_ORIGIN}/#website`},
+                    breadcrumb: {'@id': `${canonical}#breadcrumb`},
+                  },
+                  {
+                    '@type': 'BreadcrumbList',
+                    '@id': `${canonical}#breadcrumb`,
+                    itemListElement: [
+                      {
+                        '@type': 'ListItem',
+                        position: 1,
+                        name: 'Home',
+                        item: `${SITE_ORIGIN}/`,
+                      },
+                      {
+                        '@type': 'ListItem',
+                        position: 2,
+                        name: route.crumbName,
+                        item: canonical,
+                      },
+                    ],
+                  },
+                ],
+              },
+            });
+          }
+
+          // Generate a dedicated self-canonical static HTML page for EVERY feature under dist/tools/<slug>.html
+          for (const feat of FEATURE_PAGES) {
+            const canonical = `${SITE_ORIGIN}${feat.path}`;
+            const relatedLinks = feat.relatedSlugs
+              .map((s) => FEATURE_PAGES_BY_SLUG[s])
+              .filter(Boolean)
+              .map(
+                (rel) =>
+                  `<a href="${rel.path}" class="text-blue-600 font-semibold underline">${escAttr(rel.name)}</a>`,
+              )
+              .join(' · ');
+
+            const bodyHtml = `<main class="max-w-4xl mx-auto my-10 p-7 bg-white border border-slate-200 rounded-2xl">
+              <nav aria-label="Breadcrumb" class="text-xs text-slate-500 mb-3">
+                <a href="/" class="text-blue-600 underline">Home</a> /
+                <a href="/tools" class="text-blue-600 underline">PDF Tools</a> /
+                <span class="text-slate-700 font-semibold">${escAttr(feat.name)}</span>
+              </nav>
+              <header class="border-b border-slate-200 pb-5 mb-6">
+                <h1 class="text-3xl font-extrabold text-slate-900 mb-2">${escAttr(feat.h1)}</h1>
+                <p class="text-slate-600">${escAttr(feat.intro)}</p>
+              </header>
+              <section class="mb-6">
+                <h2 class="text-xl font-bold text-slate-800 mb-3">Key Capabilities</h2>
+                <ul class="space-y-2 list-disc pl-5 text-slate-700">
+                  ${feat.highlights.map((h) => `<li>${escAttr(h)}</li>`).join('')}
+                </ul>
+              </section>
+              <section class="mb-6">
+                <h2 class="text-xl font-bold text-slate-800 mb-3">How to Use ${escAttr(feat.name)}</h2>
+                <ol class="space-y-2 list-decimal pl-5 text-slate-700">
+                  ${feat.howToSteps.map((s) => `<li>${escAttr(s)}</li>`).join('')}
+                </ol>
+              </section>
+              <section class="mb-6">
+                <h2 class="text-xl font-bold text-slate-800 mb-3">100% Private Non-Server Free PDF Service</h2>
+                <p class="text-slate-700">123PDFWORLD runs completely inside your browser memory so your documents never get uploaded to third-party servers. Because this is a free non-server browser service, single-file uploads are capped at 85 MB in the browser (250 MB in our free Desktop Reader) to keep your device fast and responsive.</p>
+              </section>
+              <section class="mb-6">
+                <h2 class="text-xl font-bold text-slate-800 mb-3">Frequently Asked Questions</h2>
+                <dl class="space-y-3 text-slate-700">
+                  ${feat.faqs
+                    .map(
+                      (faq) =>
+                        `<div><dt class="font-semibold text-slate-900">${escAttr(faq.question)}</dt><dd>${escAttr(faq.answer)}</dd></div>`,
+                    )
+                    .join('')}
+                </dl>
+              </section>
+              ${
+                relatedLinks
+                  ? `<section class="mb-6"><h2 class="text-lg font-bold text-slate-800 mb-2">Related Free PDF Tools</h2><p class="text-sm text-slate-700">${relatedLinks}</p></section>`
+                  : ''
+              }
+              <footer class="mt-8 pt-4 border-t border-slate-200 text-sm text-slate-600 flex flex-wrap gap-4">
+                <a href="/" class="text-blue-600 underline">Home Library</a>
+                <a href="/tools" class="text-blue-600 underline">All PDF Tools</a>
+                <a href="/editor" class="text-blue-600 underline">PDF Editor</a>
+                <a href="/organize" class="text-blue-600 underline">Organize &amp; Compress</a>
+                <a href="/convert" class="text-blue-600 underline">OCR &amp; Convert</a>
+                <a href="/scanner" class="text-blue-600 underline">Document Scanner</a>
+                <a href="/downloads" class="text-blue-600 underline">Downloads</a>
+                <a href="/privacy" class="text-blue-600 underline">Privacy Policy</a>
+                <a href="/terms" class="text-blue-600 underline">Terms &amp; Conditions</a>
+              </footer>
+            </main>`;
+
+            writeStaticRouteHtml({
+              relFile: `tools/${feat.slug}.html`,
+              routePath: feat.path,
+              title: feat.title,
+              description: feat.description,
+              bodyHtml,
+              jsonLd: {
+                '@context': 'https://schema.org',
+                '@graph': [
+                  {
+                    '@type': 'Organization',
+                    '@id': `${SITE_ORIGIN}/#organization`,
+                    name: '123PDFWORLD',
+                    url: `${SITE_ORIGIN}/`,
+                    logo: `${SITE_ORIGIN}/logo-123pdfworld.png`,
+                    email: 'ceo@123pdfworld.com',
+                  },
+                  {
+                    '@type': 'WebSite',
+                    '@id': `${SITE_ORIGIN}/#website`,
+                    url: `${SITE_ORIGIN}/`,
+                    name: '123PDFWORLD',
+                    publisher: {'@id': `${SITE_ORIGIN}/#organization`},
+                  },
+                  {
+                    '@type': 'WebApplication',
+                    '@id': `${canonical}#app`,
+                    name: `${feat.name} — 123PDFWORLD`,
+                    url: canonical,
+                    applicationCategory: 'BusinessApplication',
+                    operatingSystem: 'All',
+                    description: feat.description,
+                    offers: {
+                      '@type': 'Offer',
+                      price: '0',
+                      priceCurrency: 'USD',
+                    },
+                  },
+                  {
+                    '@type': 'WebPage',
+                    '@id': `${canonical}#webpage`,
+                    url: canonical,
+                    name: feat.title,
+                    description: feat.description,
+                    isPartOf: {'@id': `${SITE_ORIGIN}/#website`},
+                    breadcrumb: {'@id': `${canonical}#breadcrumb`},
+                  },
+                  {
+                    '@type': 'BreadcrumbList',
+                    '@id': `${canonical}#breadcrumb`,
+                    itemListElement: [
+                      {'@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/`},
+                      {'@type': 'ListItem', position: 2, name: 'PDF Tools', item: `${SITE_ORIGIN}/tools`},
+                      {'@type': 'ListItem', position: 3, name: feat.name, item: canonical},
+                    ],
+                  },
+                  {
+                    '@type': 'FAQPage',
+                    '@id': `${canonical}#faq`,
+                    mainEntity: feat.faqs.map((faq) => ({
+                      '@type': 'Question',
+                      name: faq.question,
+                      acceptedAnswer: {
+                        '@type': 'Answer',
+                        text: faq.answer,
+                      },
+                    })),
+                  },
+                ],
+              },
+            });
+          }
+
+          // Generate synchronized sitemap.xml (for both dist/ and public/) covering every indexed page
+          const today = new Date().toISOString().slice(0, 10);
+          const sitemapEntries: Array<{loc: string; changefreq: string; priority: string}> = [
+            {loc: `${SITE_ORIGIN}/`, changefreq: 'weekly', priority: '1.0'},
+            {loc: `${SITE_ORIGIN}/editor`, changefreq: 'weekly', priority: '0.9'},
+            {loc: `${SITE_ORIGIN}/scanner`, changefreq: 'weekly', priority: '0.9'},
+            {loc: `${SITE_ORIGIN}/organize`, changefreq: 'weekly', priority: '0.9'},
+            {loc: `${SITE_ORIGIN}/tools`, changefreq: 'weekly', priority: '0.95'},
+            {loc: `${SITE_ORIGIN}/convert`, changefreq: 'weekly', priority: '0.9'},
+            {loc: `${SITE_ORIGIN}/downloads`, changefreq: 'weekly', priority: '0.85'},
+            ...FEATURE_PAGES.map((f) => ({
+              loc: `${SITE_ORIGIN}${f.path}`,
+              changefreq: 'weekly',
+              priority: f.priority,
+            })),
+            {loc: `${SITE_ORIGIN}/about`, changefreq: 'monthly', priority: '0.7'},
+            {loc: `${SITE_ORIGIN}/support`, changefreq: 'monthly', priority: '0.7'},
+            {loc: `${SITE_ORIGIN}/privacy`, changefreq: 'monthly', priority: '0.5'},
+            {loc: `${SITE_ORIGIN}/terms`, changefreq: 'monthly', priority: '0.5'},
+          ];
+          const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapEntries
+            .map(
+              (u) =>
+                `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
+            )
+            .join('\n')}\n</urlset>\n`;
+          fs.writeFileSync(path.join(distDir, 'sitemap.xml'), sitemapXml, 'utf8');
+          const publicSitemapPath = path.resolve(__dirname, 'public/sitemap.xml');
+          if (fs.existsSync(path.dirname(publicSitemapPath))) {
+            fs.writeFileSync(publicSitemapPath, sitemapXml, 'utf8');
+          }
+
+          // Generate synchronized llms.txt listing all dedicated feature pages for AI crawlers
+          const llmsTxt = `# 123PDFWORLD\n\n> 123PDFWORLD (${SITE_ORIGIN}) is a free, non-server, privacy-first browser PDF suite for viewing, editing, designing fillable forms, signing, scanning, organizing, compressing, batch processing, running multilingual OCR, and converting PDF files directly on the user's device.\n\n## Core Hub Pages\n\n- [Home & Document Library](${SITE_ORIGIN}/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.\n- [PDF Viewer, Editor & Digital Signer](${SITE_ORIGIN}/editor): Direct in-place text editing, annotations, eSign, X.509 & USB DSC signing, 3D Flipbook mode, and Read Aloud.\n- [All PDF Tools Suite](${SITE_ORIGIN}/tools): Complete collection of 16+ specialized on-device PDF utilities.\n- [Live Camera & Hardware PDF Scanner](${SITE_ORIGIN}/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.\n- [Organize, Merge, Split & Compress PDFs](${SITE_ORIGIN}/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.\n- [Multilingual OCR & Office Converter](${SITE_ORIGIN}/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.\n- [Offline Reader Downloads](${SITE_ORIGIN}/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.\n\n## Dedicated Feature Pages\n\n${FEATURE_PAGES.map((f) => `- [${f.name}](${SITE_ORIGIN}${f.path}): ${f.description}`).join('\n')}\n\n## Company, Support & Policies\n\n- [About VIKSHIT BHARAT TECHNOLOGIES](${SITE_ORIGIN}/about)\n- [Support & Help Center](${SITE_ORIGIN}/support)\n- [Privacy Policy](${SITE_ORIGIN}/privacy)\n- [Terms & Conditions](${SITE_ORIGIN}/terms)\n- [XML Sitemap](${SITE_ORIGIN}/sitemap.xml)\n`;
+          fs.writeFileSync(path.join(distDir, 'llms.txt'), llmsTxt, 'utf8');
+          const publicLlmsPath = path.resolve(__dirname, 'public/llms.txt');
+          if (fs.existsSync(path.dirname(publicLlmsPath))) {
+            fs.writeFileSync(publicLlmsPath, llmsTxt, 'utf8');
           }
 
           // Also compact dist/index.html to maximize text-to-HTML ratio

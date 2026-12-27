@@ -5,6 +5,7 @@
     "ignore": [
       "firebase.json",
       "**/.*",
+      "!**/.well-known/**",
       "**/node_modules/**"
     ],
     "headers": [
@@ -76,6 +77,13 @@
           { "key": "Content-Type", "value": "text/markdown; charset=utf-8" },
           { "key": "Cache-Control", "value": "public, max-age=3600" }
         ]
+      },
+      {
+        "source": "/.well-known/assetlinks.json",
+        "headers": [
+          { "key": "Content-Type", "value": "application/json; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=3600" }
+        ]
       }
     ],
     "redirects": [
@@ -108,6 +116,22 @@
         "destination": "/convert.html"
       },
       {
+        "source": "/tools",
+        "destination": "/tools.html"
+      },
+      {
+        "source": "/downloads",
+        "destination": "/downloads.html"
+      },
+      {
+        "source": "/tools/forms",
+        "destination": "/tools/pdf-form.html"
+      },
+      {
+        "source": "/tools/pdf-forms",
+        "destination": "/tools/pdf-form.html"
+      },
+      {
         "source": "/privacy-policy",
         "destination": "/privacy-policy.html"
       },
@@ -138,6 +162,22 @@
       {
         "source": "/developer",
         "destination": "/about.html"
+      },
+      {
+        "source": "/astachamma/join",
+        "destination": "/astachamma/join.html"
+      },
+      {
+        "source": "/astachamma/join/",
+        "destination": "/astachamma/join.html"
+      },
+      {
+        "source": "/astachamma/privacy-policy",
+        "destination": "/astachamma/privacy-policy.html"
+      },
+      {
+        "source": "/astachamma/privacy-policy/",
+        "destination": "/astachamma/privacy-policy.html"
       },
       {
         "source": "**",

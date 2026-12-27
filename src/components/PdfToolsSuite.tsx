@@ -21,6 +21,7 @@ import {
   FolderPlus,
   Grid2x2,
   Hash,
+  Layers,
   ListChecks,
   Loader2,
   Lock,
@@ -34,6 +35,7 @@ import {
   PenTool,
   Play,
   Presentation,
+  Printer,
   ShieldAlert,
   TextCursorInput,
   Trash2,
@@ -41,9 +43,25 @@ import {
   Unlock,
   Upload,
   Wrench,
+  XCircle,
 } from 'lucide-react';
+import { zipSync } from 'fflate';
 import type { DocFlowDocument, SourceType } from '../types/docflow';
-import { triggerDownload } from '../lib/pdfEngine';
+import {
+  compressPdf,
+  convertPdfToPrintReady,
+  organizePdf,
+  triggerDownload,
+} from '../lib/pdfEngine';
+import {
+  formatFileSizeMb,
+  getNonServerFileSizeNotice,
+  getUploadSizePolicy,
+  validateUploadFileSize,
+  validateUploadFilesBatch,
+  yieldToMainThread,
+} from '../lib/pdfBrowserCapabilities';
+import { runPdfPreflight, type PdfPreflightReport } from '../lib/pdfPreflight';
 import { idbGetPdfBytes } from '../lib/indexedDb';
 import { INDIC_ACRO_FONT_OPTIONS, type IndicAcroFontChoice } from '../lib/indicPdfFonts';
 import {
@@ -91,6 +109,7 @@ import {
   type TimedFormSessionConfig,
 } from '../lib/pdfFormsAndCompare';
 import { UI_LANGUAGES, useI18n, type TranslationKey } from '../lib/i18n';
+import { getFeaturePathForToolId } from '../lib/featurePages';
 import PdfToolLivePreview, { type FormDesignerToolMode } from './PdfToolLivePreview';
 import { OfficeFormDraftEditor, type OfficeFormDraftState } from './OfficeFormDraftEditor';
 
@@ -108,7 +127,9 @@ export type PdfToolId =
   | 'html-to-pdf'
   | 'forms'
   | 'compare'
-  | 'redact';
+  | 'redact'
+  | 'print-ready'
+  | 'batch-process';
 
 interface ToolMeta {
   id: PdfToolId;
@@ -254,12 +275,34 @@ const TOOL_ITEMS: ToolMeta[] = [
     needsPdfInput: true,
     icon: EyeOff,
   },
+  {
+    id: 'print-ready',
+    category: 'Core PDF',
+    label: 'Print-Ready PDF',
+    labelKey: 'tools.printReady',
+    shortDesc:
+      'Convert PDFs to calibrated Full Color, True Grayscale, or Ink-Saver High-Contrast B&W at 150 or 300 DPI with CMYK/font preflight check.',
+    needsPdfInput: true,
+    icon: Printer,
+  },
+  {
+    id: 'batch-process',
+    category: 'Pro & Security',
+    label: 'Batch PDF Processor',
+    labelKey: 'tools.batchProcess',
+    shortDesc:
+      'Process multiple PDFs sequentially with automatic memory cleanup (Compress, Watermark, Page Numbers, Rotate, Unlock, Grayscale) and download as one ZIP.',
+    needsPdfInput: false,
+    icon: Layers,
+  },
 ];
 
 interface PdfToolsSuiteProps {
   documents: DocFlowDocument[];
   activeDoc: DocFlowDocument | null;
   activeBytes: Uint8Array | null;
+  initialToolId?: PdfToolId;
+  onSelectedToolChange?: (toolId: PdfToolId) => void;
   onSelectDoc: (doc: DocFlowDocument) => Promise<void> | void;
   onSaveNewPdf: (bytes: Uint8Array, title: string, sourceType: SourceType) => Promise<void>;
   onFormsFocusModeChange?: (focused: boolean) => void;
@@ -277,12 +320,25 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   documents,
   activeDoc,
   activeBytes,
+  initialToolId,
+  onSelectedToolChange,
   onSelectDoc,
   onSaveNewPdf,
   onFormsFocusModeChange,
 }) => {
   const { t, meta: uiLangMeta } = useI18n();
-  const [selectedTool, setSelectedTool] = useState<PdfToolId>('page-numbers');
+  const [selectedTool, setSelectedTool] = useState<PdfToolId>(initialToolId || 'page-numbers');
+
+  useEffect(() => {
+    if (initialToolId && initialToolId !== selectedTool) {
+      setSelectedTool(initialToolId);
+    }
+  }, [initialToolId]);
+
+  const handleSelectTool = (toolId: PdfToolId) => {
+    setSelectedTool(toolId);
+    onSelectedToolChange?.(toolId);
+  };
   const [toolSearch, setToolSearch] = useState('');
   const [toolsSidebarCollapsed, setToolsSidebarCollapsed] = useState(false);
   // Collapses top app toolbars & non-form chrome while designing PDF Forms
@@ -410,6 +466,42 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   const [redactSsn, setRedactSsn] = useState(false);
   const [redactLabel, setRedactLabel] = useState('REDACTED');
 
+  // 15. Print-Ready PDF state
+  const [printColorMode, setPrintColorMode] = useState<'color' | 'grayscale' | 'bw'>('grayscale');
+  const [printDpi, setPrintDpi] = useState<150 | 300>(150);
+  const [printProgress, setPrintProgress] = useState<{ done: number; total: number } | null>(null);
+  const [printPreflight, setPrintPreflight] = useState<PdfPreflightReport | null>(null);
+
+  // 16. Sequential Batch PDF Processor state
+  const [batchFiles, setBatchFiles] = useState<
+    Array<{
+      id: string;
+      name: string;
+      size: number;
+      bytes: Uint8Array;
+      status: 'pending' | 'running' | 'done' | 'error';
+      note?: string;
+    }>
+  >([]);
+  const [batchOp, setBatchOp] = useState<
+    | 'compress-recommended'
+    | 'compress-extreme'
+    | 'watermark'
+    | 'page-numbers'
+    | 'rotate'
+    | 'unlock'
+    | 'print-grayscale'
+  >('compress-recommended');
+  const [batchWatermarkText, setBatchWatermarkText] = useState('CONFIDENTIAL');
+  const [batchRotateDeg, setBatchRotateDeg] = useState<90 | 180 | 270>(90);
+  const [batchPassword, setBatchPassword] = useState('');
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; currentName: string } | null>(null);
+  const [batchZipOutput, setBatchZipOutput] = useState<{ bytes: Uint8Array; filename: string; count: number } | null>(
+    null,
+  );
+
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const batchUploadRef = useRef<HTMLInputElement | null>(null);
   const pdfUploadRef = useRef<HTMLInputElement | null>(null);
   const officeUploadRef = useRef<HTMLInputElement | null>(null);
 
@@ -568,10 +660,33 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
     }
   }, [selectedTool, cmpFileA, activeBytes, activeDoc]);
 
+  useEffect(() => {
+    if (selectedTool !== 'print-ready' || !effectivePdfBytes) {
+      setPrintPreflight(null);
+      return;
+    }
+    let cancelled = false;
+    void runPdfPreflight(effectivePdfBytes)
+      .then((rep) => {
+        if (!cancelled) setPrintPreflight(rep);
+      })
+      .catch(() => {
+        if (!cancelled) setPrintPreflight(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTool, effectivePdfBytes]);
+
   const handleLocalPdfSelect = async (file: File | undefined) => {
     if (!file) return;
     setErrorMsg(null);
     setResultInfo(null);
+    const sizeCheck = validateUploadFileSize(file);
+    if (!sizeCheck.ok) {
+      setErrorMsg(sizeCheck.error || 'File exceeds the browser size limit.');
+      return;
+    }
     const lower = file.name.toLowerCase();
     const rawBytes = new Uint8Array(await file.arrayBuffer());
 
@@ -762,11 +877,90 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
 
   const handleOfficeFileSelect = async (file: File | undefined) => {
     if (!file) return;
+    const sizeCheck = validateUploadFileSize(file);
+    if (!sizeCheck.ok) {
+      setErrorMsg(sizeCheck.error || 'File exceeds the browser size limit.');
+      return;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     setOfficeFile({ name: file.name, bytes });
     setErrorMsg(null);
     setResultInfo(null);
     setPreviewSource('input');
+  };
+
+  const handleBatchFilesSelect = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setErrorMsg(null);
+    setBatchZipOutput(null);
+    const rawFiles = Array.from(fileList).filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+    if (rawFiles.length === 0) {
+      setErrorMsg('Select one or more PDF files for batch processing.');
+      return;
+    }
+    const batchCheck = validateUploadFilesBatch(rawFiles);
+    if (batchCheck.rejected.length > 0) {
+      setErrorMsg(batchCheck.rejected[0].reason);
+    }
+    const loaded: Array<{
+      id: string;
+      name: string;
+      size: number;
+      bytes: Uint8Array;
+      status: 'pending' | 'running' | 'done' | 'error';
+    }> = [];
+    for (const f of batchCheck.accepted) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      loaded.push({
+        id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        name: f.name,
+        size: f.size,
+        bytes,
+        status: 'pending',
+      });
+    }
+    if (loaded.length > 0) {
+      setBatchFiles((prev) => [...prev, ...loaded]);
+    }
+  };
+
+  const handleAddLibraryToBatch = async () => {
+    setErrorMsg(null);
+    setBatchZipOutput(null);
+    const policy = getUploadSizePolicy();
+    let totalBytes = batchFiles.reduce((acc, f) => acc + f.size, 0);
+    const added: Array<{
+      id: string;
+      name: string;
+      size: number;
+      bytes: Uint8Array;
+      status: 'pending' | 'running' | 'done' | 'error';
+    }> = [];
+    for (const doc of documents) {
+      if (batchFiles.some((b) => b.name === `${doc.title}.pdf`)) continue;
+      const bytes = await idbGetPdfBytes(doc.id);
+      if (!bytes) continue;
+      if (bytes.byteLength > policy.maxBytes) continue;
+      if (totalBytes + bytes.byteLength > policy.maxBatchTotalBytes) {
+        setErrorMsg(
+          `Batch memory cap reached (${policy.maxBatchTotalMb} MB max in browser). Remaining files were skipped to prevent tab crash.`,
+        );
+        break;
+      }
+      totalBytes += bytes.byteLength;
+      added.push({
+        id: `lib_${doc.id}`,
+        name: doc.title.toLowerCase().endsWith('.pdf') ? doc.title : `${doc.title}.pdf`,
+        size: bytes.byteLength,
+        bytes: new Uint8Array(bytes),
+        status: 'pending',
+      });
+    }
+    if (added.length > 0) {
+      setBatchFiles((prev) => [...prev, ...added]);
+    } else if (documents.length === 0) {
+      setErrorMsg('No PDFs in Library yet. Upload local PDFs using the button above.');
+    }
   };
 
   const handleLoadLibraryDocForCompare = async (docId: string, slot: 'A' | 'B') => {
@@ -1081,10 +1275,187 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           pdfBytes: res.bytes,
           suggestedFilename: `${baseName}_redacted.pdf`,
         });
+      } else if (selectedTool === 'print-ready') {
+        if (!effectivePdfBytes) throw new Error('Select or upload a PDF document first.');
+        const controller = new AbortController();
+        activeAbortRef.current = controller;
+        setPrintProgress({ done: 0, total: 1 });
+        try {
+          const out = await convertPdfToPrintReady(effectivePdfBytes, {
+            colorMode: printColorMode,
+            dpi: printDpi,
+            password: pdfPassword || undefined,
+            signal: controller.signal,
+            onProgress: (done, total) => {
+              setPrintProgress({ done, total });
+              updateBackgroundTask(taskId, {
+                detail: `Rendering print page ${done} of ${total} (${printDpi} DPI)...`,
+                progress: Math.round((done / Math.max(1, total)) * 95),
+              });
+            },
+          });
+          const modeLabel =
+            printColorMode === 'bw'
+              ? 'High-Contrast B&W'
+              : printColorMode === 'grayscale'
+                ? 'True Grayscale'
+                : 'Full Color sRGB';
+          setResultInfo({
+            summary: `Print-Ready PDF (${modeLabel}, ${printDpi} DPI) created (${formatBytes(out.byteLength)}).`,
+            details: [
+              'All fonts and graphics flattened for reliable office/print-shop output with zero missing-font substitution.',
+              'Note: Browser export uses calibrated sRGB/Grayscale/B&W rasterization (true CMYK plate separation requires desktop prepress software).',
+            ],
+            pdfBytes: out,
+            suggestedFilename: `${baseName}_print_${printColorMode}_${printDpi}dpi.pdf`,
+          });
+        } finally {
+          activeAbortRef.current = null;
+          setPrintProgress(null);
+        }
+      } else if (selectedTool === 'batch-process') {
+        if (batchFiles.length === 0) {
+          throw new Error('Add one or more PDF files to the batch queue first.');
+        }
+        const controller = new AbortController();
+        activeAbortRef.current = controller;
+        setBatchZipOutput(null);
+        const zipEntries: Record<string, Uint8Array> = {};
+        const usedNames = new Set<string>();
+        let successCount = 0;
+        let failCount = 0;
+
+        try {
+          for (let idx = 0; idx < batchFiles.length; idx++) {
+            if (controller.signal.aborted) {
+              throw new Error('Batch processing cancelled by user.');
+            }
+            const item = batchFiles[idx];
+            setBatchProgress({ done: idx, total: batchFiles.length, currentName: item.name });
+            setBatchFiles((prev) =>
+              prev.map((f, i) => (i === idx ? { ...f, status: 'running', note: 'Processing...' } : f)),
+            );
+            updateBackgroundTask(taskId, {
+              detail: `Processing ${idx + 1}/${batchFiles.length}: ${item.name}`,
+              progress: Math.round((idx / batchFiles.length) * 90),
+            });
+
+            await yieldToMainThread();
+
+            try {
+              let outBytes: Uint8Array;
+              let suffix = 'processed';
+              if (batchOp === 'compress-recommended') {
+                outBytes = await compressPdf(item.bytes, 'recommended', batchPassword || '', {
+                  signal: controller.signal,
+                });
+                suffix = 'compressed';
+              } else if (batchOp === 'compress-extreme') {
+                outBytes = await compressPdf(item.bytes, 'extreme', batchPassword || '', {
+                  signal: controller.signal,
+                });
+                suffix = 'compressed_small';
+              } else if (batchOp === 'watermark') {
+                outBytes = await addWatermarkToPdf(item.bytes, {
+                  mode: 'text',
+                  text: batchWatermarkText.trim() || 'CONFIDENTIAL',
+                  opacity: 0.25,
+                  angleDeg: -35,
+                  fontSize: 44,
+                  colorHex: '#475569',
+                  tiled: false,
+                  password: batchPassword || undefined,
+                });
+                suffix = 'watermarked';
+              } else if (batchOp === 'page-numbers') {
+                outBytes = await addPageNumbersToPdf(item.bytes, {
+                  position: 'bottom-center',
+                  format: 'x-of-n',
+                  startPage: 1,
+                  startNumber: 1,
+                  fontSize: 10,
+                  marginPt: 22,
+                  colorHex: '#334155',
+                  password: batchPassword || undefined,
+                });
+                suffix = 'numbered';
+              } else if (batchOp === 'rotate') {
+                const { PDFDocument } = await import('pdf-lib');
+                const loaded = await PDFDocument.load(item.bytes, { ignoreEncryption: true });
+                const totalP = loaded.getPageCount();
+                const instructions = Array.from({ length: totalP }, (_, pi) => ({
+                  originalPageIndex: pi,
+                  rotationDeg: batchRotateDeg,
+                }));
+                outBytes = await organizePdf(item.bytes, instructions);
+                suffix = `rotated_${batchRotateDeg}`;
+              } else if (batchOp === 'unlock') {
+                const res = await unlockPdfOffline(item.bytes, batchPassword || undefined);
+                outBytes = res.bytes;
+                suffix = 'unlocked';
+              } else {
+                outBytes = await convertPdfToPrintReady(item.bytes, {
+                  colorMode: 'grayscale',
+                  dpi: 150,
+                  password: batchPassword || undefined,
+                  signal: controller.signal,
+                });
+                suffix = 'print_gray';
+              }
+
+              const stem = item.name.replace(/\.pdf$/i, '');
+              let entryName = `${stem}_${suffix}.pdf`;
+              let dup = 2;
+              while (usedNames.has(entryName)) {
+                entryName = `${stem}_${suffix}_${dup++}.pdf`;
+              }
+              usedNames.add(entryName);
+              zipEntries[entryName] = outBytes;
+              successCount += 1;
+              setBatchFiles((prev) =>
+                prev.map((f, i) =>
+                  i === idx
+                    ? {
+                        ...f,
+                        status: 'done',
+                        note: `${formatBytes(item.size)} → ${formatBytes(outBytes.byteLength)}`,
+                      }
+                    : f,
+                ),
+              );
+            } catch (fileErr) {
+              if (controller.signal.aborted) {
+                throw new Error('Batch processing cancelled by user.');
+              }
+              failCount += 1;
+              const fMsg = fileErr instanceof Error ? fileErr.message : 'Failed';
+              setBatchFiles((prev) =>
+                prev.map((f, i) => (i === idx ? { ...f, status: 'error', note: fMsg } : f)),
+              );
+            }
+
+            await yieldToMainThread();
+          }
+
+          setBatchProgress({ done: batchFiles.length, total: batchFiles.length, currentName: 'Packing ZIP...' });
+          if (successCount === 0) {
+            throw new Error('No files could be processed in this batch.');
+          }
+          const zipBytes = zipSync(zipEntries, { level: 1 });
+          const zipFilename = `123pdfworld_batch_${batchOp}_${new Date().toISOString().slice(0, 10)}.zip`;
+          setBatchZipOutput({ bytes: zipBytes, filename: zipFilename, count: successCount });
+          setResultInfo({
+            summary: `Batch complete! Processed ${successCount} of ${batchFiles.length} PDF(s)${failCount > 0 ? ` (${failCount} failed)` : ''} into ${zipFilename} (${formatBytes(zipBytes.byteLength)}).`,
+          });
+          triggerDownload(zipBytes, zipFilename);
+        } finally {
+          activeAbortRef.current = null;
+          setBatchProgress(null);
+        }
       }
 
       // Switch preview automatically to the generated PDF output so user can inspect immediately
-      if (selectedTool !== 'markdown' && selectedTool !== 'compare') {
+      if (selectedTool !== 'markdown' && selectedTool !== 'compare' && selectedTool !== 'batch-process') {
         setPreviewSource('output');
       }
       completeBackgroundTask(taskId, `${currentToolMeta.label} finished.`);
@@ -1232,11 +1603,18 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                       {items.map((tool) => {
                         const Icon = tool.icon;
                         const active = tool.id === selectedTool;
+                        const toolHref = getFeaturePathForToolId(tool.id);
                         return (
-                          <button
+                          <a
                             key={tool.id}
-                            type="button"
-                            onClick={() => setSelectedTool(tool.id)}
+                            href={toolHref}
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                                return;
+                              }
+                              e.preventDefault();
+                              handleSelectTool(tool.id);
+                            }}
                             className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-start text-xs font-medium transition-colors ${
                               active
                                 ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
@@ -1245,7 +1623,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                           >
                             <Icon className="w-4 h-4 shrink-0" />
                             <span className="truncate">{t(tool.labelKey)}</span>
-                          </button>
+                          </a>
                         );
                       })}
                     </div>
@@ -1296,6 +1674,9 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                     </button>
                   </div>
                 </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {getNonServerFileSizeNotice()}
+                </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -3802,10 +4183,17 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                             onChange={async (e) => {
                               const f = e.target.files?.[0];
                               if (!f) return;
+                              const check = validateUploadFileSize(f);
+                              if (!check.ok) {
+                                setErrorMsg(check.error || 'File exceeds the browser size limit.');
+                                e.target.value = '';
+                                return;
+                              }
                               const bytes = new Uint8Array(await f.arrayBuffer());
                               if (slot === 'A') setCmpFileA({ name: f.name, bytes });
                               else setCmpFileB({ name: f.name, bytes });
                               setCmpReport(null);
+                              setErrorMsg(null);
                               e.target.value = '';
                             }}
                           />
@@ -3973,6 +4361,341 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
               </div>
             )}
 
+            {selectedTool === 'print-ready' && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">
+                      Print Color Profile
+                    </label>
+                    <div className="grid grid-cols-1 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'color',
+                            title: 'Full Color (sRGB Print)',
+                            desc: 'Flattens all fonts & vectors so office/shop printers never substitute missing fonts.',
+                          },
+                          {
+                            id: 'grayscale',
+                            title: 'True Grayscale (Laser / Mono)',
+                            desc: 'Converts all pages to clean 256-shade monochrome for B&W printers & lower toner cost.',
+                          },
+                          {
+                            id: 'bw',
+                            title: 'High-Contrast B&W (Ink-Saver)',
+                            desc: 'Crisp black text on pure white background — removes gray scan backgrounds.',
+                          },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPrintColorMode(opt.id)}
+                          className={`p-3 rounded-lg border text-left transition-colors ${
+                            printColorMode === opt.id
+                              ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{opt.title}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">
+                        Print Resolution (DPI)
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(
+                          [
+                            { dpi: 150 as const, title: '150 DPI', desc: 'Fast · Office Print' },
+                            { dpi: 300 as const, title: '300 DPI', desc: 'Sharp · Print Shop' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.dpi}
+                            type="button"
+                            onClick={() => setPrintDpi(opt.dpi)}
+                            className={`p-3 rounded-lg border text-left transition-colors ${
+                              printDpi === opt.dpi
+                                ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                                : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{opt.title}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {printPreflight && (
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-3 space-y-1.5 text-[11px]">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          Print Preflight Check
+                        </div>
+                        <div className="text-slate-600 dark:text-slate-300">
+                          Color space:{' '}
+                          <span className="font-semibold">
+                            {printPreflight.hasCmykColors
+                              ? 'CMYK detected (soft-proofed in browser sRGB)'
+                              : 'Standard RGB / Grayscale'}
+                          </span>
+                        </div>
+                        <div className="text-slate-600 dark:text-slate-300">
+                          Fonts:{' '}
+                          <span className="font-semibold">
+                            {printPreflight.embeddedFonts.length} embedded
+                            {printPreflight.unembeddedFonts.length > 0
+                              ? ` · ${printPreflight.unembeddedFonts.length} unembedded (will be flattened safely)`
+                              : ' · all safe'}
+                          </span>
+                        </div>
+                        {printPreflight.hasSpotOrOverprint && (
+                          <div className="text-amber-700 dark:text-amber-300">
+                            Spot inks / overprint flags detected — use desktop prepress for commercial offset plates.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {printProgress && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                      <span>Rendering page {printProgress.done} of {printProgress.total}...</span>
+                      <span>{Math.round((printProgress.done / Math.max(1, printProgress.total)) * 100)}%</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 transition-all"
+                        style={{ width: `${Math.round((printProgress.done / Math.max(1, printProgress.total)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selectedTool === 'batch-process' && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 space-y-4">
+                <input
+                  ref={batchUploadRef}
+                  type="file"
+                  accept="application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleBatchFilesSelect(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      Batch Queue ({batchFiles.length} PDF{batchFiles.length === 1 ? '' : 's'} ·{' '}
+                      {formatFileSizeMb(batchFiles.reduce((acc, f) => acc + f.size, 0))} / {getUploadSizePolicy().maxBatchTotalMb} MB cap)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      {getNonServerFileSizeNotice()} Files are processed one by one with memory cleanup between files and packed into a single ZIP.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => batchUploadRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Add PDFs
+                    </button>
+                    {documents.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleAddLibraryToBatch()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-50"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        Add from Library
+                      </button>
+                    )}
+                    {batchFiles.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setBatchFiles([]);
+                          setBatchZipOutput(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      Batch Operation
+                    </label>
+                    <select
+                      value={batchOp}
+                      onChange={(e) => setBatchOp(e.target.value as typeof batchOp)}
+                      disabled={busy}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="compress-recommended">Compress PDFs (Recommended · 144 DPI)</option>
+                      <option value="compress-extreme">Compress PDFs (Extreme Small · 96 DPI)</option>
+                      <option value="watermark">Add Diagonal Text Watermark</option>
+                      <option value="page-numbers">Add Page Numbers (1 / N bottom center)</option>
+                      <option value="rotate">Rotate All Pages (90° / 180° / 270°)</option>
+                      <option value="unlock">Unlock Restricted PDFs</option>
+                      <option value="print-grayscale">Convert to Print-Ready Grayscale (150 DPI)</option>
+                    </select>
+                  </div>
+
+                  {batchOp === 'watermark' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        Watermark Text
+                      </label>
+                      <input
+                        type="text"
+                        value={batchWatermarkText}
+                        onChange={(e) => setBatchWatermarkText(e.target.value)}
+                        placeholder="CONFIDENTIAL"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                      />
+                    </div>
+                  )}
+
+                  {batchOp === 'rotate' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        Rotation Angle
+                      </label>
+                      <select
+                        value={batchRotateDeg}
+                        onChange={(e) => setBatchRotateDeg(Number(e.target.value) as 90 | 180 | 270)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                      >
+                        <option value={90}>90° Clockwise</option>
+                        <option value={180}>180° Upside Down</option>
+                        <option value={270}>270° (90° Counter-Clockwise)</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {batchOp === 'unlock' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        Shared Password (if required)
+                      </label>
+                      <input
+                        type="password"
+                        value={batchPassword}
+                        onChange={(e) => setBatchPassword(e.target.value)}
+                        placeholder="Leave blank for owner-locked PDFs"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {batchFiles.length > 0 && (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                    {batchFiles.map((item) => (
+                      <div key={item.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-slate-800 dark:text-slate-100 truncate">{item.name}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {formatBytes(item.size)}
+                            {item.note ? ` · ${item.note}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                              item.status === 'done'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : item.status === 'running'
+                                  ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                                  : item.status === 'error'
+                                    ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {item.status === 'done'
+                              ? 'Done'
+                              : item.status === 'running'
+                                ? 'Running'
+                                : item.status === 'error'
+                                  ? 'Error'
+                                  : 'Queued'}
+                          </span>
+                          {!busy && (
+                            <button
+                              type="button"
+                              onClick={() => setBatchFiles((prev) => prev.filter((f) => f.id !== item.id))}
+                              className="p-1 text-slate-400 hover:text-rose-600"
+                              title="Remove from queue"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {batchProgress && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                      <span className="truncate">
+                        Processing {batchProgress.done}/{batchProgress.total}: {batchProgress.currentName}
+                      </span>
+                      <span>{Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 transition-all"
+                        style={{
+                          width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {batchZipOutput && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2">
+                    <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                      ZIP ready ({batchZipOutput.count} file{batchZipOutput.count === 1 ? '' : 's'} ·{' '}
+                      {formatBytes(batchZipOutput.bytes.byteLength)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => triggerDownload(batchZipOutput.bytes, batchZipOutput.filename)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download ZIP
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Primary Action Button (hidden in PDF Forms fixed-viewport mode since Build button is frozen in top bar) */}
             {!(selectedTool === 'forms' && (showOfficeDraftEditor || isFormsFixedViewport)) && (
             <div className="flex flex-wrap items-center gap-3">
@@ -3987,8 +4710,21 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                   ? t('tools.processing')
                   : selectedTool === 'forms'
                     ? 'Generate Fillable PDF'
-                    : `${t('tools.run')} ${t(currentToolMeta.labelKey)}`}
+                    : selectedTool === 'batch-process'
+                      ? `Process ${batchFiles.length || ''} PDFs & Download ZIP`
+                      : `${t('tools.run')} ${t(currentToolMeta.labelKey)}`}
               </button>
+
+              {busy && (selectedTool === 'print-ready' || selectedTool === 'batch-process') && (
+                <button
+                  type="button"
+                  onClick={() => activeAbortRef.current?.abort()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 hover:bg-rose-100"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+              )}
 
               {selectedTool !== 'forms' && resultInfo?.pdfBytes && (
                 <button
@@ -4056,8 +4792,8 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
               </div>
             )}
 
-            {/* Shared Live PDF Preview for ALL other tools (Page Numbers, Watermark, Crop, Unlock, Repair, PDF/A, Markdown, Redact, Word/Excel/PPT/HTML -> PDF) */}
-            {selectedTool !== 'forms' && selectedTool !== 'compare' && (
+            {/* Shared Live PDF Preview for ALL other tools (Page Numbers, Watermark, Crop, Unlock, Repair, PDF/A, Markdown, Redact, Print-Ready, Word/Excel/PPT/HTML -> PDF) */}
+            {selectedTool !== 'forms' && selectedTool !== 'compare' && selectedTool !== 'batch-process' && (
               <PdfToolLivePreview
                 toolId={selectedTool}
                 inputBytes={currentToolMeta.needsPdfInput ? effectivePdfBytes : null}

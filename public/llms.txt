@@ -1,25 +1,56 @@
 # 123PDFWORLD
 
-> 123PDFWORLD (https://123pdfworld.com) is a free, privacy-first browser PDF suite for viewing, editing, signing, scanning, organizing, compressing, running multilingual OCR, and converting PDF files to Word, Excel, PowerPoint, and images directly on the user's device.
+> 123PDFWORLD (https://123pdfworld.com) is a free, non-server, privacy-first browser PDF suite for viewing, editing, designing fillable forms, signing, scanning, organizing, compressing, batch processing, running multilingual OCR, and converting PDF files directly on the user's device.
 
-Most PDF operations run locally in the browser via WebAssembly with offline PWA support, offline desktop and Android reader apps, and optional personal Google Drive sync using the per-file `drive.file` scope.
-
-## Core Web Tools
+## Core Hub Pages
 
 - [Home & Document Library](https://123pdfworld.com/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.
-- [PDF Viewer, Editor & Digital Signer](https://123pdfworld.com/editor): Continuous PDF reader with direct in-place text editing, font and background preservation, highlights, whiteout, drawing, stamps, electronic signatures, X.509 / USB DSC digital signing, and multilingual Read Aloud voice synthesis.
-- [Live Camera & Hardware PDF Scanner](https://123pdfworld.com/scanner): Webcam, mobile camera, and desktop flatbed/feeder document scanner with four-corner perspective flattening, A4 paper filters, and multi-page PDF assembly.
-- [Organize, Merge, Split & Compress PDFs](https://123pdfworld.com/organize): Merge multiple PDFs, split page ranges, drag to reorder or rotate pages, apply 128-bit password protection, and compress file sizes locally.
-- [Multilingual OCR & Office Converter](https://123pdfworld.com/convert): Offline and Google Account OCR across English, Indian languages (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Urdu), and world languages, with layout-preserving conversion to Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and PNG/JPG/WebP/SVG images.
+- [PDF Viewer, Editor & Digital Signer](https://123pdfworld.com/editor): Direct in-place text editing, annotations, eSign, X.509 & USB DSC signing, 3D Flipbook mode, and Read Aloud.
+- [All PDF Tools Suite](https://123pdfworld.com/tools): Complete collection of 16+ specialized on-device PDF utilities.
+- [Live Camera & Hardware PDF Scanner](https://123pdfworld.com/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.
+- [Organize, Merge, Split & Compress PDFs](https://123pdfworld.com/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.
+- [Multilingual OCR & Office Converter](https://123pdfworld.com/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.
+- [Offline Reader Downloads](https://123pdfworld.com/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.
+
+## Dedicated Feature Pages
+
+- [Fillable PDF Form Creator](https://123pdfworld.com/tools/pdf-form): Create interactive fillable PDF forms with text boxes, dropdowns, OMR grids, Indic scripts, and countdown timers free in your browser with zero uploads.
+- [Add Page Numbers to PDF](https://123pdfworld.com/tools/page-numbers): Insert customizable page numbers in PDF headers or footers with starting page rules, margins, and fonts free locally in your browser.
+- [Add Watermark to PDF](https://123pdfworld.com/tools/watermark): Stamp diagonal text or transparent PNG/JPG logo watermarks across PDF pages in any script, single or tiled, 100% locally in your browser.
+- [Crop PDF Margins](https://123pdfworld.com/tools/crop-pdf): Trim white margins, headers, or scanner borders from all or selected PDF pages accurately with live visual crop guides—100% offline.
+- [Unlock PDF Password](https://123pdfworld.com/tools/unlock-pdf): Remove owner editing/printing restrictions or open passwords from PDFs you own right inside your browser—zero server uploads.
+- [Repair Corrupted PDF](https://123pdfworld.com/tools/repair-pdf): Fix broken PDF headers, damaged cross-reference tables, and malformed pages locally in your browser and rebuild a clean ISO PDF.
+- [Convert PDF to PDF/A-2b](https://123pdfworld.com/tools/pdf-to-pdfa): Convert standard PDFs to ISO 19005-2 PDF/A-2b archival format with embedded sRGB ICC profile, XMP metadata, and language tags offline.
+- [Convert PDF to Markdown](https://123pdfworld.com/tools/pdf-to-markdown): Extract headings, paragraphs, bullet lists, and tables from PDFs into clean UTF-8 Markdown (.md) for docs, Notion, Obsidian, and AI prompts.
+- [Convert Word to PDF](https://123pdfworld.com/tools/word-to-pdf): Convert Microsoft Word (.docx) documents into clean paginated PDF files directly in your browser with full multilingual & Indic script support.
+- [Convert Excel to PDF](https://123pdfworld.com/tools/excel-to-pdf): Convert Excel spreadsheets and CSV tables into auto-fitted, readable PDF pages with portrait or landscape layout 100% locally in your browser.
+- [Convert PowerPoint to PDF](https://123pdfworld.com/tools/ppt-to-pdf): Convert PowerPoint .pptx slide decks into crisp widescreen PDF handouts preserving slide geometry and multilingual scripts—zero uploads.
+- [Convert HTML to PDF](https://123pdfworld.com/tools/html-to-pdf): Turn .html files or pasted HTML markup with tables, headings, and lists into clean A4 or Letter PDF documents locally in your browser.
+- [Compare Two PDFs](https://123pdfworld.com/tools/compare-pdf): Spot every visual pixel change and added or removed text line between two PDF versions side-by-side locally in your browser—100% private.
+- [Permanently Redact PDF](https://123pdfworld.com/tools/redact-pdf): Irreversibly scrub names, emails, phone numbers, SSNs, and account numbers from PDFs by burning redacted pages locally—zero uploads.
+- [Print-Ready PDF Converter](https://123pdfworld.com/tools/print-ready-pdf): Convert PDFs to calibrated Full Color, True Grayscale, or Ink-Saver High-Contrast B&W at 150 or 300 DPI with built-in CMYK/font preflight.
+- [Batch PDF Processor](https://123pdfworld.com/tools/batch-pdf): Compress, watermark, number, rotate, unlock, or convert multiple PDFs to grayscale sequentially in your browser and download one ZIP archive.
+- [Merge PDF Files](https://123pdfworld.com/tools/merge-pdf): Combine multiple PDF documents into one clean PDF file locally in your browser with page reordering, rotation, and compression in one window.
+- [Split & Extract PDF Pages](https://123pdfworld.com/tools/split-pdf): Extract selected pages or custom ranges from any PDF into a brand-new PDF document locally in your browser—no uploads, no watermarks.
+- [Compress PDF Online](https://123pdfworld.com/tools/compress-pdf): Shrink large PDF files locally in your browser with Extreme, Recommended, and Lossless presets plus live progress and Cancel—zero uploads.
+- [Reorder, Move & Rotate PDF](https://123pdfworld.com/tools/reorder-rotate-pdf): Drag thumbnails, jump any page directly to a target page number, rotate sideways scans 90°/180°, and delete blank pages locally in one window.
+- [Edit PDF Text In-Place](https://123pdfworld.com/tools/edit-pdf-text): Click and edit existing PDF text directly on the page with font/background matching, PC local fonts, and Indic script support—100% offline.
+- [Sign PDF & USB DSC Token](https://123pdfworld.com/tools/sign-pdf): Draw or upload handwritten eSignatures or apply cryptographic PFX/P12 X.509 and USB DSC hardware token digital signatures locally in your browser.
+- [3D PDF Flipbook Reader](https://123pdfworld.com/tools/flipbook-reader): Read any PDF like a realistic two-page magazine or book with smooth page-turning flipbook mode, dark themes, and Read Aloud—100% offline.
+- [PDF Read Aloud & Audiobook](https://123pdfworld.com/tools/pdf-read-aloud): Listen to any PDF hands-free with live word/line highlighting, Audiobook mode, adjustable speed, and English plus Indian language voices offline.
+- [Translate PDF In-Place](https://123pdfworld.com/tools/translate-pdf): Translate full PDF pages or selected paragraphs right on top of the original layout across Telugu, Hindi, Tamil, Spanish, French, and 22+ languages.
+- [Offline Multilingual PDF OCR](https://123pdfworld.com/tools/pdf-ocr): Extract searchable Unicode text from scanned PDFs and photos offline in English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, and global scripts.
+- [Convert PDF to Word (.docx)](https://123pdfworld.com/tools/pdf-to-word): Convert native and scanned PDFs into editable Microsoft Word (.docx) files preserving headings, tables, images, and Unicode fonts offline.
+- [Convert PDF to Excel (.xlsx)](https://123pdfworld.com/tools/pdf-to-excel): Extract PDF financial statements, invoices, and data tables into clean editable Microsoft Excel (.xlsx) spreadsheets locally—zero uploads.
+- [Convert PDF to PowerPoint](https://123pdfworld.com/tools/pdf-to-ppt): Convert PDF slides and brochures into editable Microsoft PowerPoint (.pptx) decks preserving exact aspect ratios and visuals locally.
+- [Convert PDF to PNG, JPG & SVG](https://123pdfworld.com/tools/pdf-to-images): Export PDF pages as ultra-sharp PNG, JPG, WebP, or SVG images locally in your browser with selectable resolution and instant download.
+- [Camera & Hardware PDF Scanner](https://123pdfworld.com/tools/camera-pdf-scanner): Scan paper documents into crisp multi-page A4 PDFs with your webcam, smartphone camera, or desktop flatbed scanner using 4-corner flattening.
+- [Convert Photos to PDF](https://123pdfworld.com/tools/photo-to-pdf): Combine JPG, PNG, and WebP photos into a clean multi-page A4 PDF with automatic perspective straightening and Flat Paper filters offline.
 
 ## Company, Support & Policies
 
-- [About VIKSHIT BHARAT TECHNOLOGIES](https://123pdfworld.com/about): Developer profile, company background, product lineup, and official contact details for VIKSHIT BHARAT TECHNOLOGIES.
-- [Support & Help Center](https://123pdfworld.com/support): Customer support, Google Drive™ integration guide, troubleshooting FAQs, and direct email support.
-- [Privacy Policy](https://123pdfworld.com/privacy): Data protection disclosure for 123PDFWORLD and JiggyBoard, covering local browser processing, Google Drive™ API Limited Use compliance, retention, and deletion.
-- [Terms & Conditions](https://123pdfworld.com/terms): Usage terms covering document ownership, local processing, electronic signatures, and governing law.
-
-## Optional
-
-- [XML Sitemap](https://123pdfworld.com/sitemap.xml): Canonical list of all public pages on 123pdfworld.com.
-- [Contact](mailto:ceo@123pdfworld.com): Operator support and privacy inquiries for VIKSHIT BHARAT TECHNOLOGIES (123pdfworld.com).
+- [About VIKSHIT BHARAT TECHNOLOGIES](https://123pdfworld.com/about)
+- [Support & Help Center](https://123pdfworld.com/support)
+- [Privacy Policy](https://123pdfworld.com/privacy)
+- [Terms & Conditions](https://123pdfworld.com/terms)
+- [XML Sitemap](https://123pdfworld.com/sitemap.xml)

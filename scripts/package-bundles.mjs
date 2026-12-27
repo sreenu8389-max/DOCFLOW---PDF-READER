@@ -36,8 +36,8 @@ def should_exclude_dist_rel(rel_posix: str) -> bool:
     # Already Vite-bundled & hashed in dist/assets/
     if rel_posix.startswith('dist/src/assets/'):
         return True
-    # Never publish private chat-uploaded PDFs (keep only referenced images like donation QR)
-    if rel_posix.startswith('dist/assets/aistudio/') and rel_posix.lower().endswith('.pdf'):
+    # Never publish private chat-uploaded docs/guides (keep only referenced images like donation QR)
+    if rel_posix.startswith('dist/assets/aistudio/') and rel_posix.lower().endswith(('.pdf', '.md', '.html')):
         return True
     return False
 

@@ -48,6 +48,21 @@ import { GoogleAdSlot } from './GoogleAdSlot';
 import { Cartoon3DIcon, type Cartoon3DIconName } from './Cartoon3DIcon';
 import { DocFlowLogo } from './DocFlowLogo';
 import { SiteRatingCompactBadge, SiteRatingWidget } from './SiteRatingWidget';
+import {
+  getUploadSizePolicy,
+  openPdfWithBrowserHandle,
+  supportsBrowserFileSystemAccess,
+  type BrowserFileSystemFileHandle,
+} from '../lib/pdfBrowserCapabilities';
+import { FEATURE_PAGES, type FeatureCategory } from '../lib/featurePages';
+
+const DIRECTORY_CATEGORIES: FeatureCategory[] = [
+  'PDF Tools & Forms',
+  'Edit, Read & Sign',
+  'Organize & Optimize',
+  'OCR & Format Conversion',
+  'Scan to PDF',
+];
 
 interface LibraryWorkspaceProps {
   documents: DocFlowDocument[];
@@ -64,7 +79,11 @@ interface LibraryWorkspaceProps {
   syncing: boolean;
   onConnectDrive: () => void;
   onSyncNow: () => void;
-  onUploadFiles: (files: FileList | File[]) => void;
+  onUploadFiles: (
+    files: FileList | File[],
+    nativePaths?: string[],
+    browserHandles?: BrowserFileSystemFileHandle[],
+  ) => void;
   onImportUrl: (url: string, title?: string) => Promise<void>;
   onCreateBlankPdf: () => Promise<void>;
   onOpenDocument: (doc: DocFlowDocument) => void;
@@ -79,6 +98,7 @@ interface LibraryWorkspaceProps {
   onOpenScanner: () => void;
   onOpenPdfToImage: () => void;
   onNavigateSection: (section: WorkspaceSection) => void;
+  onNavigateFeature?: (slug: string) => void;
   onNavigateLegal: (target: LegalPageKind) => void;
   onOpenDonate?: () => void;
   onTrySamplePdf?: (mode: 'read-aloud' | 'edit' | 'convert') => Promise<void>;
@@ -256,6 +276,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
   onOpenScanner,
   onOpenPdfToImage,
   onNavigateSection,
+  onNavigateFeature,
   onNavigateLegal,
   onOpenDonate,
   onTrySamplePdf,
@@ -602,6 +623,22 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               <Cartoon3DIcon name="upload" size="sm" animate />
               Drop or Pick PDF / Image
             </button>
+            {supportsBrowserFileSystemAccess() && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const picked = await openPdfWithBrowserHandle();
+                  if (picked && picked.files.length > 0) {
+                    onUploadFiles(picked.files, undefined, picked.handles);
+                  }
+                }}
+                title="Open a PDF from your computer so Save writes directly back to the original file without extra download copies"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-100/70 dark:text-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:hover:bg-emerald-500/20 transition-all whitespace-nowrap shrink-0"
+              >
+                <HardDrive className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                Open Direct (Save In-Place)
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenScanner}
@@ -613,7 +650,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             <button
               type="button"
               onClick={onCreateBlankPdf}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-400/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
             >
               <Cartoon3DIcon name="blank" size="sm" animate={false} />
               Blank PDF
@@ -651,6 +688,17 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               </button>
             )}
           </div>
+
+          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed">
+            <strong className="font-semibold text-slate-700 dark:text-slate-200">
+              Non-server free PDF service:
+            </strong>{' '}
+            Your files stay 100% private on your device (never uploaded to a server). Because processing runs inside browser memory, uploads are limited to{' '}
+            <strong className="font-semibold text-slate-700 dark:text-slate-200">
+              {getUploadSizePolicy().maxMb} MB per file
+            </strong>{' '}
+            with limited support for very large high-memory files.
+          </p>
 
           {/* Instant 1-Click Interactive Tryout Strip — eliminates empty-state bounce for first-time visitors */}
           {onTrySamplePdf && (
@@ -1638,6 +1686,65 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
         {/* Policy-compliant Google AdSense Unit */}
         <GoogleAdSlot placement="library" isOnline={isOnline} isOwner={isOwner} />
 
+        {/* Crawlable All-Features Directory (direct SEO links to every /tools/* feature page) */}
+        <nav
+          aria-label="All Free PDF Tools & Features"
+          className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0f172a] p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                Explore All {FEATURE_PAGES.length} Free On-Device PDF Tools
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Every tool runs 100% locally in your browser with its own direct link and zero server uploads.
+              </p>
+            </div>
+            <a
+              href="/tools"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onNavigateSection('tools');
+              }}
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              Open Full Tools Suite →
+            </a>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+            {DIRECTORY_CATEGORIES.map((category) => {
+              const items = FEATURE_PAGES.filter((f) => f.category === category);
+              if (items.length === 0) return null;
+              return (
+                <div key={category} className="space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    {category}
+                  </div>
+                  <ul className="space-y-1">
+                    {items.map((feat) => (
+                      <li key={feat.slug}>
+                        <a
+                          href={feat.path}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                            if (!onNavigateFeature) return;
+                            e.preventDefault();
+                            onNavigateFeature(feat.slug);
+                          }}
+                          className="text-xs text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400 hover:underline transition-colors"
+                        >
+                          {feat.shortLabel}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </nav>
+
         {/* Software Company Style Footer Bar */}
         <footer className="mt-auto pt-5 border-t border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-[#64748b]">
           <span>123PDFWORLD &copy; 2026 &middot; All processing stays local in your browser</span>
@@ -1651,7 +1758,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
             >
               <Laptop className="w-3.5 h-3.5 text-blue-600 dark:text-[#60a5fa]" />
-              Desktop &amp; Mobile Apps
+              Downloads
             </a>
             {onOpenDonate && (
               <button

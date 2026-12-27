@@ -89,6 +89,8 @@ export type TranslationKey =
   | 'tools.forms'
   | 'tools.compare'
   | 'tools.redact'
+  | 'tools.printReady'
+  | 'tools.batchProcess'
   | 'tools.run'
   | 'tools.processing'
   | 'tools.downloadPdf'
@@ -109,7 +111,7 @@ const EN_DICT: Record<TranslationKey, string> = {
   'header.searchPlaceholder': 'Search documents...',
   'tools.suiteTitle': 'PDF Tools Suite',
   'tools.subtitle': '100% Local & ISO Compliant',
-  'tools.filterPlaceholder': 'Filter 14 PDF tools...',
+  'tools.filterPlaceholder': 'Filter 16 PDF tools...',
   'tools.catCore': 'Core PDF',
   'tools.catConvert': 'Convert to PDF',
   'tools.catPro': 'Pro & Security',
@@ -127,6 +129,8 @@ const EN_DICT: Record<TranslationKey, string> = {
   'tools.forms': 'PDF Forms',
   'tools.compare': 'Compare PDF',
   'tools.redact': 'Permanent Redact',
+  'tools.printReady': 'Print-Ready PDF',
+  'tools.batchProcess': 'Batch PDF Processor',
   'tools.run': 'Run',
   'tools.processing': 'Processing locally...',
   'tools.downloadPdf': 'Download PDF',

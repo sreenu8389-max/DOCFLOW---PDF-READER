@@ -3,8 +3,13 @@ import type { WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from '../components/LegalPages';
 import { trackAnalyticsPageView } from '../lib/analytics';
 import { recordSiteTrafficHit } from '../lib/siteTraffic';
+import {
+  findFeaturePageByPath,
+  SITE_ORIGIN,
+  type FeaturePageDef,
+} from '../lib/featurePages';
 
-const CANONICAL_ORIGIN = 'https://123pdfworld.com';
+const CANONICAL_ORIGIN = SITE_ORIGIN;
 
 export interface RouteSeoMeta {
   path: string;
@@ -39,9 +44,9 @@ const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
   },
   tools: {
     path: '/tools',
-    title: 'All-in-One PDF Tools: Watermark, Crop, PDF/A, Forms, Compare & Office to PDF | 123PDFWORLD',
+    title: 'All-in-One PDF Tools: Forms, Watermark, Crop, PDF/A, Batch & Office to PDF | 123PDFWORLD',
     description:
-      'Add page numbers, watermarks, crop, unlock, repair, archive to ISO PDF/A-2b, convert Word, Excel, PowerPoint & HTML to PDF, fill PDF forms, compare PDFs, and permanently redact — 100% offline.',
+      'Create fillable PDF forms, add page numbers, watermarks, crop, unlock, repair, archive to PDF/A-2b, convert Office to PDF, compare, print-ready, batch process, and redact — 100% offline.',
   },
   'ai-studio': {
     path: '/convert',
@@ -89,11 +94,16 @@ export function sectionToPath(section: WorkspaceSection): string {
 }
 
 export function parseSectionRoute(pathname: string): WorkspaceSection {
+  const feature = findFeaturePageByPath(pathname);
+  if (feature) return feature.section;
+
   const normalized = pathname.replace(/\/+$/, '').toLowerCase();
   if (normalized === '/editor' || normalized === '/viewer') return 'viewer';
   if (normalized === '/scanner' || normalized === '/scan') return 'scanner';
   if (normalized === '/organize' || normalized === '/organizer') return 'organizer';
-  if (normalized === '/tools' || normalized === '/pdf-tools') return 'tools';
+  if (normalized === '/tools' || normalized === '/pdf-tools' || normalized.startsWith('/tools/')) {
+    return 'tools';
+  }
   if (normalized === '/convert' || normalized === '/ocr') return 'ai-studio';
   if (normalized === '/downloads' || normalized === '/download') return 'downloads';
   return 'library';
@@ -119,11 +129,79 @@ function upsertCanonical(href: string) {
   link.setAttribute('href', href);
 }
 
+function upsertFeatureJsonLd(feature: FeaturePageDef | null) {
+  const existing = document.getElementById('docflow-dynamic-feature-jsonld');
+  if (!feature) {
+    if (existing) existing.remove();
+    return;
+  }
+  const canonicalUrl = `${CANONICAL_ORIGIN}${feature.path}`;
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebApplication',
+        '@id': `${canonicalUrl}#app`,
+        name: `${feature.name} — 123PDFWORLD`,
+        url: canonicalUrl,
+        applicationCategory: 'BusinessApplication',
+        operatingSystem: 'All',
+        description: feature.description,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+        },
+      },
+      {
+        '@type': 'WebPage',
+        '@id': `${canonicalUrl}#webpage`,
+        url: canonicalUrl,
+        name: feature.title,
+        description: feature.description,
+        isPartOf: { '@id': `${CANONICAL_ORIGIN}/#website` },
+        breadcrumb: { '@id': `${canonicalUrl}#breadcrumb` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        '@id': `${canonicalUrl}#breadcrumb`,
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${CANONICAL_ORIGIN}/` },
+          { '@type': 'ListItem', position: 2, name: 'PDF Tools', item: `${CANONICAL_ORIGIN}/tools` },
+          { '@type': 'ListItem', position: 3, name: feature.name, item: canonicalUrl },
+        ],
+      },
+      {
+        '@type': 'FAQPage',
+        '@id': `${canonicalUrl}#faq`,
+        mainEntity: feature.faqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: faq.answer,
+          },
+        })),
+      },
+    ],
+  };
+
+  let script = existing as HTMLScriptElement | null;
+  if (!script) {
+    script = document.createElement('script');
+    script.id = 'docflow-dynamic-feature-jsonld';
+    script.type = 'application/ld+json';
+    document.head.appendChild(script);
+  }
+  script.textContent = JSON.stringify(jsonLd);
+}
+
 export function usePageSeo(
   section: WorkspaceSection,
   legalPage: LegalPageKind | null,
   readerMode = false,
   readerDocTitle?: string | null,
+  activeFeaturePage?: FeaturePageDef | null,
 ) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -131,9 +209,18 @@ export function usePageSeo(
       document.title = readerDocTitle
         ? `${readerDocTitle}.pdf — 123PDFWORLD Reader`
         : '123PDFWORLD Reader';
+      upsertFeatureJsonLd(null);
       return;
     }
-    const meta = legalPage ? LEGAL_SEO[legalPage] : SECTION_SEO[section];
+    const meta: RouteSeoMeta = legalPage
+      ? LEGAL_SEO[legalPage]
+      : activeFeaturePage
+        ? {
+            path: activeFeaturePage.path,
+            title: activeFeaturePage.title,
+            description: activeFeaturePage.description,
+          }
+        : SECTION_SEO[section];
     const canonicalUrl = `${CANONICAL_ORIGIN}${meta.path}`;
 
     document.title = meta.title;
@@ -144,7 +231,8 @@ export function usePageSeo(
     upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', meta.title);
     upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', meta.description);
     upsertCanonical(canonicalUrl);
+    upsertFeatureJsonLd(legalPage ? null : activeFeaturePage || null);
     trackAnalyticsPageView(meta.path, meta.title);
     recordSiteTrafficHit(meta.path);
-  }, [section, legalPage, readerMode, readerDocTitle]);
+  }, [section, legalPage, readerMode, readerDocTitle, activeFeaturePage]);
 }

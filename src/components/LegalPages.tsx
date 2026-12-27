@@ -157,7 +157,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                     <strong className="text-slate-900">Effective Date:</strong> December 5, 2026
                   </span>
                   <span>
-                    <strong className="text-slate-900">Last Updated:</strong> December 17, 2026
+                    <strong className="text-slate-900">Last Updated:</strong> December 26, 2026
                   </span>
                 </>
               )}
@@ -177,7 +177,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               >
                 https://123pdfworld.com
               </a>
-              ) and our Android&trade; mobile game <strong>JiggyBoard</strong> (
+              ) and our Android&trade; mobile game <strong>Asta Chamma / JiggyBoard</strong> (
               <code className="font-mono text-xs bg-white/80 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>
               ), operated by <strong>VIKSHIT BHARAT TECHNOLOGIES</strong> (123pdfworld.com), HIG 11 &amp; 12, Tanesha Nagar, Manikonda, Hyderabad - 500089, Telangana, India. Contact:{' '}
               <a
@@ -433,17 +433,35 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 </p>
               </section>
 
-              <section className="space-y-2">
-                <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, Local Storage, Google AdSense &amp; Android Game (Google AdMob)</h2>
+              <section className="space-y-2.5">
+                <h2 className="font-display text-lg font-bold text-slate-900">9. Cookies, AdSense &amp; Asta Chamma / JiggyBoard (Multiplayer, Subscriptions, AdMob &amp; Data Safety)</h2>
                 <p>
                   123PDFWORLD uses IndexedDB, PWA Cache Storage, and <code className="font-mono text-xs bg-slate-100 rounded px-1.5 py-0.5">localStorage</code> for offline functionality and sign-in preferences. To keep 123PDFWORLD free, Google AdSense displays advertisements when online using advertising cookies strictly isolated from Google Drive data.
                 </p>
                 <p>
-                  <strong>Android Game (JiggyBoard &mdash; <code className="font-mono text-xs bg-slate-100 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>) &amp; Google AdMob:</strong> JiggyBoard does not require an account or login; gameplay progress, scores, and settings are stored strictly locally on your Android device (and can be cleared anytime via Android App Info &rarr; Clear storage or uninstalling). To keep the game free, JiggyBoard integrates the <strong>Google Mobile Ads (AdMob) SDK</strong> (publisher <code className="font-mono text-xs bg-slate-100 rounded px-1">pub-6143720767085940</code>, verified at{' '}
+                  <strong>Asta Chamma / JiggyBoard (<code className="font-mono text-xs bg-slate-100 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>) &mdash; Offline Play, Optional Online Multiplayer &amp; Live Voice Chat:</strong> You can play offline without signing in; local preferences are stored on-device via Android Jetpack DataStore. If you choose optional Google Sign-In for Online Multiplayer, Leaderboards, or Friends, Firebase Authentication receives your Firebase UID, display name, and email address, and Cloud Firestore stores your online profile stats, friend list, match invites, active room state (including 60-second disconnect countdowns and 2&times;2 Fair Bot takeover), and in-match emoji reactions over HTTPS/TLS. Optional in-match live voice chat (<code className="font-mono text-xs bg-slate-100 rounded px-1">RECORD_AUDIO</code>) transmits short live audio ephemerally inside the active room, can be muted anytime, and is never permanently archived or used for ads. See our dedicated{' '}
+                  <a href="/astachamma/privacy-policy" className="text-[#2563EB] underline underline-offset-2 font-medium">
+                    Asta Chamma Privacy Policy &amp; Subscription Terms
+                  </a>
+                  .
+                </p>
+                <p>
+                  <strong>Asta Chamma Premium Subscriptions &amp; Google Play Billing:</strong> Optional auto-renewing Monthly (<code className="font-mono text-xs bg-slate-100 rounded px-1">asta_chamma_premium_monthly</code>) and Yearly (<code className="font-mono text-xs bg-slate-100 rounded px-1">asta_chamma_premium_yearly</code>) subscriptions include a 7-day free trial for eligible new subscribers and unlock ad-free play, Trident Bull Rider, interactive 3D coin packs, matching 3D themed boards, and early access to upcoming Premium modes (Hard Level / Pedda Asta Chamma). All billing, trials, renewals, and refunds are processed exclusively by <strong>Google Play Billing</strong>; we never receive or store payment card, UPI, or bank details. Subscriptions auto-renew unless cancelled at least 24 hours before the trial or current period ends in <em>Google Play Store &rarr; Payments &amp; subscriptions &rarr; Subscriptions &rarr; Asta Chamma</em>.
+                </p>
+                <p>
+                  <strong>Google AdMob (Free Tier Only) &amp; Account Deletion:</strong> Free-tier players see ads via the <strong>Google Mobile Ads (AdMob) SDK</strong> (publisher <code className="font-mono text-xs bg-slate-100 rounded px-1">pub-6143720767085940</code>, verified at{' '}
                   <a href="/app-ads.txt" className="text-[#2563EB] underline underline-offset-2">
                     123pdfworld.com/app-ads.txt
                   </a>
-                  ) to show interstitial and other ads. Google AdMob may automatically collect technical information such as your Android Advertising ID (AAID), IP address (coarse region), device/OS info, ad interaction metrics, and crash/diagnostic telemetry to deliver ads and prevent fraud.
+                  ); active Premium subscribers play ad-free. AdMob may collect Android Advertising ID (<code className="font-mono text-xs bg-slate-100 rounded px-1">AD_ID</code>), approximate IP-derived location, ad interactions, and crash/diagnostic telemetry. Request permanent online account &amp; Firestore deletion anytime via{' '}
+                  <a href="/astachamma/privacy-policy#account-deletion" className="text-[#2563EB] underline underline-offset-2">
+                    123pdfworld.com/astachamma/privacy-policy#account-deletion
+                  </a>{' '}
+                  or{' '}
+                  <a href="mailto:ceo@123pdfworld.com" className="text-[#2563EB] underline underline-offset-2">
+                    ceo@123pdfworld.com
+                  </a>
+                  .
                 </p>
                 <p>
                   You can reset or delete your Android Advertising ID or opt out of personalized ads on Android via <em>Settings &rarr; Google &rarr; Ads</em>, or on the web at{' '}
@@ -535,11 +553,19 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
                 </ul>
               </section>
 
-              <section className="space-y-1.5">
-                <h2 className="font-display text-lg font-bold text-slate-900">7. Subscriptions &amp; Pricing</h2>
+              <section id="astachamma-subscriptions" className="space-y-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">7. Subscriptions, 7-Day Free Trial, Auto-Renewal &amp; Cancellation</h2>
                 <p>
-                  123PDFWORLD is currently available free of charge without paid subscriptions or recurring billing. If optional paid features are introduced in the future, applicable terms will be disclosed clearly prior to purchase.
+                  <strong>123PDFWORLD PDF Suite:</strong> All core 123PDFWORLD web PDF tools and standalone offline PDF readers are available free of charge without paid subscriptions or recurring billing.
                 </p>
+                <p>
+                  <strong>Asta Chamma / JiggyBoard Premium (Google Play Billing):</strong> Our Android game (<code className="font-mono text-xs bg-slate-100 rounded px-1">com.aistudio.jiggyboard.svsiwn</code>) offers optional auto-renewing Monthly (<code className="font-mono text-xs bg-slate-100 rounded px-1">asta_chamma_premium_monthly</code>) and Yearly (<code className="font-mono text-xs bg-slate-100 rounded px-1">asta_chamma_premium_yearly</code>) subscriptions via Google Play Billing. Active subscriptions unlock ad-free play, Trident Bull Rider, interactive 3D coin packs (Shiva Linga Warrior, Super Guardians Pack, Turbo Mecha Cars), matching 3D themed boards (Mahishmati Temple 3D, Command Deck 3D, Cyber Speedway 3D), and early access to upcoming Premium modes such as Hard Level (Pedda Asta Chamma).
+                </p>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li><strong>7-Day Free Trial &amp; Auto-Renewal:</strong> Eligible new subscribers receive a 7-day free trial. Unless cancelled at least 24 hours before the trial or current billing period ends, the subscription automatically converts/renews and Google Play charges your selected payment method at the price shown at checkout.</li>
+                  <li><strong>Cancel Anytime in Google Play:</strong> Manage or cancel anytime via <em>Google Play Store &rarr; Profile &rarr; Payments &amp; subscriptions &rarr; Subscriptions &rarr; Asta Chamma</em> (or <a href="https://play.google.com/store/account/subscriptions?package=com.aistudio.jiggyboard.svsiwn" target="_blank" rel="noopener noreferrer" className="text-[#2563EB] underline underline-offset-2">Google Play Subscriptions</a>). Uninstalling the app does not cancel a subscription.</li>
+                  <li><strong>Access, Restore Purchases, Fair Play &amp; Refunds:</strong> Access continues until the end of the paid period, after which the app reverts to the ad-supported free tier. Use <em>Restore Purchases</em> inside the app on reinstall or a new device signed into the same Google Account. Refunds are handled exclusively under Google Play&rsquo;s refund policy. Asta Chamma is strictly for entertainment and offers no real-money gambling or cash prizes. Full terms: <a href="/astachamma/privacy-policy#subscription-terms" className="text-[#2563EB] underline underline-offset-2">123pdfworld.com/astachamma/privacy-policy</a>.</li>
+                </ul>
               </section>
 
               <section className="space-y-1.5">

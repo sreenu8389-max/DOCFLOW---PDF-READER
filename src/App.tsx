@@ -44,6 +44,11 @@ import {
 import { resetGoogleAiScannerCache } from './lib/userAiScanner';
 import { hasValidPdfHeader } from './lib/pdfSecurity';
 import {
+  registerBrowserFileHandle,
+  validateUploadFileSize,
+  type BrowserFileSystemFileHandle,
+} from './lib/pdfBrowserCapabilities';
+import {
   idbDeleteDocument,
   idbDeleteFolder,
   idbGetAllDocuments,
@@ -89,6 +94,12 @@ import { Cartoon3DIcon, type Cartoon3DIconName } from './components/Cartoon3DIco
 import { StandaloneReaderHome } from './components/StandaloneReaderHome';
 import { MobileReaderAppMenu } from './components/MobileReaderAppMenu';
 import { parseSectionRoute, sectionToPath, usePageSeo } from './hooks/usePageSeo';
+import {
+  FEATURE_PAGES_BY_SLUG,
+  FEATURE_PAGE_BY_TOOL_ID,
+  findFeaturePageByPath,
+  type FeatureToolId,
+} from './lib/featurePages';
 import { getDocFlowNative, type NativePdfFilePayload } from './types/docflowNative';
 import { ThemeSelector } from './components/ThemeSelector';
 import { LanguageSelector } from './components/LanguageSelector';
@@ -236,6 +247,15 @@ function DocFlowShell() {
     if (typeof window === 'undefined') return 'library';
     return parseSectionRoute(window.location.pathname);
   });
+  const [activeFeatureSlug, setActiveFeatureSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return findFeaturePageByPath(window.location.pathname)?.slug || null;
+  });
+  const [activeToolId, setActiveToolId] = useState<FeatureToolId | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    return findFeaturePageByPath(window.location.pathname)?.toolId;
+  });
+  const activeFeaturePage = activeFeatureSlug ? FEATURE_PAGES_BY_SLUG[activeFeatureSlug] || null : null;
   // Keep visited tool tabs mounted so OCR, conversions, compression & scans continue running in background when switching tabs
   const [visitedSections, setVisitedSections] = useState<Record<WorkspaceSection, boolean>>(() => {
     const initial: WorkspaceSection =
@@ -331,7 +351,7 @@ function DocFlowShell() {
 
   const { t, lang: uiLang } = useI18n();
 
-  usePageSeo(section, legalPage, readerMode, activeDoc?.title || null);
+  usePageSeo(section, legalPage, readerMode, activeDoc?.title || null, activeFeaturePage);
 
   useEffect(() => {
     if (uiLang === 'en') return;
@@ -344,12 +364,43 @@ function DocFlowShell() {
   const navigateSection = useCallback((nextSection: WorkspaceSection) => {
     setLegalPage(null);
     setReaderMode(false);
+    setActiveFeatureSlug(null);
     setSection(nextSection);
     setVisitedSections((prev) => (prev[nextSection] ? prev : { ...prev, [nextSection]: true }));
     if (typeof window !== 'undefined') {
       const nextPath = sectionToPath(nextSection);
       if (window.location.pathname !== nextPath || window.location.search) {
         window.history.pushState({}, '', nextPath);
+      }
+    }
+  }, []);
+
+  const navigateFeature = useCallback((slug: string) => {
+    const feat = FEATURE_PAGES_BY_SLUG[slug.toLowerCase()];
+    if (!feat) return;
+    setLegalPage(null);
+    setReaderMode(false);
+    setActiveFeatureSlug(feat.slug);
+    if (feat.toolId) {
+      setActiveToolId(feat.toolId);
+    }
+    setSection(feat.section);
+    setVisitedSections((prev) => (prev[feat.section] ? prev : { ...prev, [feat.section]: true }));
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname !== feat.path || window.location.search) {
+        window.history.pushState({}, '', feat.path);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const handleSelectedToolChange = useCallback((toolId: FeatureToolId) => {
+    setActiveToolId(toolId);
+    const feat = FEATURE_PAGE_BY_TOOL_ID[toolId];
+    if (feat) {
+      setActiveFeatureSlug(feat.slug);
+      if (typeof window !== 'undefined' && window.location.pathname !== feat.path) {
+        window.history.pushState({}, '', feat.path);
       }
     }
   }, []);
@@ -523,6 +574,11 @@ function DocFlowShell() {
       setLegalPage(nextLegal);
       setReaderMode(isReaderUrl(window.location));
       if (!nextLegal) {
+        const feat = findFeaturePageByPath(window.location.pathname);
+        setActiveFeatureSlug(feat?.slug || null);
+        if (feat?.toolId) {
+          setActiveToolId(feat.toolId);
+        }
         setSection(parseSectionRoute(window.location.pathname));
       }
     };
@@ -876,7 +932,11 @@ function DocFlowShell() {
     [user, isOnline, refreshLocalLibrary, showToast, handleDriveError],
   );
 
-  const handleUploadFiles = async (fileList: FileList | File[], nativePaths?: string[]) => {
+  const handleUploadFiles = async (
+    fileList: FileList | File[],
+    nativePaths?: string[],
+    browserHandles?: BrowserFileSystemFileHandle[],
+  ) => {
     const files = Array.from(fileList);
     const isPdfFile = (f: File) =>
       f.type === 'application/pdf' ||
@@ -896,12 +956,22 @@ function DocFlowShell() {
 
     if (pdfFiles.length > 0) {
       let openedCount = 0;
+      let largeWarningShown = false;
       for (let i = 0; i < pdfFiles.length; i++) {
         const f = pdfFiles[i];
         try {
           if (f.size === 0) {
             showToast(`"${f.name}" is empty (0 bytes) and cannot be opened.`);
             continue;
+          }
+          const sizeCheck = validateUploadFileSize(f);
+          if (!sizeCheck.ok) {
+            showToast(sizeCheck.error || `"${f.name}" exceeds the ${sizeCheck.maxMb} MB browser file size limit.`);
+            continue;
+          }
+          if (sizeCheck.warning && !largeWarningShown) {
+            largeWarningShown = true;
+            showToast(sizeCheck.warning);
           }
           const buf = await f.arrayBuffer();
           const bytes = new Uint8Array(buf);
@@ -913,6 +983,10 @@ function DocFlowShell() {
           const diskPath = nativePaths?.[i];
           if (diskPath) {
             setNativeFilePaths((prev) => ({ ...prev, [created.id]: diskPath }));
+          }
+          const fsHandle = browserHandles?.[i];
+          if (fsHandle) {
+            registerBrowserFileHandle(created.id, fsHandle);
           }
           setActiveDoc(created);
           setActiveBytes(bytes);
@@ -931,7 +1005,9 @@ function DocFlowShell() {
         if (!readerModeRef.current) {
           navigateSection('viewer');
         }
-        showToast(`Opened ${openedCount} PDF${openedCount > 1 ? 's' : ''} in View & Edit mode`);
+        if (!largeWarningShown) {
+          showToast(`Opened ${openedCount} PDF${openedCount > 1 ? 's' : ''} in View & Edit mode`);
+        }
       }
     }
 
@@ -3035,8 +3111,8 @@ function DocFlowShell() {
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
-                  title="Desktop & Mobile Offline Apps"
-                  aria-label="Desktop & Mobile Offline Apps"
+                  title="Downloads"
+                  aria-label="Downloads"
                   className={`w-12 h-12 rounded-2xl border flex items-center justify-center transition-all ${
                     section === 'downloads'
                       ? 'bg-blue-600/15 border-blue-500 ring-2 ring-blue-500/25'
@@ -3049,7 +3125,7 @@ function DocFlowShell() {
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
-                  title="Get Windows, Linux & Android Offline Reader Apps"
+                  title="Downloads — Offline PDF Readers & Asta Chamma on Google Play"
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap ${
                     section === 'downloads'
                       ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
@@ -3057,7 +3133,7 @@ function DocFlowShell() {
                   }`}
                 >
                   <Cartoon3DIcon name="apps" size="sm" animate={false} />
-                  <span>Desktop &amp; Mobile Apps</span>
+                  <span>Downloads</span>
                 </button>
               )}
               {!isAirGapDesktop && (
@@ -3278,6 +3354,7 @@ function DocFlowShell() {
               onUploadFiles={handleUploadFiles}
               onImportUrl={handleImportUrl}
               onCreateBlankPdf={handleCreateBlankPdf}
+              onNavigateFeature={navigateFeature}
               onOpenDocument={(docItem) => loadDocumentAndOpen(docItem, 'viewer')}
               onOpenInTool={(docItem, target) => loadDocumentAndOpen(docItem, target)}
               onToggleStar={handleToggleStar}
@@ -3376,6 +3453,8 @@ function DocFlowShell() {
                   documents={documents}
                   activeDoc={activeDoc}
                   activeBytes={activeBytes}
+                  initialToolId={activeToolId}
+                  onSelectedToolChange={handleSelectedToolChange}
                   onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'tools')}
                   onFormsFocusModeChange={setFormsFocusMode}
                   onSaveNewPdf={async (bytes, title, sourceType) => {

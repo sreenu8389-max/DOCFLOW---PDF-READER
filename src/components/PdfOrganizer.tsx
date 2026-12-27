@@ -98,6 +98,8 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
 
   // Compress state (unsaved preview before user saves)
   const [preset, setPreset] = useState<CompressionPreset>('recommended');
+  const [compressProgress, setCompressProgress] = useState<{ done: number; total: number } | null>(null);
+  const compressAbortRef = useRef<AbortController | null>(null);
   const [compressedResult, setCompressedResult] = useState<{
     bytes: Uint8Array;
     beforeSize: number;
@@ -574,8 +576,11 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
 
   const handleCompress = async () => {
     if (!activeBytes) return;
+    const controller = new AbortController();
+    compressAbortRef.current = controller;
     setWorking(true);
     setErrorMsg('');
+    setCompressProgress({ done: 0, total: Math.max(1, tiles.length || 1) });
     setStatusMsg(`Compressing (${preset} preset)...`);
     const docName = activeDoc?.title || 'Document';
     const taskId = startBackgroundTask({
@@ -584,7 +589,17 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       section: 'organizer',
     });
     try {
-      const out = await compressPdf(activeBytes, preset);
+      const out = await compressPdf(activeBytes, preset, '', {
+        signal: controller.signal,
+        onProgress: (done, total) => {
+          setCompressProgress({ done, total });
+          setStatusMsg(`Compressing page ${done} of ${total} (${preset} preset)...`);
+          updateBackgroundTask(taskId, {
+            detail: `Compressing page ${done} of ${total}...`,
+            progress: Math.round((done / Math.max(1, total)) * 95),
+          });
+        },
+      });
       setSavedCompressedPdf(null);
       setCompressedResult({
         bytes: out,
@@ -614,6 +629,8 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
       setStatusMsg('');
       failBackgroundTask(taskId, msg);
     } finally {
+      compressAbortRef.current = null;
+      setCompressProgress(null);
       setWorking(false);
     }
   };
@@ -1157,15 +1174,29 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={handleCompress}
-                disabled={working || !activeBytes}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                Compress PDF
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCompress}
+                  disabled={working || !activeBytes}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg whitespace-nowrap"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  {compressProgress
+                    ? `Compressing ${compressProgress.done}/${compressProgress.total}...`
+                    : 'Compress PDF'}
+                </button>
+                {compressProgress && (
+                  <button
+                    type="button"
+                    onClick={() => compressAbortRef.current?.abort()}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg whitespace-nowrap"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Cancel
+                  </button>
+                )}
+              </div>
 
               {compressedResult && (
                 <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">

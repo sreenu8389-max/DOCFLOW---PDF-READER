@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.jiggyboard.svsiwn",
+      "sha256_cert_fingerprints": [
+        "31:2C:3C:CD:3A:15:1D:3C:01:76:5C:DB:AD:FE:5F:DA:B7:09:9E:42:03:BC:02:85:AB:CD:4D:47:86:72:C8:69"
+      ]
+    }
+  }
+]
