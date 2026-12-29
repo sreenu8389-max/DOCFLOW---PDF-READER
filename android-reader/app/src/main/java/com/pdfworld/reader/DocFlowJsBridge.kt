@@ -144,6 +144,21 @@ class DocFlowJsBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun listTtsLanguages(): String {
+        return activity.getAvailableTtsLangsJson()
+    }
+
+    @JavascriptInterface
+    fun openTtsSettings(): Boolean {
+        return activity.openAndroidTtsSettings()
+    }
+
+    @JavascriptInterface
+    fun setKeepScreenOn(enabled: Boolean) {
+        activity.setKeepScreenOnFlag(enabled)
+    }
+
+    @JavascriptInterface
     fun listAndroidCertificates(callbackId: String) {
         // Non-blocking: Android users can import .p12/.pfx directly in-app 100% offline.
         val payload = JSONObject()

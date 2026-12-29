@@ -241,16 +241,16 @@ export function hasUnrepairableIndicConjunctLoss(text: string): boolean {
   }
 
   // Statistical virama/conjunct starvation check:
-  // Real Telugu/Kannada/Malayalam prose has 6%-14% virama-to-consonant ratio;
-  // when a PDF's /ToUnicode CMap silently omits subscript GIDs (ottu/vattu), virama density collapses below ~3.2%.
+  // Only trigger on substantial prose blocks where a PDF's /ToUnicode CMap clearly omitted
+  // subscript GIDs (ottu/vattu), avoiding false positives on clean Unicode notices, lists, or poetry.
   const southScripts: Array<{ consRe: RegExp; viramaRe: RegExp; minCons: number; minRatio: number }> = [
-    { consRe: /[\u0C15-\u0C39\u0C58-\u0C5A]/g, viramaRe: /\u0C4D/g, minCons: 35, minRatio: 0.032 }, // Telugu
-    { consRe: /[\u0C95-\u0CB9\u0CDE]/g, viramaRe: /\u0CCD/g, minCons: 35, minRatio: 0.032 }, // Kannada
-    { consRe: /[\u0D15-\u0D39]/g, viramaRe: /\u0D4D/g, minCons: 35, minRatio: 0.032 }, // Malayalam
-    { consRe: /[\u0915-\u0939\u0958-\u095F]/g, viramaRe: /\u094D/g, minCons: 45, minRatio: 0.022 }, // Devanagari
-    { consRe: /[\u0995-\u09B9\u09DC-\u09DF]/g, viramaRe: /\u09CD/g, minCons: 45, minRatio: 0.022 }, // Bengali
-    { consRe: /[\u0A95-\u0AB9]/g, viramaRe: /\u0ACD/g, minCons: 45, minRatio: 0.022 }, // Gujarati
-    { consRe: /[\u0B15-\u0B39\u0B5C-\u0B5F]/g, viramaRe: /\u0B4D/g, minCons: 45, minRatio: 0.022 }, // Odia
+    { consRe: /[\u0C15-\u0C39\u0C58-\u0C5A]/g, viramaRe: /\u0C4D/g, minCons: 75, minRatio: 0.015 }, // Telugu
+    { consRe: /[\u0C95-\u0CB9\u0CDE]/g, viramaRe: /\u0CCD/g, minCons: 75, minRatio: 0.015 }, // Kannada
+    { consRe: /[\u0D15-\u0D39]/g, viramaRe: /\u0D4D/g, minCons: 75, minRatio: 0.015 }, // Malayalam
+    { consRe: /[\u0915-\u0939\u0958-\u095F]/g, viramaRe: /\u094D/g, minCons: 90, minRatio: 0.012 }, // Devanagari
+    { consRe: /[\u0995-\u09B9\u09DC-\u09DF]/g, viramaRe: /\u09CD/g, minCons: 90, minRatio: 0.012 }, // Bengali
+    { consRe: /[\u0A95-\u0AB9]/g, viramaRe: /\u0ACD/g, minCons: 90, minRatio: 0.012 }, // Gujarati
+    { consRe: /[\u0B15-\u0B39\u0B5C-\u0B5F]/g, viramaRe: /\u0B4D/g, minCons: 90, minRatio: 0.012 }, // Odia
   ];
   for (const s of southScripts) {
     const consCount = (repaired.match(s.consRe) || []).length;

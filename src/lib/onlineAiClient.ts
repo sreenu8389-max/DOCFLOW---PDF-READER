@@ -23,6 +23,11 @@ function isOfflineOrNativeReader(): boolean {
   if (typeof window === 'undefined') return true;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
   if (window.location.protocol === 'file:') return true;
+  if (window.location.hostname === 'appassets.androidplatform.net') return true;
+  const nativeBridge = (window as unknown as {
+    docflowNative?: { isNativeDesktop?: boolean };
+  }).docflowNative;
+  if (nativeBridge?.isNativeDesktop) return true;
   return false;
 }
 

@@ -149,6 +149,11 @@
         background: #2563eb;
         color: #ffffff;
       }
+      .btn-web {
+        background: rgba(30, 41, 59, 0.9);
+        color: #fde68a;
+        border: 1px solid rgba(251, 191, 36, 0.45);
+      }
       .status {
         margin-top: 14px;
         font-size: 12px;
@@ -186,6 +191,7 @@
 
       <div class="actions">
         <a id="openAppBtn" class="btn btn-primary" href="#">Open in Asta Chamma App</a>
+        <a id="playWebBtn" class="btn btn-web" href="/astachamma/">Play Directly on Web</a>
         <a
           id="playStoreBtn"
           class="btn btn-play"
@@ -231,6 +237,7 @@
           ';end';
 
         var openAppBtn = document.getElementById('openAppBtn');
+        var playWebBtn = document.getElementById('playWebBtn');
         var playStoreBtn = document.getElementById('playStoreBtn');
         var codeBox = document.getElementById('codeBox');
         var codeValue = document.getElementById('codeValue');
@@ -238,6 +245,7 @@
         var statusText = document.getElementById('statusText');
         var subtitle = document.getElementById('subtitle');
 
+        playWebBtn.setAttribute('href', '/astachamma/' + querySuffix);
         playStoreBtn.setAttribute('href', playWithReferrer);
 
         if (code) {

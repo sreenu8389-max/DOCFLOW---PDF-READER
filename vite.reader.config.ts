@@ -148,6 +148,7 @@ export default defineConfig(() => {
             'robots.txt',
             'sitemap.xml',
             'assets/aistudio',
+            'astachamma',
             'demo',
             'appx',
           ]) {

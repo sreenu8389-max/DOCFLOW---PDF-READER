@@ -800,6 +800,10 @@ interface ESpeakNgInstance {
 type ESpeakNgFactory = (opts: {
   arguments: string[];
   wasmBinary?: ArrayBuffer | Uint8Array;
+  instantiateWasm?: (
+    imports: WebAssembly.Imports,
+    successCallback: (instance: WebAssembly.Instance, module?: WebAssembly.Module) => void,
+  ) => Record<string, unknown>;
   locateFile?: (file: string) => string;
   print?: (msg: string) => void;
   printErr?: (msg: string) => void;
@@ -807,6 +811,7 @@ type ESpeakNgFactory = (opts: {
 
 let cachedEspeakFactoryPromise: Promise<ESpeakNgFactory> | null = null;
 let cachedEspeakWasmBytesPromise: Promise<Uint8Array> | null = null;
+let cachedEspeakWasmModulePromise: Promise<WebAssembly.Module | null> | null = null;
 
 function getTtsAssetUrl(file: string): string {
   const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
@@ -823,6 +828,7 @@ function getTtsAssetUrl(file: string): string {
 async function loadOfflineEspeakEngine(): Promise<{
   factory: ESpeakNgFactory;
   wasmBytes: Uint8Array;
+  wasmModule: WebAssembly.Module | null;
 }> {
   if (!cachedEspeakFactoryPromise) {
     const jsUrl = getTtsAssetUrl('espeak-ng.js');
@@ -855,7 +861,25 @@ async function loadOfflineEspeakEngine(): Promise<{
     cachedEspeakFactoryPromise,
     cachedEspeakWasmBytesPromise,
   ]);
-  return { factory, wasmBytes };
+
+  // Compile the 18 MB WASM module ONCE and reuse it across every sentence chunk.
+  // Eliminates 5-12s per-sentence recompile stalls and OOM crashes on Android WebView!
+  if (!cachedEspeakWasmModulePromise) {
+    cachedEspeakWasmModulePromise = (async () => {
+      try {
+        if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.compile === 'function') {
+          const copy = new Uint8Array(wasmBytes.byteLength);
+          copy.set(wasmBytes);
+          return await WebAssembly.compile(copy.buffer);
+        }
+      } catch {
+        // Fall back to passing wasmBinary directly
+      }
+      return null;
+    })();
+  }
+  const wasmModule = await cachedEspeakWasmModulePromise;
+  return { factory, wasmBytes, wasmModule };
 }
 
 async function synthesizeOfflineWav(
@@ -864,18 +888,36 @@ async function synthesizeOfflineWav(
   opts?: { speedWpm?: number; pitch?: number },
 ): Promise<Blob> {
   const synthWork = (async () => {
-    const { factory, wasmBytes } = await loadOfflineEspeakEngine();
+    const { factory, wasmBytes, wasmModule } = await loadOfflineEspeakEngine();
     const espeakVoice = getEspeakVoiceCode(langBcp47);
     const wpm = Math.max(95, Math.min(220, Math.round(opts?.speedWpm ?? 150)));
     const pitch = Math.max(20, Math.min(88, Math.round(opts?.pitch ?? 50)));
     const speechReadyText = prepareIndicTextForSpeech(text);
-    const inst = await factory({
-      wasmBinary: wasmBytes.slice(),
-      locateFile: (file) => getTtsAssetUrl(file),
+
+    const baseOpts = {
+      locateFile: (file: string) => getTtsAssetUrl(file),
       print: () => {},
       printErr: () => {},
       arguments: ['-v', espeakVoice, '-s', String(wpm), '-p', String(pitch), '-w', 'out.wav', speechReadyText],
-    });
+    };
+
+    const inst = wasmModule
+      ? await factory({
+          ...baseOpts,
+          instantiateWasm: (imports, successCallback) => {
+            WebAssembly.instantiate(wasmModule, imports)
+              .then((instance) => successCallback(instance, wasmModule))
+              .catch(() => {
+                // Emscripten will reject the factory promise if instantiation fails
+              });
+            return {};
+          },
+        })
+      : await factory({
+          ...baseOpts,
+          wasmBinary: wasmBytes.slice(),
+        });
+
     const wavBytes = inst.FS.readFile('out.wav');
     if (!wavBytes || wavBytes.byteLength < 64) {
       throw new Error('Offline synthesizer produced empty audio.');
@@ -889,7 +931,7 @@ async function synthesizeOfflineWav(
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
       reject(new Error('Offline speech synthesis timed out.'));
-    }, 12_000);
+    }, 25_000);
   });
 
   try {
@@ -1156,7 +1198,7 @@ export class DocFlowSpeechController {
   private activeAudioBaseRate = 1.0;
   private noReferrerFrame: HTMLIFrameElement | null = null;
   private unavailableNativeLangs = new Set<string>();
-  private cloudTtsFailed = false;
+  private failedCloudLangs = new Set<string>();
   private geminiTtsFailed = false;
   private geminiPrefetchCache = new Map<string, Promise<Blob | null>>();
 
@@ -1328,7 +1370,8 @@ export class DocFlowSpeechController {
     this.voicePersona = options.voicePersona || 'Kore';
     this.singStyle = options.singStyle || 'classical';
     this.bookAmbience = options.bookAmbience || 'off';
-    this.cloudTtsFailed = false;
+    this.failedCloudLangs.clear();
+    this.unavailableNativeLangs.clear();
     const isStandaloneAndroidAssets =
       getDocFlowNative()?.platform === 'android' &&
       typeof window !== 'undefined' &&
@@ -1460,6 +1503,7 @@ export class DocFlowSpeechController {
   public pause(): void {
     if (this.status !== 'speaking') return;
     this.status = 'paused';
+    getDocFlowNative()?.setKeepScreenOn?.(false);
     this.studio.setPaused(true);
     if (this.cadenceTimer !== null) {
       clearTimeout(this.cadenceTimer);
@@ -1483,6 +1527,7 @@ export class DocFlowSpeechController {
     if (this.status !== 'paused' || this.chunks.length === 0) return;
     this.studio.unlock();
     this.status = 'speaking';
+    getDocFlowNative()?.setKeepScreenOn?.(true);
     this.syncStudioAccompaniment();
     if (this.activeAudio && this.activeAudio.paused && !this.activeAudio.ended) {
       this.applyAudioRate(this.activeAudio, this.activeAudioBaseRate);
@@ -1506,6 +1551,7 @@ export class DocFlowSpeechController {
   public stop(): void {
     this.sessionId += 1;
     this.status = 'idle';
+    getDocFlowNative()?.setKeepScreenOn?.(false);
     this.chunks = [];
     this.chunkItems = [];
     this.chunkIndex = 0;
@@ -1768,25 +1814,39 @@ export class DocFlowSpeechController {
   }
 
   /**
-   * Tier 2: Plays online Google Neural TTS audio cleanly across browsers for any Indian or World language.
+   * Tier 2: Plays online Google Neural TTS audio cleanly across browsers & Android WebView
+   * for any Indian or World language.
    */
   private async tryCloudNeuralAudio(chunk: string, targetLang: string, sid: number): Promise<boolean> {
-    if (this.cloudTtsFailed) return false;
     const cloudCode = getCloudTtsLangCode(targetLang);
+    if (this.failedCloudLangs.has(cloudCode)) return false;
     const q = encodeURIComponent(prepareIndicTextForSpeech(chunk));
     const endpoints = [
       `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(cloudCode)}&q=${q}`,
       `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(cloudCode)}&q=${q}`,
     ];
+    const isAndroid = getDocFlowNative()?.platform === 'android';
 
     for (const url of endpoints) {
       if (sid !== this.sessionId || this.status !== 'speaking') return false;
-      const ok = await this.playAudioElement(url, sid, { useNoReferrerFrame: true, baseRate: 1.0 });
+      // On Android WebView, hidden srcdoc iframes sometimes block audio playback; try direct <audio> first
+      const ok = await this.playAudioElement(url, sid, {
+        useNoReferrerFrame: !isAndroid,
+        baseRate: 1.0,
+      });
       if (ok) return true;
       if (sid !== this.sessionId || this.status !== 'speaking') return false;
+      if (isAndroid) {
+        const frameOk = await this.playAudioElement(url, sid, {
+          useNoReferrerFrame: true,
+          baseRate: 1.0,
+        });
+        if (frameOk) return true;
+        if (sid !== this.sessionId || this.status !== 'speaking') return false;
+      }
     }
 
-    this.cloudTtsFailed = true;
+    this.failedCloudLangs.add(cloudCode);
     return false;
   }
 
@@ -1846,6 +1906,7 @@ export class DocFlowSpeechController {
     this.chunkIndex += 1;
     if (this.chunkIndex >= this.chunks.length) {
       this.status = 'idle';
+      getDocFlowNative()?.setKeepScreenOn?.(false);
       this.studio.stopAccompaniment();
       this.emit('', '', '');
       this.onComplete?.();
@@ -1876,11 +1937,13 @@ export class DocFlowSpeechController {
     if (sid !== this.sessionId || this.status !== 'speaking') return;
     if (this.chunkIndex >= this.chunks.length) {
       this.status = 'idle';
+      getDocFlowNative()?.setKeepScreenOn?.(false);
       this.studio.stopAccompaniment();
       this.emit('', '', '');
       this.onComplete?.();
       return;
     }
+    getDocFlowNative()?.setKeepScreenOn?.(true);
 
     this.activeWordIndex = 0;
     const chunk = prepareIndicTextForSpeech(this.chunks[this.chunkIndex]);
@@ -1900,7 +1963,7 @@ export class DocFlowSpeechController {
     const shortLang = targetLang.toLowerCase().split(/[-_]/)[0];
 
     // Tier 0: Online Gemini AI Voice (when online, AI Voice enabled, and user didn't lock a specific local browser voice)
-    if (!isOffline && this.useOnlineAiVoice && !this.preferredVoiceURI && !this.geminiTtsFailed) {
+    if (!isOffline && !isNativeAndroid && this.useOnlineAiVoice && !this.preferredVoiceURI && !this.geminiTtsFailed) {
       const aiOk = await this.tryOnlineGeminiAiSpeech(chunk, targetLang, sid);
       if (sid !== this.sessionId || this.status !== 'speaking') return;
       if (aiOk) {
@@ -1909,8 +1972,8 @@ export class DocFlowSpeechController {
       }
     }
 
-    // Tier 1 (Android Priority): Native Android TextToSpeech runs BEFORE hidden-iframe cloud audio
-    // so Read, Audiobook, and Sing never stall on cross-origin WebView audio buffering.
+    // Tier 1 (Android Priority): Native Android TextToSpeech (Google Speech Services preferred) runs BEFORE
+    // cloud audio so Indian & World languages use fast, crisp native/Google voices immediately.
     if (isNativeAndroid && native?.speakText && !this.unavailableNativeLangs.has(shortLang)) {
       const nativeOutcome = await this.speakViaNativeBridge(chunk, targetLang, langName, sid);
       if (nativeOutcome === 'cancelled') return;
@@ -1940,8 +2003,9 @@ export class DocFlowSpeechController {
       }
     }
 
-    // Tier 2: Online Neural Cloud Audio TTS (works online across browsers for all Indian & World languages)
-    if (!isOffline && !this.cloudTtsFailed) {
+    // Tier 2: Online Neural Cloud Audio TTS (works online across browsers & Android for all Indian & World languages)
+    const cloudCode = getCloudTtsLangCode(targetLang);
+    if (!isOffline && !this.failedCloudLangs.has(cloudCode)) {
       this.emit(targetLang, `${langName} Neural Voice (Online)`, '');
       const ok = await this.tryCloudNeuralAudio(chunk, targetLang, sid);
       if (sid !== this.sessionId || this.status !== 'speaking') return;

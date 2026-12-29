@@ -45,6 +45,12 @@
         ]
       },
       {
+        "source": "/astachamma/assets/**",
+        "headers": [
+          { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        ]
+      },
+      {
         "source": "/og-card.jpg",
         "headers": [
           { "key": "Cache-Control", "value": "public, max-age=86400" }
@@ -170,6 +176,14 @@
       {
         "source": "/founders",
         "destination": "/about.html"
+      },
+      {
+        "source": "/astachamma",
+        "destination": "/astachamma/index.html"
+      },
+      {
+        "source": "/astachamma/",
+        "destination": "/astachamma/index.html"
       },
       {
         "source": "/astachamma/join",

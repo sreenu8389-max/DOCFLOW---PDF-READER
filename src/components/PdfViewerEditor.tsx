@@ -123,6 +123,11 @@ import {
   type SelectableTextSpan,
 } from '../lib/pdfEngine';
 import { MobileReaderAppMenu } from './MobileReaderAppMenu';
+import {
+  MobileReaderBottomDock,
+  MobileReaderTopBar,
+  type MobileSheetId,
+} from './MobileReaderDock';
 import { PdfFlipBookView } from './PdfFlipBookView';
 import {
   PdfAcroFormOverlay,
@@ -3840,7 +3845,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const pageIndicSuspectCacheRef = useRef<Record<number, boolean>>({});
 
   // Multi-language Read Aloud, Audible-style Audiobook & Sing Aloud (Website + All Offline Readers)
-  const [showReadAloudBar, setShowReadAloudBar] = useState(() => isMobileReader);
+  const [showReadAloudBar, setShowReadAloudBar] = useState(false);
+  const [mobileActiveSheet, setMobileActiveSheet] = useState<MobileSheetId>(null);
+  const [mobileOcrBusy, setMobileOcrBusy] = useState(false);
+  const [mobileOcrText, setMobileOcrText] = useState('');
+  const [mobileOcrError, setMobileOcrError] = useState('');
   const [speechRate, setSpeechRate] = useState<number>(() => getSavedSpeechRate());
   const [speechLang, setSpeechLang] = useState<SpeechLangCode>(() => getSavedSpeechLang());
   const [useOnlineAiVoice, setUseOnlineAiVoice] = useState<boolean>(() => getSavedAiVoiceEnabled());
@@ -3885,14 +3894,21 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     };
   }, [isReadingAloud, onReadingAloudChange]);
 
-  // Keep mobile reader clean: collapse all menus & thumbnails by default and show Read Aloud options
+  // Keep mobile reader clean: collapse desktop menus, thumbnails, and bottom sheets when opening a PDF
   useEffect(() => {
     if (isMobileReader) {
       setShowThumbs(false);
       setMobileMenusOpen(false);
-      setShowReadAloudBar(true);
+      setMobileActiveSheet(null);
+      setShowReadAloudBar(false);
     }
   }, [isMobileReader, docItem?.id]);
+
+  // Clear mobile OCR preview state when switching pages or documents
+  useEffect(() => {
+    setMobileOcrText('');
+    setMobileOcrError('');
+  }, [currentPage, docItem?.id]);
 
   // Collapse top viewer & tool bars automatically while reading aloud (all platforms) or on mobile reader
   const collapseTopMenus = (isMobileReader || isReadingAloud) && !mobileMenusOpen;
@@ -5178,37 +5194,38 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     speechRateRef.current = speechRate;
   }, [speechRate]);
 
+  // Unlock all Indian languages offline + all World languages whenever the reader is online
   const visibleSpeechLangs = useMemo(
-    () => getVisibleSpeechLanguages({ isOnline, offlineReaderOnly: isReader }),
+    () => getVisibleSpeechLanguages({ isOnline, offlineReaderOnly: isReader && !isOnline }),
     [isOnline, isReader],
   );
   const visibleOcrLangs = useMemo(
-    () => getVisibleOcrLanguages({ isOnline, offlineReaderOnly: isReader }),
+    () => getVisibleOcrLanguages({ isOnline, offlineReaderOnly: isReader && !isOnline }),
     [isOnline, isReader],
   );
 
-  // If offline or in Offline Reader mode, keep language selectors on an offline-ready Indian language
+  // Only fall back to offline-ready Indian languages when actually offline
   useEffect(() => {
     const speechOpt = getSpeechLangOption(speechLang);
-    if ((!isOnline || isReader) && !speechOpt.offlineSupported) {
+    if (!isOnline && !speechOpt.offlineSupported) {
       setSpeechLang('auto');
     }
-  }, [isOnline, isReader, speechLang]);
+  }, [isOnline, speechLang]);
 
   useEffect(() => {
-    if ((!isOnline || isReader) && !isOcrLangBundledOffline(ocrLang)) {
+    if (!isOnline && !isOcrLangBundledOffline(ocrLang)) {
       setOcrLang('eng+hin+tel+tam');
     }
-  }, [isOnline, isReader, ocrLang, setOcrLang]);
+  }, [isOnline, ocrLang, setOcrLang]);
 
-  // Pre-warm the fast SIMD Google Tesseract OCR worker when Read Aloud bar opens
+  // Pre-warm the fast SIMD Google Tesseract OCR worker when Read Aloud bar or mobile OCR/Listen sheet opens
   useEffect(() => {
-    if (!showReadAloudBar) return;
+    if (!showReadAloudBar && mobileActiveSheet !== 'readAloud' && mobileActiveSheet !== 'ocr') return;
     const langOpt = getSpeechLangOption(speechLang);
     const warmLang: OcrLanguageId =
       speechLang === 'auto' && ocrLang !== 'eng+hin+tel+tam' ? ocrLang : langOpt.ocrLang;
     prewarmOcrWorker(warmLang);
-  }, [showReadAloudBar, speechLang, ocrLang]);
+  }, [showReadAloudBar, mobileActiveSheet, speechLang, ocrLang]);
 
   // Reset OCR & speech highlight caches when switching documents
   useEffect(() => {
@@ -5227,7 +5244,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       pageNum: number,
       lang: SpeechLangCode,
       forceOcr = false,
-    ): Promise<{ text: string; chunkItems: SpeechChunkItem[] }> => {
+      ocrLangOverride?: OcrLanguageId,
+    ): Promise<{ text: string; chunkItems: SpeechChunkItem[]; ocrError?: string }> => {
       if (!pdfDoc) return { text: '', chunkItems: [] };
       let nativeText = pageTextCacheRef.current[pageNum];
       let nativeChunks = pageSpeechChunksCacheRef.current[pageNum];
@@ -5268,8 +5286,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       // Narrow OCR language pack cleanly: when a single Indic script clearly dominates the page,
       // prefer the pure single-script Tesseract pack (e.g. 'tel' instead of 'eng+tel') so offline
       // Tesseract never misclassifies small below-baseline subscripts (ottu/vattu) as English letters!
-      let resolvedOcrLang: OcrLanguageId = langOpt.ocrLang;
-      if (lang === 'auto') {
+      let resolvedOcrLang: OcrLanguageId = ocrLangOverride || langOpt.ocrLang;
+      if (!ocrLangOverride && lang === 'auto') {
         if (dominantIndic) {
           resolvedOcrLang =
             dominantIndic.count >= 12 && dominantIndic.count >= latinCount * 2
@@ -5283,6 +5301,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           resolvedOcrLang = 'world+auto';
         }
       } else if (
+        !ocrLangOverride &&
         resolvedOcrLang.startsWith('eng+') &&
         latinCount < 12 &&
         ['eng+tel', 'eng+hin', 'eng+tam', 'eng+kan', 'eng+mal', 'eng+ben', 'eng+guj', 'eng+pan', 'eng+ori', 'eng+mar', 'eng+san', 'eng+nep', 'eng+asm'].includes(
@@ -5310,11 +5329,19 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         const rotDelta = pageRotations[pageNum] || 0;
         const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
         const vp1 = page.getViewport({ scale: 1.0, rotation: effRot });
-        // Render Indic/non-English scripts at high 2600px DPI so tiny below-baseline subscript consonants (ottu/vattu) stay razor-sharp
+        // Render Indic/non-English scripts at sharp DPI while respecting Android WebView RAM limits
         const isIndicOrComplexOcr = resolvedOcrLang !== 'eng';
+        const maxIndicDim = isNativeAndroid ? 1850 : 2600;
+        const maxEngDim = isNativeAndroid ? 1400 : 1800;
         const optimalScale = isIndicOrComplexOcr
-          ? Math.max(2.2, Math.min(2.8, 2600 / Math.max(1, vp1.width, vp1.height)))
-          : Math.max(1.35, Math.min(1.85, 1800 / Math.max(1, vp1.width, vp1.height)));
+          ? Math.max(
+              isNativeAndroid ? 1.75 : 2.2,
+              Math.min(isNativeAndroid ? 2.25 : 2.8, maxIndicDim / Math.max(1, vp1.width, vp1.height)),
+            )
+          : Math.max(
+              1.25,
+              Math.min(isNativeAndroid ? 1.65 : 1.85, maxEngDim / Math.max(1, vp1.width, vp1.height)),
+            );
         const vp = page.getViewport({ scale: optimalScale, rotation: effRot });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(vp.width));
@@ -5347,21 +5374,91 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           ocrSpeechChunksCacheRef.current[ocrKey] = ocrChunks;
           return { text: ocrText, chunkItems: ocrChunks };
         }
-        return { text: nativeText, chunkItems: nativeChunks };
-      } catch {
-        return { text: nativeText, chunkItems: nativeChunks };
+        return { text: nativeText, chunkItems: nativeChunks, ocrError: ocrResult.error };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err || '');
+        return { text: nativeText, chunkItems: nativeChunks, ocrError: msg || undefined };
       } finally {
         setSpeechOcrBusy(false);
         setSavingStatus('');
       }
     },
-    [pdfDoc, pageRotations, ocrLang, isOnline, isReader, docItem?.title],
+    [pdfDoc, pageRotations, ocrLang, isOnline, isReader, isNativeAndroid, docItem?.title],
   );
+
+  // Dedicated mobile OCR scanner action: extracts readable Unicode text in the chosen Indian/World script
+  const handleRunMobileOcrCurrentPage = useCallback(async () => {
+    if (!pdfDoc || mobileOcrBusy) return;
+    setMobileOcrBusy(true);
+    setMobileOcrError('');
+    const langMeta = getOcrLanguageOption(ocrLang);
+    setSavingStatus(`OCR (${langMeta.shortLabel}) scanning page ${currentPage}...`);
+    try {
+      const page = await pdfDoc.getPage(currentPage);
+      const rotDelta = pageRotations[currentPage] || 0;
+      const effRot = (((page.rotate || 0) + rotDelta) % 360 + 360) % 360;
+      const vp1 = page.getViewport({ scale: 1.0, rotation: effRot });
+      const isComplex = ocrLang !== 'eng';
+      const maxDim = isNativeAndroid ? (isComplex ? 1850 : 1400) : isComplex ? 2500 : 1800;
+      const scale = isComplex
+        ? Math.max(1.7, Math.min(isNativeAndroid ? 2.25 : 2.7, maxDim / Math.max(1, vp1.width, vp1.height)))
+        : Math.max(1.25, Math.min(1.8, maxDim / Math.max(1, vp1.width, vp1.height)));
+      const vp = page.getViewport({ scale, rotation: effRot });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(vp.width));
+      canvas.height = Math.max(1, Math.floor(vp.height));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Unable to initialize canvas for OCR.');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+
+      const ocrResult = await ocrCanvasToRegions(canvas, currentPage, vp1.height, ocrLang, {
+        preferOnlineAi: isOnline && !isReader,
+        title: docItem?.title,
+      });
+      const ordered =
+        ocrResult.regions && ocrResult.regions.length > 0
+          ? regionsToReadingOrderOutput(ocrResult.regions)
+          : null;
+      const extracted = ((ordered ? ordered.text : '') || ocrResult.text || '')
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (extracted) {
+        setMobileOcrText(extracted);
+        const ocrKey = `${currentPage}_${ocrLang}_${isOnline && !isReader ? 'ai' : 'loc'}`;
+        ocrPageTextCacheRef.current[ocrKey] = extracted;
+        if (ordered) {
+          ocrSpeechChunksCacheRef.current[ocrKey] = buildSpeechChunksFromPositionedLines(
+            ordered.positionedLines,
+            currentPage,
+          );
+        }
+      } else {
+        setMobileOcrError(
+          ocrResult.error ||
+            `No ${langMeta.shortLabel} text detected on Page ${currentPage}. Select the exact language of this page and try again.`,
+        );
+      }
+    } catch (err) {
+      setMobileOcrError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'OCR could not complete on this page. Try choosing a single language pack (e.g. Hindi or Telugu).',
+      );
+    } finally {
+      setMobileOcrBusy(false);
+      setSavingStatus('');
+    }
+  }, [pdfDoc, mobileOcrBusy, ocrLang, currentPage, pageRotations, isNativeAndroid, isOnline, isReader, docItem?.title]);
 
   const startReadingCurrentPage = useCallback(
     async (opts?: {
       pageOverride?: number;
       forceOcr?: boolean;
+      ocrLangOverride?: OcrLanguageId;
       langOverride?: SpeechLangCode;
       rateOverride?: number;
       voiceOverride?: string;
@@ -5379,12 +5476,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       const targetSingStyle = opts?.singStyleOverride ?? singStyle;
       const targetAmbience = opts?.ambienceOverride ?? bookAmbience;
       readingPageRef.current = targetPage;
-      setShowReadAloudBar(true);
+      if (!isMobileReader) {
+        setShowReadAloudBar(true);
+      }
 
-      const { text, chunkItems } = await extractPageSpeechData(
+      const { text, chunkItems, ocrError } = await extractPageSpeechData(
         targetPage,
         targetLang,
         Boolean(opts?.forceOcr),
+        opts?.ocrLangOverride,
       );
       if (!text) {
         setSpeechState({
@@ -5393,7 +5493,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           totalChunks: 0,
           activeLang: targetLang === 'auto' ? '' : targetLang,
           activeVoiceName: '',
-          warning: 'No readable text found on this page. Try OCR Read for scanned pages in any Indian or world language.',
+          warning:
+            ocrError ||
+            'No readable text found on this page. Pick the exact document language and tap "Scanned PDF? OCR & Read".',
           activePage: null,
           activeRects: [],
           activeText: '',
@@ -5427,9 +5529,75 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       extractPageSpeechData,
       isOnline,
       isReader,
+      isMobileReader,
       useOnlineAiVoice,
     ],
   );
+
+  // Android hardware Back gesture / button integration: closes bottom sheets, popups, tools, or returns to Home
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    const w = window as Window & { __docflowHandleAndroidBack?: () => boolean };
+    w.__docflowHandleAndroidBack = () => {
+      if (mobileActiveSheet !== null) {
+        setMobileActiveSheet(null);
+        return true;
+      }
+      if (showSearchBar) {
+        setShowSearchBar(false);
+        return true;
+      }
+      if (showTranslateBar) {
+        setShowTranslateBar(false);
+        return true;
+      }
+      if (showSigModal) {
+        setShowSigModal(false);
+        return true;
+      }
+      if (showLockModal) {
+        setShowLockModal(false);
+        return true;
+      }
+      if (showDocInfo) {
+        setShowDocInfo(false);
+        return true;
+      }
+      if (showThumbs) {
+        setShowThumbs(false);
+        return true;
+      }
+      if (flipBookMode) {
+        setFlipBookMode(false);
+        return true;
+      }
+      if (activeTool !== 'select') {
+        setActiveTool('select');
+        return true;
+      }
+      if (onBackToLibrary) {
+        speechControllerRef.current?.stop();
+        onBackToLibrary();
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete w.__docflowHandleAndroidBack;
+    };
+  }, [
+    isNativeAndroid,
+    mobileActiveSheet,
+    showSearchBar,
+    showTranslateBar,
+    showSigModal,
+    showLockModal,
+    showDocInfo,
+    showThumbs,
+    flipBookMode,
+    activeTool,
+    onBackToLibrary,
+  ]);
 
   // Audible-style continuous auto-page-turn: when a page finishes naturally, smoothly advance to next page
   useEffect(() => {
@@ -8203,184 +8371,36 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-slate-100">
-      {/* Compact Mobile Reader Header (shown when idle on mobile; completely collapsed while reading aloud so ONLY Read Aloud bar + Document remain visible) */}
-      {isMobileReader && !isReadingAloud && (
-        <div className="bg-slate-900 text-white border-b border-slate-800 px-2 py-1.5 flex items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              onClick={onBackToLibrary}
-              title="Back to 123PDFWORLD Reader Home"
-              className="inline-flex items-center gap-1 p-1 rounded-md text-slate-200 hover:bg-slate-800 shrink-0"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              <span className="w-6 h-6 rounded-md bg-white p-0.5 flex items-center justify-center overflow-hidden shadow-xs">
-                <img
-                  src={logo123PdfWorld}
-                  alt="123PDFWORLD"
-                  className="w-full h-full object-contain"
-                  draggable={false}
-                />
-              </span>
-            </button>
-            <span className="text-xs font-semibold text-white truncate max-w-[96px]">
-              {docItem.title}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-0.5 bg-slate-800 rounded-md px-1 py-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => scrollToPage(currentPage - 1)}
-              disabled={currentPage <= 1}
-              className="p-0.5 text-slate-200 disabled:opacity-35"
-              title="Previous page"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span className="px-1 text-[11px] font-mono tabular-nums text-slate-100">
-              {currentPage}/{numPages || 1}
-            </span>
-            <button
-              type="button"
-              onClick={() => scrollToPage(currentPage + 1)}
-              disabled={currentPage >= numPages}
-              className="p-0.5 text-slate-200 disabled:opacity-35"
-              title="Next page"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <div className="flex items-center bg-slate-800 rounded-md">
-              <button
-                type="button"
-                onClick={() => setZoomPct((z) => Math.max(50, z - 25))}
-                disabled={zoomPct <= 50}
-                title="Zoom out"
-                className="p-1 text-slate-200 disabled:opacity-35"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomPct(100)}
-                title="Reset zoom to 100%"
-                className="px-1 text-[10px] font-mono tabular-nums text-slate-100"
-              >
-                {zoomPct}%
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomPct((z) => Math.min(500, z + 25))}
-                disabled={zoomPct >= 500}
-                title="Zoom in"
-                className="p-1 text-slate-200 disabled:opacity-35"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFlipBookMode((v) => !v)}
-              title={flipBookMode ? 'Exit 3D Flip Book mode' : 'Open 3D Flip Book Reading Mode'}
-              className={`p-1.5 rounded-md transition-colors ${
-                flipBookMode
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSectionsBar((v) => !v)}
-              title="AI Sections: Understand lines, split 2-section rows, apply outer boxes for Edit, Translate & Convert"
-              className={`p-1.5 rounded-md transition-colors ${
-                showSectionsBar || (sectionsByPage[currentPage]?.length || 0) > 0
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTranslateBar((v) => !v)}
-              title="Live Google Translate (Word, Sentence, Page, or Entire Document with background preserved)"
-              className={`p-1.5 rounded-md transition-colors ${
-                showTranslateBar || totalTranslatedBlocksCount > 0
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5" />
-            </button>
-            {acroFieldStats.totalFields > 0 && (
-              <>
-                {activeTool !== 'select' && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTool('select')}
-                    title="Enable interactive form filling"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
-                  >
-                    <FileText className="w-3 h-3" />
-                    <span>Fill</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (timedSessionConfig) {
-                      void handleSaveTimedFormDraft();
-                    } else {
-                      void handleSaveDirectNative();
-                    }
-                  }}
-                  title={timedSessionConfig ? 'Save Draft progress' : 'Save Filled PDF'}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold"
-                >
-                  <Save className="w-3 h-3" />
-                  <span>Save</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowReadAloudBar((v) => !v)}
-              title={showReadAloudBar ? 'Hide Read Aloud controls' : 'Show Read Aloud controls'}
-              className={`p-1.5 rounded-md transition-colors ${
-                showReadAloudBar || isReadingAloud
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileMenusOpen((v) => !v)}
-              title={mobileMenusOpen ? 'Collapse reader menus' : 'Expand reader tools & menus'}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                mobileMenusOpen
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
-              }`}
-            >
-              {mobileMenusOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
-              <span>{mobileMenusOpen ? 'Close' : 'Menu'}</span>
-            </button>
-            <MobileReaderAppMenu
-              activeDocTitle={docItem.title}
-              activePdfBytes={pdfBytes}
-              onOpenLocalFile={onOpenLocalFile}
-              onShowToast={(msg) => setSavingStatus(msg)}
-              variant="dark"
-            />
-          </div>
-        </div>
+      {/* Clean Touch-First Mobile Reader Top Bar (52px, max 4 actions) */}
+      {isMobileReader && (
+        <MobileReaderTopBar
+          title={docItem.title}
+          currentPage={currentPage}
+          numPages={numPages}
+          pdfBytes={pdfBytes}
+          activeTool={activeTool}
+          hasUnsavedEdits={annotations.length > 0 || acroDirtyFields.size > 0 || Object.keys(pageRotations).length > 0}
+          showSearchBar={showSearchBar}
+          onBack={() => {
+            speechControllerRef.current?.stop();
+            onBackToLibrary?.();
+          }}
+          onToggleSearch={() => {
+            setMobileActiveSheet(null);
+            setShowSearchBar((v) => !v);
+          }}
+          onSave={() => {
+            if (timedSessionConfig) {
+              void handleSaveTimedFormDraft();
+            } else {
+              void handleSaveDirectNative();
+            }
+          }}
+          onResetTool={() => setActiveTool('select')}
+          onOpenLocalFile={onOpenLocalFile}
+          onShowToast={(msg) => setSavingStatus(msg)}
+          onOpenPagesSheet={() => setMobileActiveSheet('view')}
+        />
       )}
 
       {/* Top Viewer + Save Bar (auto-collapsed while reading aloud on all platforms & collapsed on mobile reader until Menu is tapped) */}
@@ -8859,8 +8879,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Multi-Language Read Aloud, Audible-style Audiobook & Sing Aloud Bar (Website + Offline Readers) */}
-      {showReadAloudBar && (
+      {/* Multi-Language Read Aloud, Audible-style Audiobook & Sing Aloud Bar (Desktop & Web; mobile uses bottom sheet + mini-player) */}
+      {showReadAloudBar && !isMobileReader && (
         <div
           className={`border-b flex flex-wrap items-center justify-between text-xs transition-colors ${
             readingMode === 'sing'
@@ -11702,9 +11722,96 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         )}
       </div>
 
+      {/* Mobile Reader Thumb-Zone Bottom Bar + Slide-Up Sheets + Floating Read Aloud Mini-Player */}
+      {isMobileReader && (
+        <MobileReaderBottomDock
+          activeSheet={mobileActiveSheet}
+          setActiveSheet={setMobileActiveSheet}
+          currentPage={currentPage}
+          numPages={numPages}
+          zoomPct={zoomPct}
+          tint={tint}
+          flipBookMode={flipBookMode}
+          onJumpPage={scrollToPage}
+          onZoomChange={(nextZoom) => setZoomPct(nextZoom)}
+          onTintChange={setTint}
+          onToggleFlipBook={() => setFlipBookMode((v) => !v)}
+          onRotatePage={handleRotateCurrentPage}
+          onOpenSidebar={() => setShowThumbs((v) => !v)}
+          onPrint={() => void handlePrintPdf()}
+          onSave={() => {
+            if (timedSessionConfig) {
+              void handleSaveTimedFormDraft();
+            } else {
+              void handleSaveDirectNative();
+            }
+          }}
+          isReadingAloud={isReadingAloud}
+          speechState={speechState}
+          speechOcrBusy={speechOcrBusy}
+          speechLang={speechLang}
+          speechRate={speechRate}
+          readingMode={readingMode}
+          singStyle={singStyle}
+          bookAmbience={bookAmbience}
+          continuousBookMode={continuousBookMode}
+          sleepTimerMins={sleepTimerMins}
+          sleepRemainingSec={sleepRemainingSec}
+          visibleSpeechLangs={visibleSpeechLangs}
+          onStartRead={(opts) => void startReadingCurrentPage(opts)}
+          onPauseRead={() => speechControllerRef.current?.pause()}
+          onResumeRead={() => speechControllerRef.current?.resume()}
+          onStopRead={() => speechControllerRef.current?.stop()}
+          onSpeechLangChange={handleSpeechLangChange}
+          onSpeechRateChange={handleSpeechRateChange}
+          onReadingModeChange={handleReadingModeChange}
+          onSingStyleChange={handleSingStyleChange}
+          onBookAmbienceChange={handleBookAmbienceChange}
+          onToggleContinuousBook={handleToggleContinuousBookMode}
+          onSleepTimerChange={handleSleepTimerChange}
+          ocrLang={ocrLang}
+          visibleOcrLangs={visibleOcrLangs}
+          mobileOcrBusy={mobileOcrBusy}
+          mobileOcrText={mobileOcrText}
+          mobileOcrError={mobileOcrError}
+          onOcrLangChange={(lang) => setOcrLang(lang)}
+          onRunMobileOcrPage={() => void handleRunMobileOcrCurrentPage()}
+          onOcrAndReadPage={() => {
+            setMobileActiveSheet('readAloud');
+            void startReadingCurrentPage({
+              forceOcr: true,
+              ocrLangOverride: ocrLang,
+              langOverride: 'auto',
+            });
+          }}
+          activeTool={activeTool}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          hasUnsavedEdits={annotations.length > 0 || acroDirtyFields.size > 0 || Object.keys(pageRotations).length > 0}
+          onSelectTool={(tool) => setActiveTool(tool)}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onOpenSignModal={(mode) => {
+            setSigModalInitialMode(mode);
+            setShowSigModal(true);
+          }}
+          onOpenLockModal={() => setShowLockModal(true)}
+          showTranslateBar={showTranslateBar}
+          onToggleTranslate={() => {
+            setMobileActiveSheet(null);
+            setShowTranslateBar((v) => !v);
+          }}
+          onShowToast={(msg) => setSavingStatus(msg)}
+        />
+      )}
+
       {/* Instant Floating Selection Translate Card (when user highlights a word or sentence in View/Select mode) */}
       {selectionTranslatePopup && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-lg w-[calc(100vw-24px)] bg-slate-900/95 text-white rounded-xl shadow-2xl border border-slate-700 px-3.5 py-2.5 text-xs">
+        <div
+          className={`fixed ${
+            isMobileReader ? 'bottom-[68px]' : 'bottom-5'
+          } left-1/2 -translate-x-1/2 z-50 max-w-lg w-[calc(100vw-24px)] bg-slate-900/95 text-white rounded-xl shadow-2xl border border-slate-700 px-3.5 py-2.5 text-xs`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="text-[11px] text-slate-400 truncate" title={selectionTranslatePopup.text}>

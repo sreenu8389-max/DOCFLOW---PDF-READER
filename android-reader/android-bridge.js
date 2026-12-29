@@ -279,6 +279,39 @@
       return Promise.resolve();
     },
 
+    listTtsLanguages: function () {
+      try {
+        if (typeof bridge.listTtsLanguages === 'function') {
+          var raw = bridge.listTtsLanguages();
+          return Promise.resolve(raw ? JSON.parse(raw) : { languages: [], engine: '' });
+        }
+      } catch (_) {
+        // ignore
+      }
+      return Promise.resolve({ languages: [], engine: '' });
+    },
+
+    openTtsSettings: function () {
+      try {
+        if (typeof bridge.openTtsSettings === 'function') {
+          return Promise.resolve(Boolean(bridge.openTtsSettings()));
+        }
+      } catch (_) {
+        // ignore
+      }
+      return Promise.resolve(false);
+    },
+
+    setKeepScreenOn: function (enabled) {
+      try {
+        if (typeof bridge.setKeepScreenOn === 'function') {
+          bridge.setKeepScreenOn(Boolean(enabled));
+        }
+      } catch (_) {
+        // ignore
+      }
+    },
+
     usbTokens: {
       listCertificates: function () {
         return callAsync(function (cbId) {

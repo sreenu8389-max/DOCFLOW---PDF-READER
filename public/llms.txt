@@ -11,6 +11,7 @@
 - [Organize, Merge, Split & Compress PDFs](https://123pdfworld.com/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.
 - [Multilingual OCR & Office Converter](https://123pdfworld.com/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.
 - [Offline Reader Downloads](https://123pdfworld.com/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.
+- [Asta Chamma & Pedda Asta Chamma (9x9) Web Game](https://123pdfworld.com/astachamma/): Play traditional 5x5 Asta Chamma and 9x9 Pedda Asta Chamma directly in your browser.
 
 ## Dedicated Feature Pages
 

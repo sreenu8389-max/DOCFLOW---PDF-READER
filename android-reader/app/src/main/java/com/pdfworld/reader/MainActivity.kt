@@ -4,6 +4,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +18,9 @@ import android.print.PrintManager
 import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
@@ -34,6 +41,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -56,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val NATIVE_PDF_PREFIX = "/__docflow_native__/pdf/"
+        private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
     }
 
     private lateinit var webView: WebView
@@ -74,16 +83,22 @@ class MainActivity : AppCompatActivity() {
     private var pendingSaveAsTempFile: File? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
-    // Native Android Text-to-Speech (supports offline Google Telugu/Hindi/Tamil/English voices)
+    // Native Android Text-to-Speech: prefers Google Speech Services (full Indian & World voice coverage)
+    // with automatic fallback to the device's default OEM TTS engine if needed.
     private var tts: TextToSpeech? = null
+    private var fallbackTts: TextToSpeech? = null
+    private var primaryTtsPackage: String = ""
     @Volatile
     private var ttsReady = false
+    @Volatile
+    private var fallbackTtsReady = false
     @Volatile
     private var ttsInitFailed = false
     private val ttsReadyWaiters = CopyOnWriteArrayList<() -> Unit>()
     private val ttsCallbacks = ConcurrentHashMap<String, String>()
     private val ttsWatchdogs = ConcurrentHashMap<String, Runnable>()
     private var activeUtteranceId: String? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
 
     private lateinit var pdfPickerLauncher: ActivityResultLauncher<Intent>
     private lateinit var saveAsLauncher: ActivityResultLauncher<Intent>
@@ -93,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
 
+        cleanupStaleCacheFiles()
         registerLaunchers()
         initTextToSpeech()
         setupWebView()
@@ -110,8 +126,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopNativeSpeech()
+        abandonTtsAudioFocus()
+        setKeepScreenOnFlag(false)
         try {
             tts?.shutdown()
+        } catch (_: Exception) {
+            // ignore
+        }
+        try {
+            fallbackTts?.shutdown()
         } catch (_: Exception) {
             // ignore
         }
@@ -124,6 +147,153 @@ class MainActivity : AppCompatActivity() {
         }
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun cleanupStaleCacheFiles() {
+        ioExecutor.execute {
+            val cutoffMs = System.currentTimeMillis() - 12L * 60L * 60L * 1000L
+            for (folderName in listOf("staged_pdfs", "share_pdfs", "docflow_uploads", "print_pdfs")) {
+                try {
+                    val dir = File(cacheDir, folderName)
+                    if (!dir.exists() || !dir.isDirectory) continue
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isFile && f.lastModified() < cutoffMs) {
+                            f.delete()
+                        }
+                    }
+                } catch (_: Exception) {
+                    // ignore cleanup errors
+                }
+            }
+        }
+    }
+
+    private fun isDeviceOnline(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun requestTtsAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+            }
+        } catch (_: Exception) {
+            // ignore audio focus errors
+        }
+    }
+
+    private fun abandonTtsAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    fun setKeepScreenOnFlag(enabled: Boolean) {
+        mainHandler.post {
+            try {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+    }
+
+    fun openAndroidTtsSettings(): Boolean {
+        return try {
+            val installIntent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (installIntent.resolveActivity(packageManager) != null) {
+                startActivity(installIntent)
+                return true
+            }
+            val settingsIntent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(settingsIntent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun getAvailableTtsLangsJson(): String {
+        val langs = LinkedHashSet<String>()
+        for (engine in listOfNotNull(tts.takeIf { ttsReady }, fallbackTts.takeIf { fallbackTtsReady })) {
+            try {
+                engine.voices?.forEach { v ->
+                    val features = v.features ?: emptySet()
+                    val notInstalled = features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                    if (!notInstalled && (!v.isNetworkConnectionRequired || isDeviceOnline())) {
+                        val tag = v.locale?.toLanguageTag()
+                        if (!tag.isNullOrBlank()) langs.add(tag)
+                    }
+                }
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        val arr = JSONArray()
+        langs.forEach { arr.put(it) }
+        return JSONObject()
+            .put("engine", primaryTtsPackage.ifEmpty { "system" })
+            .put("languages", arr)
+            .toString()
     }
 
     fun getInstalledVersionName(): String {
@@ -282,53 +452,105 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun configureTtsEngine(engine: TextToSpeech) {
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            engine.setAudioAttributes(attrs)
+        } catch (_: Exception) {
+            // ignore on older OEM engines
+        }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+
+            override fun onDone(utteranceId: String?) {
+                finishTtsUtterance(utteranceId, JSONObject().put("ok", true).toString())
+            }
+
+            @Deprecated("Deprecated in API 21")
+            override fun onError(utteranceId: String?) {
+                finishTtsUtterance(
+                    utteranceId,
+                    JSONObject().put("ok", false).put("error", "TTS_ERROR").toString(),
+                )
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                finishTtsUtterance(
+                    utteranceId,
+                    JSONObject().put("ok", false).put("error", "TTS_ERROR_$errorCode").toString(),
+                )
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                finishTtsUtterance(
+                    utteranceId,
+                    JSONObject().put("ok", false).put("error", "STOPPED").toString(),
+                )
+            }
+        })
+    }
+
     private fun initTextToSpeech() {
         ttsReady = false
+        fallbackTtsReady = false
         ttsInitFailed = false
         try {
             tts?.shutdown()
         } catch (_: Exception) {
             // ignore
         }
-        tts = TextToSpeech(applicationContext) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-            ttsInitFailed = !ttsReady
-            if (ttsReady) {
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
+        try {
+            fallbackTts?.shutdown()
+        } catch (_: Exception) {
+            // ignore
+        }
 
-                    override fun onDone(utteranceId: String?) {
-                        finishTtsUtterance(utteranceId, JSONObject().put("ok", true).toString())
-                    }
-
-                    @Deprecated("Deprecated in API 21")
-                    override fun onError(utteranceId: String?) {
-                        finishTtsUtterance(
-                            utteranceId,
-                            JSONObject().put("ok", false).put("error", "TTS_ERROR").toString(),
-                        )
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        finishTtsUtterance(
-                            utteranceId,
-                            JSONObject().put("ok", false).put("error", "TTS_ERROR_$errorCode").toString(),
-                        )
-                    }
-
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        finishTtsUtterance(
-                            utteranceId,
-                            JSONObject().put("ok", false).put("error", "STOPPED").toString(),
-                        )
-                    }
-                })
+        val hasGoogleTts = isPackageInstalled(GOOGLE_TTS_PACKAGE)
+        val onPrimaryInit = TextToSpeech.OnInitListener { status ->
+            val ok = (status == TextToSpeech.SUCCESS)
+            if (ok) {
+                tts?.let { configureTtsEngine(it) }
+                ttsReady = true
+                ttsInitFailed = false
+            } else if (hasGoogleTts && primaryTtsPackage == GOOGLE_TTS_PACKAGE) {
+                // Google TTS failed to bind — fall back immediately to system default engine
+                primaryTtsPackage = ""
+                tts = TextToSpeech(applicationContext) { fallbackStatus ->
+                    ttsReady = (fallbackStatus == TextToSpeech.SUCCESS)
+                    ttsInitFailed = !ttsReady
+                    if (ttsReady) tts?.let { configureTtsEngine(it) }
+                    val waiters = ArrayList(ttsReadyWaiters)
+                    ttsReadyWaiters.clear()
+                    for (w in waiters) mainHandler.post(w)
+                }
+                return@OnInitListener
+            } else {
+                ttsReady = false
+                ttsInitFailed = true
             }
             val waiters = ArrayList(ttsReadyWaiters)
             ttsReadyWaiters.clear()
             for (w in waiters) {
                 mainHandler.post(w)
             }
+        }
+
+        if (hasGoogleTts) {
+            primaryTtsPackage = GOOGLE_TTS_PACKAGE
+            tts = TextToSpeech(applicationContext, onPrimaryInit, GOOGLE_TTS_PACKAGE)
+            // Also keep system default TTS ready as secondary fallback (e.g., if user installed a custom OEM Indian voice)
+            fallbackTts = TextToSpeech(applicationContext) { fbStatus ->
+                fallbackTtsReady = (fbStatus == TextToSpeech.SUCCESS)
+                if (fallbackTtsReady) {
+                    fallbackTts?.let { configureTtsEngine(it) }
+                }
+            }
+        } else {
+            primaryTtsPackage = ""
+            tts = TextToSpeech(applicationContext, onPrimaryInit)
         }
     }
 
@@ -425,6 +647,7 @@ class MainActivity : AppCompatActivity() {
                     val resp = WebResourceResponse(mime, encoding, stream)
                     resp.responseHeaders = mapOf(
                         "Cross-Origin-Resource-Policy" to "same-origin",
+                        "Access-Control-Allow-Origin" to "https://$ASSET_HOST",
                         "Cache-Control" to "public, max-age=31536000",
                     )
                     resp
@@ -463,6 +686,17 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     return assetLoader.shouldInterceptRequest(uri)
+                        ?: WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            404,
+                            "Not Found",
+                            mapOf(
+                                "Access-Control-Allow-Origin" to "https://$ASSET_HOST",
+                                "Cache-Control" to "no-store",
+                            ),
+                            ByteArrayInputStream(ByteArray(0)),
+                        )
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -540,8 +774,19 @@ class MainActivity : AppCompatActivity() {
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
+                if (this@MainActivity::webView.isInitialized && pageReady) {
+                    webView.evaluateJavascript(
+                        "(function(){ try { return (typeof window.__docflowHandleAndroidBack === 'function' && window.__docflowHandleAndroidBack()) ? 'handled' : 'exit'; } catch(e) { return 'exit'; } })();",
+                    ) { result ->
+                        val cleaned = (result ?: "").trim().trim('"')
+                        if (cleaned != "handled") {
+                            if (webView.canGoBack()) {
+                                webView.goBack()
+                            } else {
+                                moveTaskToBack(true)
+                            }
+                        }
+                    }
                 } else {
                     moveTaskToBack(true)
                 }
@@ -904,9 +1149,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveBestTtsLocale(engine: TextToSpeech, lang: String): Locale? {
+    private fun resolveBestTtsTarget(engine: TextToSpeech, lang: String): Pair<Locale?, Voice?> {
         val normalizedTag = lang.replace('_', '-').trim()
         val shortCode = normalizedTag.lowercase(Locale.ROOT).substringBefore('-')
+        val scriptFallback = when (shortCode) {
+            "sa", "mai", "doi", "brx", "sat", "kok" -> "hi-IN"
+            "ks", "sd" -> "ur-IN"
+            "mni", "as" -> "bn-IN"
+            else -> null
+        }
+
+        // Build matching language codes (including ISO-639-2 / regional aliases used by OEM engines)
+        val matchLangCodes = LinkedHashSet<String>()
+        if (shortCode.isNotEmpty()) matchLangCodes.add(shortCode)
+        when (shortCode) {
+            "or" -> matchLangCodes.add("ori")
+            "pa" -> matchLangCodes.add("pan")
+            "zh" -> matchLangCodes.add("cmn")
+            "nb" -> matchLangCodes.add("no")
+            "he" -> matchLangCodes.add("iw")
+            "id" -> matchLangCodes.add("in")
+        }
+        if (scriptFallback != null) {
+            matchLangCodes.add(scriptFallback.substringBefore('-').lowercase(Locale.ROOT))
+        }
+
+        // 1. Inspect explicit Voice objects first (unlocks Google Speech Services local & network neural voices
+        //    for Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Urdu, World languages
+        //    even when isLanguageAvailable() returns LANG_MISSING_DATA for an undownloaded offline variant!)
+        val online = isDeviceOnline()
+        val desiredRegion = normalizedTag.substringAfter('-', "").uppercase(Locale.ROOT)
+        try {
+            val allVoices = engine.voices
+            if (!allVoices.isNullOrEmpty()) {
+                var bestVoice: Voice? = null
+                var bestScore = Int.MIN_VALUE
+                for (v in allVoices) {
+                    val vLocale = v.locale ?: continue
+                    val vLang = vLocale.language.lowercase(Locale.ROOT)
+                    if (!matchLangCodes.contains(vLang)) continue
+                    val features = v.features ?: emptySet()
+                    val notInstalled = features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                    if (notInstalled) continue
+                    if (v.isNetworkConnectionRequired && !online) continue
+
+                    var score = 0
+                    if (vLang == shortCode) score += 80 else score += 20
+                    if (!v.isNetworkConnectionRequired) score += 160 else score += 110
+                    if (desiredRegion.isNotEmpty() && vLocale.country.equals(desiredRegion, ignoreCase = true)) {
+                        score += 40
+                    } else if (vLocale.country.equals("IN", ignoreCase = true)) {
+                        score += 20
+                    }
+                    if (v.quality >= Voice.QUALITY_HIGH) score += 30
+                    else if (v.quality >= Voice.QUALITY_NORMAL) score += 15
+                    if (v.name.contains("local", ignoreCase = true)) score += 10
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestVoice = v
+                    }
+                }
+                if (bestVoice != null) {
+                    return Pair(bestVoice.locale, bestVoice)
+                }
+            }
+        } catch (_: Exception) {
+            // fall through to isLanguageAvailable check
+        }
+
+        // 2. Fallback to standard Locale availability check
         val candidates = mutableListOf<Locale>()
         if (normalizedTag.isNotEmpty()) {
             candidates.add(Locale.forLanguageTag(normalizedTag))
@@ -915,17 +1226,12 @@ class MainActivity : AppCompatActivity() {
             candidates.add(Locale.forLanguageTag(shortCode))
             candidates.add(Locale(shortCode))
         }
-        val scriptFallback = when (shortCode) {
-            "sa", "mai", "doi", "brx", "sat", "kok" -> "hi-IN"
-            "ks", "sd" -> "ur-IN"
-            "mni", "as" -> "bn-IN"
-            else -> null
-        }
         if (scriptFallback != null) {
             candidates.add(Locale.forLanguageTag(scriptFallback))
             candidates.add(Locale(scriptFallback.substringBefore('-')))
         }
         if (shortCode == "en" || shortCode.isEmpty()) {
+            candidates.add(Locale("en", "IN"))
             candidates.add(Locale.US)
             candidates.add(Locale.UK)
             candidates.add(Locale.ENGLISH)
@@ -934,13 +1240,13 @@ class MainActivity : AppCompatActivity() {
         for (loc in candidates) {
             try {
                 if (engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) {
-                    return loc
+                    return Pair(loc, null)
                 }
             } catch (_: Exception) {
                 // try next candidate
             }
         }
-        return null
+        return Pair(null, null)
     }
 
     fun speakNativeText(callbackId: String, text: String, lang: String, rate: Float, pitch: Float = 1.0f) {
@@ -975,8 +1281,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun executeSpeakOnMain(callbackId: String, clean: String, lang: String, rate: Float, pitch: Float) {
-        val engine = tts
-        if (!ttsReady || engine == null) {
+        val primaryEngine = tts.takeIf { ttsReady }
+        val secondaryEngine = fallbackTts.takeIf { fallbackTtsReady }
+        if (primaryEngine == null && secondaryEngine == null) {
             resolveJsCallback(
                 callbackId,
                 JSONObject().put("ok", false).put("error", "TTS_NOT_READY").toString(),
@@ -988,8 +1295,29 @@ class MainActivity : AppCompatActivity() {
             // Cleanly flush any earlier uncompleted utterance callbacks so switching modes never hangs
             flushAllPendingTtsCallbacks("STOPPED")
 
-            val chosenLocale = resolveBestTtsLocale(engine, lang)
-            if (chosenLocale == null) {
+            var chosenEngine: TextToSpeech? = null
+            var chosenLocale: Locale? = null
+            var chosenVoice: Voice? = null
+
+            if (primaryEngine != null) {
+                val (loc, voice) = resolveBestTtsTarget(primaryEngine, lang)
+                if (loc != null || voice != null) {
+                    chosenEngine = primaryEngine
+                    chosenLocale = loc
+                    chosenVoice = voice
+                }
+            }
+            if (chosenEngine == null && secondaryEngine != null) {
+                val (loc, voice) = resolveBestTtsTarget(secondaryEngine, lang)
+                if (loc != null || voice != null) {
+                    chosenEngine = secondaryEngine
+                    chosenLocale = loc
+                    chosenVoice = voice
+                }
+            }
+
+            val engine = chosenEngine
+            if (engine == null) {
                 resolveJsCallback(
                     callbackId,
                     JSONObject().put("ok", false).put("error", "NO_OS_VOICE").toString(),
@@ -997,18 +1325,36 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            engine.language = chosenLocale
+            // Stop the other engine if it was speaking previously
+            if (engine === primaryEngine) {
+                try { secondaryEngine?.stop() } catch (_: Exception) {}
+            } else {
+                try { primaryEngine?.stop() } catch (_: Exception) {}
+            }
+
+            if (chosenLocale != null) {
+                engine.language = chosenLocale
+            }
+            if (chosenVoice != null) {
+                try {
+                    engine.voice = chosenVoice
+                } catch (_: Exception) {
+                    // keep engine.language fallback
+                }
+            }
             val clampedRate = rate.coerceIn(0.5f, 2.0f)
             val clampedPitch = pitch.coerceIn(0.65f, 1.5f)
             engine.setSpeechRate(clampedRate)
             engine.setPitch(clampedPitch)
+
+            requestTtsAudioFocus()
 
             val uttId = UUID.randomUUID().toString()
             activeUtteranceId = uttId
             ttsCallbacks[uttId] = callbackId
 
             // Safety watchdog: if an OEM TTS engine silently drops onDone/onError, auto-advance instead of sticking forever
-            val maxWaitMs = (clean.length * 140.0 / clampedRate.toDouble()).toLong().coerceIn(12_000L, 55_000L)
+            val maxWaitMs = (clean.length * 145.0 / clampedRate.toDouble()).toLong().coerceIn(14_000L, 60_000L)
             val watchdog = Runnable {
                 if (ttsCallbacks.containsKey(uttId)) {
                     try {
@@ -1024,6 +1370,7 @@ class MainActivity : AppCompatActivity() {
 
             val params = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }
             val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, uttId)
             if (res != TextToSpeech.SUCCESS) {
@@ -1047,6 +1394,12 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 // ignore
             }
+            try {
+                fallbackTts?.stop()
+            } catch (_: Exception) {
+                // ignore
+            }
+            abandonTtsAudioFocus()
             flushAllPendingTtsCallbacks("STOPPED")
         }
     }

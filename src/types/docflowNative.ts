@@ -82,6 +82,9 @@ export interface DocFlowNativeBridge {
     pitch?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   stopSpeak?: () => Promise<void>;
+  listTtsLanguages?: () => Promise<{ languages: string[]; engine: string }>;
+  openTtsSettings?: () => Promise<boolean>;
+  setKeepScreenOn?: (enabled: boolean) => void;
   usbTokens: {
     listCertificates: () => Promise<{
       ok: boolean;

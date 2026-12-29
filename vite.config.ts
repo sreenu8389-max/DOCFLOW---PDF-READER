@@ -149,7 +149,7 @@ export default defineConfig(() => {
             /^\/api\//,
             /^\/demo\//,
             /^\/\.well-known\//,
-            /^\/astachamma\//,
+            /^\/astachamma(\/|$)/,
             /^\/ads\.txt$/,
             /^\/app-ads\.txt$/,
             /^\/llms\.txt$/,
@@ -488,9 +488,9 @@ export default defineConfig(() => {
                   <p class="text-slate-600">Download native 123PDFWORLD Offline PDF Reader installers for Windows, Linux, Android, and Chrome, or install our Android strategy board game <strong>Asta Chamma</strong> from Google Play.</p>
                 </header>
                 <section class="mb-6">
-                  <h2 class="text-xl font-bold text-slate-800 mb-3">Asta Chamma — Classic Board Game (Google Play)</h2>
-                  <p class="text-slate-700 mb-2">Play offline or in real-time online 2P, 3P, 4P, and 2&times;2 team matches with clickable invite links, live voice chat, Fair Bot teammates, and interactive 3D boards &amp; coin packs.</p>
-                  <p><a href="https://play.google.com/store/apps/details?id=com.aistudio.jiggyboard.svsiwn" target="_blank" rel="noopener noreferrer" class="text-blue-600 font-semibold underline">Get Asta Chamma on Google Play</a> &middot; <a href="/astachamma/privacy-policy" class="text-blue-600 underline">Privacy Policy &amp; Subscription Terms</a></p>
+                  <h2 class="text-xl font-bold text-slate-800 mb-3">Asta Chamma — Classic Board Game (Web &amp; Google Play)</h2>
+                  <p class="text-slate-700 mb-2">Play 5&times;5 Asta Chamma and 9&times;9 Pedda Asta Chamma PRO directly in your browser or on Android in 2P, 3P, 4P, and 2&times;2 team matches with Gold, Silver &amp; Wooden boards.</p>
+                  <p><a href="/astachamma/" class="text-blue-600 font-semibold underline">Play Asta Chamma on Web</a> &middot; <a href="https://play.google.com/store/apps/details?id=com.aistudio.jiggyboard.svsiwn" target="_blank" rel="noopener noreferrer" class="text-blue-600 font-semibold underline">Get on Google Play</a> &middot; <a href="/astachamma/privacy-policy" class="text-blue-600 underline">Privacy Policy &amp; Subscription Terms</a></p>
                 </section>
                 <section class="mb-6">
                   <h2 class="text-xl font-bold text-slate-800 mb-3">Why Use the Offline Desktop &amp; Mobile PDF Reader?</h2>
@@ -774,6 +774,7 @@ export default defineConfig(() => {
             {loc: `${SITE_ORIGIN}/tools`, changefreq: 'weekly', priority: '0.95'},
             {loc: `${SITE_ORIGIN}/convert`, changefreq: 'weekly', priority: '0.9'},
             {loc: `${SITE_ORIGIN}/downloads`, changefreq: 'weekly', priority: '0.85'},
+            {loc: `${SITE_ORIGIN}/astachamma/`, changefreq: 'weekly', priority: '0.85'},
             ...FEATURE_PAGES.map((f) => ({
               loc: `${SITE_ORIGIN}${f.path}`,
               changefreq: 'weekly',
@@ -797,7 +798,7 @@ export default defineConfig(() => {
           }
 
           // Generate synchronized llms.txt listing all dedicated feature pages for AI crawlers
-          const llmsTxt = `# 123PDFWORLD\n\n> 123PDFWORLD (${SITE_ORIGIN}) is a free, non-server, privacy-first browser PDF suite for viewing, editing, designing fillable forms, signing, scanning, organizing, compressing, batch processing, running multilingual OCR, and converting PDF files directly on the user's device.\n\n## Core Hub Pages\n\n- [Home & Document Library](${SITE_ORIGIN}/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.\n- [PDF Viewer, Editor & Digital Signer](${SITE_ORIGIN}/editor): Direct in-place text editing, annotations, eSign, X.509 & USB DSC signing, 3D Flipbook mode, and Read Aloud.\n- [All PDF Tools Suite](${SITE_ORIGIN}/tools): Complete collection of 16+ specialized on-device PDF utilities.\n- [Live Camera & Hardware PDF Scanner](${SITE_ORIGIN}/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.\n- [Organize, Merge, Split & Compress PDFs](${SITE_ORIGIN}/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.\n- [Multilingual OCR & Office Converter](${SITE_ORIGIN}/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.\n- [Offline Reader Downloads](${SITE_ORIGIN}/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.\n\n## Dedicated Feature Pages\n\n${FEATURE_PAGES.map((f) => `- [${f.name}](${SITE_ORIGIN}${f.path}): ${f.description}`).join('\n')}\n\n## Company, Support & Policies\n\n- [About VIKSHIT BHARAT TECHNOLOGIES](${SITE_ORIGIN}/about)\n- [Support & Help Center](${SITE_ORIGIN}/support)\n- [Privacy Policy](${SITE_ORIGIN}/privacy)\n- [Terms & Conditions](${SITE_ORIGIN}/terms)\n- [XML Sitemap](${SITE_ORIGIN}/sitemap.xml)\n`;
+          const llmsTxt = `# 123PDFWORLD\n\n> 123PDFWORLD (${SITE_ORIGIN}) is a free, non-server, privacy-first browser PDF suite for viewing, editing, designing fillable forms, signing, scanning, organizing, compressing, batch processing, running multilingual OCR, and converting PDF files directly on the user's device.\n\n## Core Hub Pages\n\n- [Home & Document Library](${SITE_ORIGIN}/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.\n- [PDF Viewer, Editor & Digital Signer](${SITE_ORIGIN}/editor): Direct in-place text editing, annotations, eSign, X.509 & USB DSC signing, 3D Flipbook mode, and Read Aloud.\n- [All PDF Tools Suite](${SITE_ORIGIN}/tools): Complete collection of 16+ specialized on-device PDF utilities.\n- [Live Camera & Hardware PDF Scanner](${SITE_ORIGIN}/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.\n- [Organize, Merge, Split & Compress PDFs](${SITE_ORIGIN}/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.\n- [Multilingual OCR & Office Converter](${SITE_ORIGIN}/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.\n- [Offline Reader Downloads](${SITE_ORIGIN}/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.\n- [Asta Chamma & Pedda Asta Chamma (9x9) Web Game](${SITE_ORIGIN}/astachamma/): Play traditional 5x5 Asta Chamma and 9x9 Pedda Asta Chamma directly in your browser.\n\n## Dedicated Feature Pages\n\n${FEATURE_PAGES.map((f) => `- [${f.name}](${SITE_ORIGIN}${f.path}): ${f.description}`).join('\n')}\n\n## Company, Support & Policies\n\n- [About VIKSHIT BHARAT TECHNOLOGIES](${SITE_ORIGIN}/about)\n- [Support & Help Center](${SITE_ORIGIN}/support)\n- [Privacy Policy](${SITE_ORIGIN}/privacy)\n- [Terms & Conditions](${SITE_ORIGIN}/terms)\n- [XML Sitemap](${SITE_ORIGIN}/sitemap.xml)\n`;
           fs.writeFileSync(path.join(distDir, 'llms.txt'), llmsTxt, 'utf8');
           const publicLlmsPath = path.resolve(__dirname, 'public/llms.txt');
           if (fs.existsSync(path.dirname(publicLlmsPath))) {

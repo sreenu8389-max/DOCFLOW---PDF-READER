@@ -612,7 +612,7 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
               </h1>
 
               <p className="text-sm sm:text-base text-slate-600 dark:text-[#94a3b8] leading-relaxed">
-                Install the native 123PDFWORLD Offline PDF Reader on Windows, Linux, or Android, and download our Android board game Asta Chamma directly from Google Play.
+                Install the native 123PDFWORLD Offline PDF Reader on Windows, Linux, or Android, or play Asta Chamma directly on the web and Google Play.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -771,7 +771,7 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
               })}
             </div>
 
-            {/* Asta Chamma on Google Play Card */}
+            {/* Asta Chamma Web Game & Google Play Card */}
             <article
               id="app-card-astachamma"
               className="card-3d rounded-2xl bg-gradient-to-br from-amber-50/90 via-white to-orange-50/70 dark:from-[#1b1710] dark:via-[#111c34] dark:to-[#131a2e] border border-amber-300/80 dark:border-amber-500/35 p-6 flex flex-col md:flex-row md:items-center justify-between gap-5 shadow-sm"
@@ -782,19 +782,19 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-amber-800 dark:text-amber-300 font-semibold">
-                    <span>Android Game</span>
+                    <span>Playable on Web</span>
                     <span aria-hidden="true">&middot;</span>
-                    <span>Google Play Store</span>
+                    <span>Android &amp; Windows</span>
                     <span aria-hidden="true">&middot;</span>
                     <span>Free to Play</span>
                   </div>
                   <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-                    Asta Chamma — Classic Strategy Board Game
+                    Asta Chamma &amp; Pedda Asta Chamma (9&times;9)
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-[#cbd5e1] leading-relaxed">
-                    Play the traditional Indian board game offline with family or online in real-time 2P, 3P, 4P &amp; 2&times;2 team rooms with clickable invite links, live voice chat, Fair Bot teammates, and interactive 3D boards &amp; coin packs.
+                    Play classic 5&times;5 Asta Chamma and 9&times;9 Pedda Asta Chamma PRO directly in your browser — Gold, Silver &amp; Wooden boards, 2P/3P/4P &amp; 2&times;2 teams, Big &amp; Chinna Juvva, Auto-Zoom, plus Android &amp; Windows apps.
                   </p>
-                  <div className="pt-0.5 text-xs">
+                  <div className="pt-0.5 text-xs flex flex-wrap items-center gap-3">
                     <a
                       href="/astachamma/privacy-policy"
                       className="text-amber-700 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200 underline underline-offset-2 font-medium"
@@ -805,19 +805,23 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
+              <div className="flex flex-col items-stretch sm:items-end gap-2.5 shrink-0">
+                <a
+                  href="/astachamma/"
+                  className="btn-3d-prominent inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold text-white bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 shadow-[0_8px_20px_rgba(217,119,6,0.28)] transition-all whitespace-nowrap"
+                >
+                  <Gamepad2 className="w-4 h-4" />
+                  Play Asta Chamma on Web
+                </a>
                 <a
                   href="https://play.google.com/store/apps/details?id=com.aistudio.jiggyboard.svsiwn"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="btn-3d-prominent inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold text-white bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 shadow-[0_8px_20px_rgba(217,119,6,0.28)] transition-all whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-amber-900 bg-amber-100/90 hover:bg-amber-200/80 border border-amber-300/80 dark:text-amber-200 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 dark:border-amber-500/35 transition-colors whitespace-nowrap"
                 >
-                  <ExternalLink className="w-4 h-4" />
-                  Get Asta Chamma on Google Play
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Get Android App on Google Play
                 </a>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono text-center sm:text-right">
-                  com.aistudio.jiggyboard.svsiwn
-                </span>
               </div>
             </article>
 

@@ -103,11 +103,22 @@ const GITHUB_TESSDATA_FAST_BASE =
 
 const localModelAvailabilityCache = new Map<string, boolean>();
 
+function isAndroidWebViewRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nativeBridge = (window as unknown as {
+    docflowNative?: { isNativeDesktop?: boolean; platform?: string };
+  }).docflowNative;
+  return (
+    nativeBridge?.platform === 'android' ||
+    window.location.hostname === 'appassets.androidplatform.net'
+  );
+}
+
 /**
  * Checks whether all requested Tesseract `.traineddata.gz` files are locally hosted in `/ocr/`.
- * Native Desktop & Android offline Readers always bundle all 16 Indian models locally;
- * slim Firebase Hosting web builds omit `.traineddata.gz` to stay well under 32 MB and
- * automatically stream & PWA-cache them directly from GitHub `tesseract-ocr/tessdata_fast`.
+ * Desktop Electron (`file:` protocol) bundles all 16 Indian models locally;
+ * Android WebView (`https://appassets.androidplatform.net/`) and Web verify actual `.traineddata.gz`
+ * availability so missing/unbundled packs seamlessly fall back to GitHub `tesseract-ocr/tessdata_fast` when online.
  */
 async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Promise<boolean> {
   if (typeof window === 'undefined') return true;
@@ -117,10 +128,8 @@ async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Prom
   const isChromeExt =
     window.location.protocol === 'chrome-extension:' ||
     nativeBridge?.platform === 'chrome-extension';
-  if (
-    !isChromeExt &&
-    (nativeBridge?.isNativeDesktop || window.location.protocol === 'file:')
-  ) {
+  const isAndroid = isAndroidWebViewRuntime();
+  if (!isChromeExt && !isAndroid && window.location.protocol === 'file:') {
     return true;
   }
   const codes = tessCode
@@ -136,13 +145,23 @@ async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Prom
       continue;
     }
     try {
-      const res = await fetch(`${ocrBase}/${code}.traineddata.gz`, {
-        method: 'HEAD',
+      const url = `${ocrBase}/${code}.traineddata.gz`;
+      // Android WebViewAssetLoader handles GET cleanly; use AbortController after reading headers
+      // so we verify real asset existence without downloading the full multi-MB file twice.
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const res = await fetch(url, {
+        method: isAndroid ? 'GET' : 'HEAD',
         cache: 'force-cache',
+        signal: ctrl?.signal,
       });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       // Firebase Hosting SPA fallback rewrites missing files to index.html (200 text/html)
       const ok = res.ok && !ct.includes('text/html');
+      try {
+        ctrl?.abort();
+      } catch {
+        // ignore abort cleanup
+      }
       localModelAvailabilityCache.set(cacheKey, ok);
       if (!ok) return false;
     } catch {
@@ -154,15 +173,16 @@ async function areTrainedDataFilesLocal(ocrBase: string, tessCode: string): Prom
 }
 
 /**
- * Loads a fast, offline-capable Google Tesseract LSTM worker backed by bundled SIMD WASM.
+ * Loads a fast, offline-capable Google Tesseract LSTM worker backed by bundled WASM.
  * Uses locally bundled `/ocr/*.traineddata.gz` in the Desktop, Android & Chrome Extension offline Reader apps,
- * and seamlessly loads & caches language packs directly from GitHub `tesseract-ocr/tessdata_fast`
- * on slim web deployments where `.traineddata.gz` files are excluded from the Hosting ZIP.
+ * automatically falls back from SIMD -> non-SIMD WASM on devices without stable SIMD support,
+ * and falls back to GitHub `tesseract-ocr/tessdata_fast` when online if a local model is missing.
  */
 async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): Promise<ReusableTesseractWorker> {
   const isBundled = isOcrLangBundledOffline(lang);
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  const effectiveLang: OcrLanguageId = !isBundled && isOffline ? 'eng+hin+tel+tam' : lang;
+  const isAndroid = isAndroidWebViewRuntime();
+  const effectiveLang: OcrLanguageId = !isBundled && isOffline ? 'eng+hin' : lang;
   const tessCode = resolveTesseractLangCode(effectiveLang);
   const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
   const rawOcrPath = `${baseUrl}ocr`;
@@ -177,42 +197,71 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
   const existing = workerCache.get(cacheKey);
   if (existing) return existing;
 
-  // Keep memory bounded if switching between many different language packs
-  if (workerCache.size >= 2) {
+  // On Android WebView keep only 1 active Tesseract WASM worker in RAM to avoid OOM crashes;
+  // on desktop allow up to 2 cached workers for snappy language switching.
+  const maxCachedWorkers = isAndroid ? 1 : 2;
+  while (workerCache.size >= maxCachedWorkers) {
     const oldestKey = workerCache.keys().next().value;
-    if (oldestKey) {
-      const oldPromise = workerCache.get(oldestKey);
-      workerCache.delete(oldestKey);
-      oldPromise?.then((w) => w.terminate?.().catch(() => {})).catch(() => {});
-    }
+    if (!oldestKey) break;
+    const oldPromise = workerCache.get(oldestKey);
+    workerCache.delete(oldestKey);
+    oldPromise?.then((w) => w.terminate?.().catch(() => {})).catch(() => {});
   }
 
   const promise = (async () => {
     const tesseract = await import('tesseract.js');
-    const coreFile = supportsWasmSimd()
-      ? 'tesseract-core-simd-lstm.wasm.js'
-      : 'tesseract-core-lstm.wasm.js';
-    const worker = await tesseract.createWorker(tessCode, 1, {
-      workerPath: `${ocrBase}/worker.min.js`,
-      corePath: `${ocrBase}/${coreFile}`,
-      langPath: useLocalLangPath ? ocrBase : GITHUB_TESSDATA_FAST_BASE,
-      workerBlobURL: false,
-      gzip: useLocalLangPath,
-    });
-    const typedWorker = worker as unknown as ReusableTesseractWorker;
-    try {
-      await typedWorker.setParameters?.({
-        // PSM 3 (AUTO): Automatic multi-column & multi-section page layout segmentation
-        tessedit_pageseg_mode: '3',
-        preserve_interword_spaces: '1',
-        // Explicit 300 DPI stops Tesseract's 70-DPI noise filter from discarding small
-        // below-baseline Indic subscript consonants (Telugu ottulu / Kannada vattu / Odia phala)
-        user_defined_dpi: '300',
-      });
-    } catch {
-      // ignore optional parameter failures
+    const simdOk = supportsWasmSimd();
+    const coreCandidates = simdOk
+      ? ['tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js']
+      : ['tesseract-core-lstm.wasm.js'];
+
+    const sourceCandidates: Array<{ langPath: string; gzip: boolean }> = [];
+    if (useLocalLangPath) {
+      sourceCandidates.push({ langPath: ocrBase, gzip: true });
+      if (!isOffline) {
+        sourceCandidates.push({ langPath: GITHUB_TESSDATA_FAST_BASE, gzip: false });
+      }
+    } else if (!isOffline) {
+      sourceCandidates.push({ langPath: GITHUB_TESSDATA_FAST_BASE, gzip: false });
+    } else {
+      throw new Error(
+        `Offline OCR language pack (${tessCode}) is not installed locally. Connect to the internet once or update the app.`,
+      );
     }
-    return typedWorker;
+
+    let lastErr: unknown = null;
+    for (const src of sourceCandidates) {
+      for (const coreFile of coreCandidates) {
+        try {
+          const worker = await tesseract.createWorker(tessCode, 1, {
+            workerPath: `${ocrBase}/worker.min.js`,
+            corePath: `${ocrBase}/${coreFile}`,
+            langPath: src.langPath,
+            workerBlobURL: false,
+            gzip: src.gzip,
+            // Avoid redundant IndexedDB copies when reading straight from local APK/app assets
+            cacheMethod: src.langPath === ocrBase ? 'none' : 'write',
+          });
+          const typedWorker = worker as unknown as ReusableTesseractWorker;
+          try {
+            await typedWorker.setParameters?.({
+              // PSM 3 (AUTO): Automatic multi-column & multi-section page layout segmentation
+              tessedit_pageseg_mode: '3',
+              preserve_interword_spaces: '1',
+              // Explicit 300 DPI stops Tesseract's 70-DPI noise filter from discarding small
+              // below-baseline Indic subscript consonants (Telugu ottulu / Kannada vattu / Odia phala)
+              user_defined_dpi: '300',
+            });
+          } catch {
+            // ignore optional parameter failures
+          }
+          return typedWorker;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Unable to initialize OCR engine.');
   })().catch((err) => {
     workerCache.delete(cacheKey);
     throw err;
@@ -224,17 +273,20 @@ async function getOfflineOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): 
 
 /**
  * Pre-warms the fast SIMD Google Tesseract worker in the background so OCR Read starts instantly.
+ * Skipped for heavy 4-language combos on Android WebView to preserve phone RAM until needed.
  */
 export function prewarmOcrWorker(lang: OcrLanguageId = getSelectedOcrLang()): void {
   if (typeof window === 'undefined') return;
   if (!isOcrLangBundledOffline(lang)) return;
+  if (isAndroidWebViewRuntime() && lang.split('+').length > 2) return;
   void getOfflineOcrWorker(lang).catch(() => {});
 }
 
 /**
  * Prepares an OCR-optimized canvas:
- * - For Indic/complex scripts, preserves up to 2600px resolution so small below-baseline
- *   subscript consonants (Telugu ottulu, Kannada vattu, Devanagari half-forms) stay sharp.
+ * - For Indic/complex scripts, preserves high resolution so small below-baseline
+ *   subscript consonants (Telugu ottulu, Kannada vattu, Devanagari half-forms) stay sharp,
+ *   while capping safely at 1850px on Android WebView to prevent worker OOM crashes.
  * - For Vision AI (`forVisionAi: true`), preserves clean full-color RGB pixels without
  *   aggressive binarization/thresholding.
  * - For offline Tesseract, applies a gentle subscript-preserving contrast curve.
@@ -247,7 +299,8 @@ function prepareFastOcrCanvas(
   scaleX: number;
   scaleY: number;
 } {
-  const maxDim = opts?.highResIndic ? 2600 : 1800;
+  const isAndroid = isAndroidWebViewRuntime();
+  const maxDim = opts?.highResIndic ? (isAndroid ? 1850 : 2600) : isAndroid ? 1400 : 1800;
   const sw = Math.max(1, source.width);
   const sh = Math.max(1, source.height);
   const ratio = Math.min(1, maxDim / Math.max(sw, sh));
@@ -480,7 +533,7 @@ export async function ocrCanvasToRegions(
   pageHeightPt = 841.89,
   lang: OcrLanguageId = getSelectedOcrLang(),
   options?: { preferOnlineAi?: boolean; title?: string; extraGutters?: number[]; forReadAloud?: boolean },
-): Promise<{ text: string; regions: DetectedTextRegion[]; usedOnlineAi?: boolean }> {
+): Promise<{ text: string; regions: DetectedTextRegion[]; usedOnlineAi?: boolean; error?: string }> {
   const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
   const isIndicOrComplex = lang !== 'eng';
   const shouldTryGeminiFirst =
@@ -575,7 +628,20 @@ export async function ocrCanvasToRegions(
   }
 
   try {
-    const worker = await getOfflineOcrWorker(lang);
+    let activeLang: OcrLanguageId = lang;
+    let worker: ReusableTesseractWorker;
+    try {
+      worker = await getOfflineOcrWorker(activeLang);
+    } catch (firstErr) {
+      // On memory-constrained Android devices, a 4-model pack (eng+hin+tel+tam) can exceed WebView RAM.
+      // Retry gracefully with a lighter 2-model pack before failing.
+      if (activeLang.split('+').length > 2) {
+        activeLang = 'eng+hin';
+        worker = await getOfflineOcrWorker(activeLang);
+      } else {
+        throw firstErr;
+      }
+    }
     const { canvas: ocrCanvas } = prepareFastOcrCanvas(canvas, {
       highResIndic: isIndicOrComplex,
       forVisionAi: false,
@@ -699,8 +765,9 @@ export async function ocrCanvasToRegions(
       regions: [],
       usedOnlineAi: Boolean(geminiText),
     };
-  } catch {
-    return { text: geminiText, regions: [], usedOnlineAi: Boolean(geminiText) };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'OCR engine failed on this page.';
+    return { text: geminiText, regions: [], usedOnlineAi: Boolean(geminiText), error: errMsg };
   }
 }
 

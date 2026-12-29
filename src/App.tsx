@@ -2422,7 +2422,9 @@ function DocFlowShell() {
                   ? 'hidden'
                   : 'hidden md:flex'
                 : 'flex'
-          } h-[68px] w-full max-w-full min-w-0 overflow-x-auto docflow-header-scroll bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
+          } ${
+            getDocFlowNative()?.platform === 'android' ? 'h-[56px]' : 'h-[68px]'
+          } w-full max-w-full min-w-0 overflow-x-auto docflow-header-scroll bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
         >
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
@@ -2442,37 +2444,39 @@ function DocFlowShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                const native = getDocFlowNative();
-                if (native) {
-                  void native.pickPdfFiles().then((payloads) => {
-                    if (!payloads?.length) return;
-                    const files = payloads.map((p) => {
-                      const b = p.bytes instanceof Uint8Array ? p.bytes : new Uint8Array(p.bytes);
-                      const copy = new Uint8Array(b.byteLength);
-                      copy.set(b);
-                      return new File([copy.buffer], p.fileName || 'document.pdf', {
-                        type: 'application/pdf',
+            {getDocFlowNative()?.platform !== 'android' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const native = getDocFlowNative();
+                  if (native) {
+                    void native.pickPdfFiles().then((payloads) => {
+                      if (!payloads?.length) return;
+                      const files = payloads.map((p) => {
+                        const b = p.bytes instanceof Uint8Array ? p.bytes : new Uint8Array(p.bytes);
+                        const copy = new Uint8Array(b.byteLength);
+                        copy.set(b);
+                        return new File([copy.buffer], p.fileName || 'document.pdf', {
+                          type: 'application/pdf',
+                        });
                       });
+                      void handleUploadFiles(
+                        files,
+                        payloads.map((p) => p.filePath || ''),
+                      );
                     });
-                    void handleUploadFiles(
-                      files,
-                      payloads.map((p) => p.filePath || ''),
-                    );
-                  });
-                  return;
-                }
-                globalOpenInputRef.current?.click();
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white whitespace-nowrap"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
-              <span className="hidden sm:inline">Open PDF</span>
-            </button>
+                    return;
+                  }
+                  globalOpenInputRef.current?.click();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
+                <span className="hidden sm:inline">Open PDF</span>
+              </button>
+            )}
 
-            {!isAirGapDesktop && (
+            {!isAirGapDesktop && getDocFlowNative()?.platform !== 'android' && (
               <button
                 type="button"
                 onClick={() => {

@@ -402,6 +402,28 @@ async function startServer() {
     ),
   );
 
+  // Serve standalone Asta Chamma Web Game directly at /astachamma and /astachamma/
+  const astachammaDir =
+    process.env.NODE_ENV === 'production'
+      ? path.resolve(__dirname, 'dist', 'astachamma')
+      : path.resolve(__dirname, 'public', 'astachamma');
+  app.use('/astachamma/assets', express.static(path.join(astachammaDir, 'assets'), { maxAge: '30d', immutable: true }));
+  app.get(['/astachamma', '/astachamma/', '/astachamma/index.html'], (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.sendFile(path.join(astachammaDir, 'index.html'));
+  });
+  app.get(['/astachamma/join', '/astachamma/join/', '/astachamma/join.html'], (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.sendFile(path.join(astachammaDir, 'join.html'));
+  });
+  app.get(
+    ['/astachamma/privacy-policy', '/astachamma/privacy-policy/', '/astachamma/privacy-policy.html'],
+    (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.sendFile(path.join(astachammaDir, 'privacy-policy.html'));
+    },
+  );
+
   // Server-side Admin Verification (Firebase ID Token or Google OAuth2 Access Token bound to this app)
   const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'sreenu8389@gmail.com').trim().toLowerCase();
   const firebaseWebConfig = (() => {
