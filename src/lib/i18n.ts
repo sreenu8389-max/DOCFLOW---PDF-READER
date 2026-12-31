@@ -78,6 +78,7 @@ export type TranslationKey =
   | 'tools.pageNumbers'
   | 'tools.watermark'
   | 'tools.crop'
+  | 'tools.protect'
   | 'tools.unlock'
   | 'tools.repair'
   | 'tools.pdfa'
@@ -87,6 +88,7 @@ export type TranslationKey =
   | 'tools.pptToPdf'
   | 'tools.htmlToPdf'
   | 'tools.forms'
+  | 'tools.omrGenerator'
   | 'tools.compare'
   | 'tools.redact'
   | 'tools.printReady'
@@ -100,7 +102,7 @@ export type TranslationKey =
   | 'tools.sourcePdf';
 
 const EN_DICT: Record<TranslationKey, string> = {
-  'nav.library': 'Library',
+  'nav.library': 'Home',
   'nav.viewer': 'Viewer & Editor',
   'nav.scanner': 'Scanner',
   'nav.organizer': 'Organize',
@@ -118,6 +120,7 @@ const EN_DICT: Record<TranslationKey, string> = {
   'tools.pageNumbers': 'Add Page Numbers',
   'tools.watermark': 'Add Watermark',
   'tools.crop': 'Crop PDF',
+  'tools.protect': 'Protect & Blockchain Seal',
   'tools.unlock': 'Unlock PDF',
   'tools.repair': 'Repair PDF',
   'tools.pdfa': 'PDF to PDF/A-2b',
@@ -127,6 +130,7 @@ const EN_DICT: Record<TranslationKey, string> = {
   'tools.pptToPdf': 'PowerPoint to PDF',
   'tools.htmlToPdf': 'HTML to PDF',
   'tools.forms': 'PDF Forms',
+  'tools.omrGenerator': 'OMR Answer Sheet',
   'tools.compare': 'Compare PDF',
   'tools.redact': 'Permanent Redact',
   'tools.printReady': 'Print-Ready PDF',
@@ -143,7 +147,7 @@ const EN_DICT: Record<TranslationKey, string> = {
 const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string>>> = {
   en: EN_DICT,
   hi: {
-    'nav.library': 'लाइब्रेरी',
+    'nav.library': 'होम',
     'nav.viewer': 'व्यूअर और एडिटर',
     'nav.scanner': 'स्कैनर',
     'nav.organizer': 'व्यवस्थित करें',
@@ -181,7 +185,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'स्रोत PDF दस्तावेज़',
   },
   te: {
-    'nav.library': 'లైబ్రరీ',
+    'nav.library': 'హోమ్',
     'nav.viewer': 'వ్యూయర్ & ఎడిటర్',
     'nav.scanner': 'స్కానర్',
     'nav.organizer': 'ఆర్గనైజ్',
@@ -219,7 +223,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'మూల PDF డాక్యుమెంట్',
   },
   ta: {
-    'nav.library': 'நூலகம்',
+    'nav.library': 'முகப்பு',
     'nav.viewer': 'காட்சி & திருத்தி',
     'nav.scanner': 'ஸ்கேனர்',
     'nav.organizer': 'ஒழுங்கமை',
@@ -255,7 +259,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'மூல PDF ஆவணம்',
   },
   kn: {
-    'nav.library': 'ಲೈಬ್ರರಿ',
+    'nav.library': 'ಮುಖಪುಟ',
     'nav.viewer': 'ವೀಕ್ಷಕ ಮತ್ತು ಸಂಪಾದಕ',
     'nav.scanner': 'ಸ್ಕ್ಯಾನರ್',
     'nav.organizer': 'ಸಂಘಟಿಸಿ',
@@ -276,7 +280,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'ಲೈಬ್ರರಿಯಲ್ಲಿ ಉಳಿಸಿ',
   },
   ml: {
-    'nav.library': 'ലൈബ്രറി',
+    'nav.library': 'ഹോം',
     'nav.viewer': 'വ്യൂവർ & എഡിറ്റർ',
     'nav.scanner': 'സ്കാനർ',
     'nav.organizer': 'ക്രമീകരിക്കുക',
@@ -297,7 +301,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'ലൈബ്രറിയിൽ സേവ് ചെയ്യുക',
   },
   bn: {
-    'nav.library': 'লাইব্রেরি',
+    'nav.library': 'হোম',
     'nav.viewer': 'ভিউয়ার ও এডিটর',
     'nav.scanner': 'স্ক্যানার',
     'nav.organizer': 'সাজান',
@@ -318,7 +322,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'লাইব্রেরিতে সংরক্ষণ করুন',
   },
   mr: {
-    'nav.library': 'लायब्ररी',
+    'nav.library': 'होम',
     'nav.viewer': 'व्ह्यूअर व एडिटर',
     'nav.scanner': 'स्कॅनर',
     'nav.organizer': 'व्यवस्थित करा',
@@ -339,7 +343,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'लायब्ररीत जतन करा',
   },
   gu: {
-    'nav.library': 'લાઇબ્રેરી',
+    'nav.library': 'હોમ',
     'nav.viewer': 'વ્યૂઅર અને એડિટર',
     'nav.scanner': 'સ્કેનર',
     'nav.organizer': 'ગોઠવો',
@@ -360,7 +364,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'લાઇબ્રેરીમાં સાચવો',
   },
   pa: {
-    'nav.library': 'ਲਾਇਬ੍ਰੇਰੀ',
+    'nav.library': 'ਹੋਮ',
     'nav.viewer': 'ਵਿਊਅਰ ਅਤੇ ਐਡੀਟਰ',
     'nav.scanner': 'ਸਕੈਨਰ',
     'nav.organizer': 'ਵਿਵਸਥਿਤ ਕਰੋ',
@@ -381,7 +385,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'ਲਾਇਬ੍ਰੇਰੀ ਵਿੱਚ ਸੇਵ ਕਰੋ',
   },
   ur: {
-    'nav.library': 'لائبریری',
+    'nav.library': 'ہوم',
     'nav.viewer': 'ویور اور ایڈیٹر',
     'nav.scanner': 'اسکینر',
     'nav.organizer': 'ترتیب دیں',
@@ -407,7 +411,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'لائبریری میں محفوظ کریں',
   },
   ar: {
-    'nav.library': 'المكتبة',
+    'nav.library': 'الرئيسية',
     'nav.viewer': 'العارض والمحرر',
     'nav.scanner': 'الماسح الضوئي',
     'nav.organizer': 'تنظيم',
@@ -445,7 +449,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'مستند PDF المصدر',
   },
   es: {
-    'nav.library': 'Biblioteca',
+    'nav.library': 'Inicio',
     'nav.viewer': 'Visor y Editor',
     'nav.scanner': 'Escáner',
     'nav.organizer': 'Organizar',
@@ -481,7 +485,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'Documento PDF de origen',
   },
   fr: {
-    'nav.library': 'Bibliothèque',
+    'nav.library': 'Accueil',
     'nav.viewer': 'Lecteur & Éditeur',
     'nav.scanner': 'Scanner',
     'nav.organizer': 'Organiser',
@@ -517,7 +521,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'Document PDF source',
   },
   de: {
-    'nav.library': 'Bibliothek',
+    'nav.library': 'Startseite',
     'nav.viewer': 'Viewer & Editor',
     'nav.scanner': 'Scanner',
     'nav.organizer': 'Organisieren',
@@ -553,7 +557,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': 'Quell-PDF-Dokument',
   },
   pt: {
-    'nav.library': 'Biblioteca',
+    'nav.library': 'Início',
     'nav.viewer': 'Visualizador e Editor',
     'nav.scanner': 'Scanner',
     'nav.organizer': 'Organizar',
@@ -579,7 +583,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'Salvar na Biblioteca',
   },
   ru: {
-    'nav.library': 'Библиотека',
+    'nav.library': 'Главная',
     'nav.viewer': 'Просмотр и Редактор',
     'nav.scanner': 'Сканер',
     'nav.organizer': 'Организация',
@@ -612,7 +616,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.saveToLibrary': 'Сохранить в библиотеку',
   },
   zh: {
-    'nav.library': '文档库',
+    'nav.library': '主页',
     'nav.viewer': '阅读与编辑',
     'nav.scanner': '扫描仪',
     'nav.organizer': '页面整理',
@@ -650,7 +654,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.sourcePdf': '源 PDF 文档',
   },
   ja: {
-    'nav.library': 'ライブラリ',
+    'nav.library': 'ホーム',
     'nav.viewer': 'ビューアー・編集',
     'nav.scanner': 'スキャナー',
     'nav.organizer': 'ページ整理',
@@ -684,7 +688,7 @@ const TRANSLATIONS: Record<UiLanguageCode, Partial<Record<TranslationKey, string
     'tools.savedInLibrary': '保存済み',
   },
   ko: {
-    'nav.library': '라이브러리',
+    'nav.library': '홈',
     'nav.viewer': '뷰어 및 편집기',
     'nav.scanner': '스캐너',
     'nav.organizer': '페이지 정리',

@@ -3,9 +3,10 @@ import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 
 interface DocFlowLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
-  layout?: 'stacked' | 'horizontal';
+  layout?: 'stacked' | 'horizontal' | 'editorial';
   showWordmark?: boolean;
   tone?: 'light' | 'dark' | 'auto';
+  redWordmarkClassName?: string;
 }
 
 export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
@@ -13,24 +14,61 @@ export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
   layout = 'stacked',
   showWordmark = true,
   tone = 'auto',
+  redWordmarkClassName,
 }) => {
+  if (layout === 'editorial') {
+    const markSize =
+      size === 'sm'
+        ? 'text-base px-1.5 py-0'
+        : size === 'lg'
+          ? 'text-2xl px-2.5 py-0.5'
+          : 'text-[1.15rem] sm:text-[1.3rem] px-2 py-0.5';
+    const titleSize =
+      size === 'sm'
+        ? 'text-xs'
+        : size === 'lg'
+          ? 'text-base'
+          : 'text-[0.82rem] sm:text-[0.94rem]';
+    return (
+      <span className="inline-flex items-baseline gap-2.5 shrink-0 select-none text-[#0F172A] dark:text-[#EDF2F7]">
+        <span
+          className={`font-display font-bold border border-[#0F172A] dark:border-[#EDF2F7]/70 bg-[#FFFFFF] dark:bg-[#111827] tracking-[-0.02em] leading-tight ${markSize}`}
+        >
+          123
+        </span>
+        {showWordmark && (
+          <span
+            className={`font-display font-normal tracking-[0.14em] uppercase leading-none whitespace-nowrap ${titleSize}`}
+          >
+            123PDF
+            <span
+              className={`italic text-[#1D4ED8] dark:text-[#60A5FA]${redWordmarkClassName ? ` ${redWordmarkClassName}` : ''}`}
+            >
+              WORLD
+            </span>
+          </span>
+        )}
+      </span>
+    );
+  }
+
   const isStacked = layout === 'stacked';
 
   const iconBox = isStacked
     ? size === 'sm'
-      ? 'w-10 h-10 rounded-xl p-1'
+      ? 'w-10 h-10 p-1'
       : size === 'xl'
-        ? 'w-24 h-24 sm:w-28 sm:h-28 lg:w-32 lg:h-32 xl:w-36 xl:h-36 rounded-3xl p-1.5'
+        ? 'w-24 h-24 sm:w-28 sm:h-28 lg:w-32 lg:h-32 xl:w-36 xl:h-36 p-1.5'
         : size === 'lg'
-          ? 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl p-1'
-          : 'w-12 h-12 sm:w-14 sm:h-14 rounded-2xl p-1'
+          ? 'w-16 h-16 sm:w-20 sm:h-20 p-1'
+          : 'w-12 h-12 sm:w-14 sm:h-14 p-1'
     : size === 'sm'
-      ? 'w-10 h-10 rounded-xl p-1'
+      ? 'w-10 h-10 p-1'
       : size === 'xl'
-        ? 'w-24 h-24 sm:w-28 sm:h-28 rounded-3xl p-1.5'
+        ? 'w-24 h-24 sm:w-28 sm:h-28 p-1.5'
         : size === 'lg'
-          ? 'w-16 h-16 rounded-2xl p-1'
-          : 'w-12 h-12 rounded-xl p-1';
+          ? 'w-16 h-16 p-1'
+          : 'w-12 h-12 p-1';
 
   const textSize = isStacked
     ? size === 'sm'
@@ -49,36 +87,25 @@ export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
           : 'text-lg sm:text-xl';
 
   const boxTone =
-    size === 'xl'
-      ? tone === 'dark'
-        ? 'bg-white ring-2 ring-white/30 shadow-[0_12px_32px_rgba(0,0,0,0.45)]'
-        : 'bg-white ring-1 ring-slate-200/90 shadow-[0_10px_28px_rgba(37,99,235,0.16)] dark:bg-white dark:ring-white/30 dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]'
-      : tone === 'dark'
-        ? 'bg-white ring-1 ring-white/25 shadow-[0_4px_14px_rgba(0,0,0,0.35)]'
-        : tone === 'light'
-          ? 'bg-white ring-1 ring-slate-200/90 shadow-[0_4px_12px_rgba(15,23,42,0.1)]'
-          : 'bg-white ring-1 ring-slate-200/90 shadow-[0_4px_12px_rgba(15,23,42,0.1)] dark:bg-white dark:ring-white/25 dark:shadow-[0_4px_14px_rgba(0,0,0,0.38)]';
+    tone === 'dark'
+      ? 'bg-[#FFFFFF] border border-[#EDF2F7]/30'
+      : tone === 'light'
+        ? 'bg-[#FFFFFF] border border-[#0F172A]/25'
+        : 'bg-[#FFFFFF] border border-[#0F172A]/25 dark:border-[#EDF2F7]/30';
 
   const wordmarkTone =
     tone === 'dark'
-      ? 'text-white'
+      ? 'text-[#EDF2F7]'
       : tone === 'light'
-        ? 'text-slate-900'
-        : 'text-slate-900 dark:text-white';
+        ? 'text-[#0F172A]'
+        : 'text-[#0F172A] dark:text-[#EDF2F7]';
 
   const redTone =
     tone === 'dark'
-      ? 'text-[#fb7185]'
+      ? 'text-[#60A5FA]'
       : tone === 'light'
-        ? 'text-red-600'
-        : 'text-red-600 dark:text-[#fb7185]';
-
-  const blueTone =
-    tone === 'dark'
-      ? 'text-[#38bdf8]'
-      : tone === 'light'
-        ? 'text-blue-600'
-        : 'text-blue-600 dark:text-[#38bdf8]';
+        ? 'text-[#1D4ED8]'
+        : 'text-[#1D4ED8] dark:text-[#60A5FA]';
 
   return (
     <span
@@ -103,10 +130,10 @@ export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
 
       {showWordmark && (
         <span
-          className={`font-display font-black tracking-[-0.025em] leading-none whitespace-nowrap ${textSize} ${wordmarkTone}`}
+          className={`font-display font-bold tracking-[0.06em] uppercase leading-none whitespace-nowrap ${textSize} ${wordmarkTone}`}
         >
-          <span className={redTone}>123PDF</span>
-          <span className={blueTone}>WORLD</span>
+          <span className={redWordmarkClassName || undefined}>123PDF</span>
+          <span className={`italic ${redTone}`}>WORLD</span>
         </span>
       )}
     </span>

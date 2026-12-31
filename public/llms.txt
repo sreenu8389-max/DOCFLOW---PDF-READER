@@ -16,6 +16,7 @@
 ## Dedicated Feature Pages
 
 - [Fillable PDF Form Creator](https://123pdfworld.com/tools/pdf-form): Create interactive fillable PDF forms with text boxes, dropdowns, OMR grids, Indic scripts, and countdown timers free in your browser with zero uploads.
+- [Fillable OMR Answer Sheet Generator](https://123pdfworld.com/tools/omr-sheet-generator): Generate custom interactive fillable OMR Answer Sheet PDFs directly without uploading any file. Pick 1–500 questions and custom options (A–Z, 1–99, 0–99, T/F).
 - [Add Page Numbers to PDF](https://123pdfworld.com/tools/page-numbers): Insert customizable page numbers in PDF headers or footers with starting page rules, margins, and fonts free locally in your browser.
 - [Add Watermark to PDF](https://123pdfworld.com/tools/watermark): Stamp diagonal text or transparent PNG/JPG logo watermarks across PDF pages in any script, single or tiled, 100% locally in your browser.
 - [Crop PDF Margins](https://123pdfworld.com/tools/crop-pdf): Trim white margins, headers, or scanner borders from all or selected PDF pages accurately with live visual crop guides—100% offline.

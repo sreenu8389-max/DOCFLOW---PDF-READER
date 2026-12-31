@@ -61,18 +61,18 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
 }) => {
   const toneClass =
     tone === 'dark'
-      ? 'bg-white/[0.04] text-[#f8fafc] border border-blue-500/40 hover:bg-white/[0.09] hover:border-blue-400/70'
+      ? 'bg-[#111827] text-[#EDF2F7] border border-[#EDF2F7]/30 hover:border-[#60A5FA] hover:text-[#60A5FA]'
       : tone === 'light'
-        ? 'bg-white text-slate-800 border border-slate-300 shadow-xs hover:bg-slate-50 hover:border-blue-400'
-        : 'bg-white text-slate-800 border border-slate-200 shadow-xs hover:bg-slate-50 hover:border-blue-400 dark:bg-white/[0.04] dark:text-[#f8fafc] dark:border-blue-500/40 dark:hover:bg-white/[0.09] dark:hover:border-blue-400/70';
+        ? 'bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/35 hover:border-[#1D4ED8] hover:text-[#1D4ED8]'
+        : 'bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/35 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/30 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA]';
 
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2 rounded-[10px] disabled:opacity-50 disabled:cursor-not-allowed font-semibold transition-all whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${toneClass} ${
-        compact ? 'px-3.5 py-2 text-xs' : 'px-4 py-2.5 text-sm'
+      className={`inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed font-medium transition-all whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${toneClass} ${
+        compact ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm'
       } ${className}`}
     >
       <span className="w-4 h-4 shrink-0 flex items-center justify-center" aria-hidden="true">

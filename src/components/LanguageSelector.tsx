@@ -36,18 +36,18 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
         aria-expanded={open}
         aria-label={`${t('header.language')}: ${meta.nativeName}`}
         title={`${t('header.language')}: ${meta.nativeName} (${meta.englishName})`}
-        className={`inline-flex items-center gap-1.5 rounded-xl border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+        className={`inline-flex items-center gap-1.5 border text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
           compact ? 'px-2 py-1.5' : 'px-2.5 py-1.5'
         } ${
           lang !== 'en'
-            ? 'bg-blue-50 text-blue-700 border-blue-300 hover:border-blue-400 dark:bg-blue-500/15 dark:text-blue-200 dark:border-blue-400/40'
-            : 'bg-white text-slate-700 border-slate-200 hover:border-blue-400 hover:text-slate-900 dark:bg-white/[0.04] dark:text-slate-100 dark:border-white/[0.08] dark:hover:bg-white/[0.09] dark:hover:border-blue-400/50'
+            ? 'bg-[#1D4ED8]/10 text-[#1D4ED8] border-[#1D4ED8] dark:bg-[#60A5FA]/15 dark:text-[#60A5FA] dark:border-[#60A5FA]'
+            : 'bg-[#FFFFFF] text-[#0F172A] border-[#0F172A]/25 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA]'
         }`}
       >
         {isTranslating ? (
-          <Loader2 className="w-5 h-5 shrink-0 text-blue-600 dark:text-sky-400 animate-spin" />
+          <Loader2 className="w-4 h-4 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA] animate-spin" />
         ) : (
-          <Cartoon3DIcon name="globe" size="sm" animate={false} />
+          <Cartoon3DIcon name="globe" size="xs" animate={false} />
         )}
         {!compact && (
           <span data-no-translate="true" className="hidden xl:inline max-w-[74px] truncate">
@@ -65,11 +65,11 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
         onClose={handleClose}
         role="menu"
         ariaLabel="Interface language"
-        className="w-68 rounded-2xl bg-white dark:bg-[#111c34] border border-slate-200 dark:border-white/12 shadow-2xl p-2 flex flex-col overflow-hidden"
+        className="w-68 bg-[#FFFFFF] dark:bg-[#111827] border border-[#0F172A]/30 dark:border-[#EDF2F7]/25 shadow-xl p-2 flex flex-col overflow-hidden"
       >
-        <div className="px-1.5 pb-2 border-b border-slate-100 dark:border-white/[0.08] mb-1.5 space-y-1.5 shrink-0">
+        <div className="px-1.5 pb-2 border-b border-[#0F172A]/15 dark:border-[#EDF2F7]/15 mb-1.5 space-y-1.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#64748B] dark:text-[#94A3B8]">
               {t('header.language')} ({UI_LANGUAGES.length})
             </span>
             {lang !== 'en' && (
@@ -82,7 +82,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
                   setOpen(false);
                   setQuery('');
                 }}
-                className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                className="text-[10px] font-mono font-semibold text-[#1D4ED8] dark:text-[#60A5FA] hover:underline"
               >
                 English
               </button>
@@ -93,10 +93,10 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search language..."
-            className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full px-2.5 py-1.5 text-xs border border-[#0F172A]/25 dark:border-[#EDF2F7]/20 bg-[#EDF2F7] dark:bg-[#0F172A] text-[#0F172A] dark:text-[#EDF2F7] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D4ED8]"
           />
           {isTranslating && (
-            <div className="flex items-center gap-1.5 text-[10px] font-medium text-blue-600 dark:text-blue-300">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono font-medium text-[#1D4ED8] dark:text-[#60A5FA]">
               <Loader2 className="w-3 h-3 animate-spin shrink-0" />
               <span>Translating full website...</span>
             </div>
@@ -120,25 +120,31 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({ compact = fa
                   setOpen(false);
                   setQuery('');
                 }}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left transition-colors ${
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors ${
                   selected
-                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/[0.06]'
+                    ? 'bg-[#0F172A] text-[#EDF2F7] dark:bg-[#EDF2F7] dark:text-[#0F172A]'
+                    : 'text-[#0F172A] hover:bg-[#0F172A]/6 dark:text-[#EDF2F7] dark:hover:bg-[#EDF2F7]/10'
                 }`}
               >
                 <span className="min-w-0">
                   <span className="block text-xs font-semibold truncate">{item.nativeName}</span>
-                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  <span
+                    className={`block text-[10px] truncate ${
+                      selected
+                        ? 'text-[#EDF2F7]/75 dark:text-[#0F172A]/75'
+                        : 'text-[#64748B] dark:text-[#94A3B8]'
+                    }`}
+                  >
                     {item.englishName}
                     {item.dir === 'rtl' ? ' · RTL' : ''}
                   </span>
                 </span>
-                {selected && <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />}
+                {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
               </button>
             );
           })}
           {filtered.length === 0 && (
-            <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="py-4 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">
               No matching language
             </div>
           )}

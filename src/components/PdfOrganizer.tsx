@@ -18,6 +18,7 @@ import {
   Scissors,
   Square,
   Trash2,
+  Upload,
   X,
   ZoomIn,
   ZoomOut,
@@ -48,6 +49,7 @@ interface PdfOrganizerProps {
   onSelectDoc: (doc: DocFlowDocument) => void;
   onSaveNewPdf: (bytes: Uint8Array, title: string, sourceType: DocFlowDocument['sourceType']) => Promise<void>;
   onUpdateExistingPdf: (docId: string, bytes: Uint8Array) => Promise<void>;
+  onUploadFiles?: (files: FileList | File[]) => void;
 }
 
 interface PageTile {
@@ -84,7 +86,9 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
   onSelectDoc,
   onSaveNewPdf,
   onUpdateExistingPdf,
+  onUploadFiles,
 }) => {
+  const organizerUploadRef = useRef<HTMLInputElement | null>(null);
   const [tiles, setTiles] = useState<PageTile[]>([]);
   const [initialPageCount, setInitialPageCount] = useState(0);
   const [loadingPages, setLoadingPages] = useState(false);
@@ -685,6 +689,31 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onUploadFiles && (
+            <>
+              <input
+                ref={organizerUploadRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onUploadFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => organizerUploadRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg whitespace-nowrap shadow-xs"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Upload PDF
+              </button>
+            </>
+          )}
           {lastSavedPdf && (
             <button
               type="button"
@@ -784,9 +813,21 @@ export const PdfOrganizer: React.FC<PdfOrganizerProps> = ({
           </div>
 
           {!activeDoc ? (
-            <p className="text-sm text-slate-500 py-6 text-center">
-              Select a document above to reorder, rotate, delete, or split its pages.
-            </p>
+            <div className="py-6 text-center space-y-3">
+              <p className="text-sm text-slate-500">
+                Select a document above or upload a PDF to reorder, rotate, delete, or split its pages.
+              </p>
+              {onUploadFiles && (
+                <button
+                  type="button"
+                  onClick={() => organizerUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload PDF from Device
+                </button>
+              )}
+            </div>
           ) : loadingPages ? (
             <p className="text-sm text-slate-500 py-6 text-center">Rendering page grid...</p>
           ) : (

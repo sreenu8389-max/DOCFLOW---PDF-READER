@@ -713,7 +713,12 @@ class MainActivity : AppCompatActivity() {
                     url.startsWith("https://") ||
                     url.startsWith("http://") ||
                     url.startsWith("mailto:") ||
-                    url.startsWith("tel:")
+                    url.startsWith("tel:") ||
+                    url.startsWith("upi://") ||
+                    url.startsWith("tez://") ||
+                    url.startsWith("phonepe://") ||
+                    url.startsWith("paytmmp://") ||
+                    url.startsWith("bhim://")
                 ) {
                     openExternalUrl(url)
                     return true

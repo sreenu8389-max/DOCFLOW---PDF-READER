@@ -68,7 +68,7 @@ export const SiteRatingCompactBadge: React.FC<SiteRatingCompactBadgeProps> = ({ 
           document.getElementById('rate-123pdfworld')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }}
-      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100/90 dark:bg-amber-500/12 dark:hover:bg-amber-500/20 border border-amber-200/90 dark:border-amber-400/25 text-[11px] font-bold text-amber-800 dark:text-amber-300 transition-all shadow-2xs"
+      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#FFFFFF] hover:border-[#1D4ED8] dark:bg-[#111827] dark:hover:border-[#60A5FA] border border-[var(--line)] font-mono text-[10.5px] uppercase tracking-[0.06em] text-[#0F172A] dark:text-[#EDF2F7] transition-all"
       title="Rate 123PDFWORLD with 5 Stars"
     >
       <span className="inline-flex items-center gap-0.5" aria-hidden="true">
@@ -77,8 +77,8 @@ export const SiteRatingCompactBadge: React.FC<SiteRatingCompactBadgeProps> = ({ 
             key={n}
             className={`w-3 h-3 ${
               n <= filledCount
-                ? 'fill-amber-400 text-amber-500'
-                : 'fill-transparent text-amber-300 dark:text-amber-500/40'
+                ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]'
+                : 'fill-transparent text-[#0F172A]/25 dark:text-[#EDF2F7]/25'
             }`}
           />
         ))}
@@ -182,31 +182,31 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
     <section
       id="rate-123pdfworld"
       aria-labelledby="site-rating-heading"
-      className="rounded-[22px] bg-white dark:bg-[#111c34] border border-slate-200/90 dark:border-white/[0.08] shadow-xs dark:shadow-none overflow-hidden"
+      className="bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] overflow-hidden"
     >
       <div className="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Live Average Score & 5-Star Breakdown */}
         <div className="lg:col-span-5 space-y-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-sm shrink-0">
-              <Star className="w-6 h-6 fill-white text-white" />
+            <div className="w-10 h-10 bg-[#0F172A] dark:bg-[#EDF2F7] text-[#EDF2F7] dark:text-[#0F172A] flex items-center justify-center shrink-0">
+              <Star className="w-5 h-5 fill-current" />
             </div>
             <div>
               <h2
                 id="site-rating-heading"
-                className="font-display text-lg font-extrabold text-slate-900 dark:text-white leading-tight"
+                className="font-display text-lg font-medium text-[#0F172A] dark:text-[#EDF2F7] leading-tight"
               >
                 Rate 123PDFWORLD
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
                 Help others discover our free privacy-first PDF suite
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-5 p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-500/[0.07] border border-amber-200/70 dark:border-amber-400/20">
+          <div className="flex items-center gap-5 p-4 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)]">
             <div className="text-center shrink-0 min-w-[84px]">
-              <div className="font-display text-4xl font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+              <div className="font-display text-4xl font-medium tracking-tight text-[#0F172A] dark:text-[#EDF2F7] tabular-nums">
                 {summary.totalRatings > 0 ? summary.average.toFixed(1) : '5.0'}
               </div>
               <div className="flex items-center justify-center gap-0.5 mt-1" aria-hidden="true">
@@ -218,17 +218,17 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                       key={n}
                       className={`w-3.5 h-3.5 ${
                         active
-                          ? 'fill-amber-400 text-amber-500'
-                          : 'fill-transparent text-slate-300 dark:text-slate-600'
+                          ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]'
+                          : 'fill-transparent text-[#0F172A]/25 dark:text-[#EDF2F7]/25'
                       }`}
                     />
                   );
                 })}
               </div>
-              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
+              <div className="font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] mt-1 tabular-nums">
                 {summary.totalRatings > 0
                   ? `${summary.totalRatings} ${summary.totalRatings === 1 ? 'rating' : 'ratings'}`
-                  : 'Be the first!'}
+                  : 'Be the first'}
               </div>
             </div>
 
@@ -239,17 +239,17 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                   summary.totalRatings > 0 ? Math.round((count / summary.totalRatings) * 100) : 0;
                 return (
                   <div key={tier} className="flex items-center gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-0.5 font-bold text-slate-700 dark:text-slate-300 w-7 shrink-0 tabular-nums">
+                    <span className="inline-flex items-center gap-0.5 font-mono font-semibold text-[#0F172A] dark:text-[#EDF2F7] w-7 shrink-0 tabular-nums">
                       {tier}
-                      <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+                      <Star className="w-2.5 h-2.5 fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]" />
                     </span>
-                    <div className="flex-1 h-2 rounded-full bg-amber-200/60 dark:bg-white/10 overflow-hidden">
+                    <div className="flex-1 h-1.5 bg-[#0F172A]/12 dark:bg-[#EDF2F7]/12 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-500"
+                        className="h-full bg-[#1D4ED8] dark:bg-[#60A5FA] transition-all duration-500"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 w-7 text-right tabular-nums shrink-0">
+                    <span className="font-mono text-[10px] text-[#64748B] dark:text-[#94A3B8] w-7 text-right tabular-nums shrink-0">
                       {count}
                     </span>
                   </div>
@@ -262,10 +262,10 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
         {/* Right: Interactive 5-Star Picker & Quick Feedback Form */}
         <div className="lg:col-span-7">
           {savedUserRating && !hoveredStars && selectedStars === savedUserRating.stars && justSubmitted ? (
-            <div className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/12 border border-emerald-200 dark:border-emerald-400/25 space-y-3">
-              <div className="flex items-center gap-2.5 text-emerald-800 dark:text-emerald-300">
-                <CheckCircle2 className="w-5 h-5 shrink-0" />
-                <h3 className="font-display text-base font-bold">
+            <div className="p-5 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[#0F172A]/30 dark:border-[#EDF2F7]/25 space-y-3">
+              <div className="flex items-center gap-2.5 text-[#0F172A] dark:text-[#EDF2F7]">
+                <CheckCircle2 className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA] shrink-0" />
+                <h3 className="font-display text-base font-medium">
                   Thank you for your {savedUserRating.stars}-Star rating!
                 </h3>
               </div>
@@ -273,38 +273,38 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                 {[1, 2, 3, 4, 5].map((n) => (
                   <Star
                     key={n}
-                    className={`w-6 h-6 ${
+                    className={`w-5 h-5 ${
                       n <= savedUserRating.stars
-                        ? 'fill-amber-400 text-amber-500'
-                        : 'fill-transparent text-slate-300 dark:text-slate-600'
+                        ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]'
+                        : 'fill-transparent text-[#0F172A]/25 dark:text-[#EDF2F7]/25'
                     }`}
                   />
                 ))}
-                <span className="ml-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <span className="ml-2 font-mono text-[11px] uppercase tracking-wider text-[#1D4ED8] dark:text-[#60A5FA]">
                   {STAR_LABELS[savedUserRating.stars]}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p className="text-xs text-[#334155] dark:text-[#CBD5E1] leading-relaxed">
                 Your rating is now live and helps visitors trust 123PDFWORLD as a free, private PDF workspace.
               </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#334155] dark:text-[#CBD5E1] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
                   Tap a star to rate your experience
                 </span>
                 {activeStars > 0 && (
-                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                  <span className="font-mono text-[11px] font-semibold text-[#1D4ED8] dark:text-[#60A5FA]">
                     {activeStars} / 5 &mdash; {STAR_LABELS[activeStars]}
                   </span>
                 )}
               </div>
 
-              {/* 5 Large Interactive Tactile Stars */}
+              {/* 5 Interactive Tactile Stars */}
               <div
-                className="flex items-center gap-2 sm:gap-3"
+                className="flex items-center gap-2 sm:gap-2.5"
                 role="radiogroup"
                 aria-label="Rate 123PDFWORLD from 1 to 5 stars"
                 onMouseLeave={() => setHoveredStars(0)}
@@ -326,17 +326,17 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                         setSelectedStars(starValue);
                         setErrorMsg(null);
                       }}
-                      className={`group p-2 sm:p-2.5 rounded-2xl border transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-amber-400/60 ${
+                      className={`group p-2 sm:p-2.5 border transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/50 ${
                         isFilled
-                          ? 'bg-amber-50 border-amber-300 dark:bg-amber-500/15 dark:border-amber-400/40 scale-105 shadow-xs'
-                          : 'bg-slate-50 border-slate-200 hover:border-amber-300 dark:bg-white/[0.04] dark:border-white/10'
+                          ? 'bg-[#1D4ED8]/10 border-[#1D4ED8] dark:bg-[#60A5FA]/15 dark:border-[#60A5FA]'
+                          : 'bg-[#EDF2F7] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#0F172A]'
                       }`}
                     >
                       <Star
-                        className={`w-7 h-7 sm:w-8 sm:h-8 transition-transform duration-150 group-hover:scale-110 ${
+                        className={`w-6 h-6 sm:w-7 sm:h-7 transition-transform duration-150 group-hover:scale-105 ${
                           isFilled
-                            ? 'fill-amber-400 text-amber-500 drop-shadow-[0_2px_6px_rgba(245,158,11,0.45)]'
-                            : 'fill-transparent text-slate-300 dark:text-slate-500'
+                            ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]'
+                            : 'fill-transparent text-[#0F172A]/30 dark:text-[#EDF2F7]/30'
                         }`}
                       />
                     </button>
@@ -349,7 +349,7 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                 <div>
                   <label
                     htmlFor="rating-feature-select"
-                    className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                    className="block font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-1"
                   >
                     Favorite Feature
                   </label>
@@ -357,7 +357,7 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                     id="rating-feature-select"
                     value={featureUsed}
                     onChange={(e) => setFeatureUsed(e.target.value as RatingFeature)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-medium bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-white border border-slate-200 dark:border-white/12 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 text-xs font-medium bg-[#EDF2F7] dark:bg-[#0F172A] text-[#0F172A] dark:text-[#EDF2F7] border border-[var(--line)] focus:outline-none focus:border-[#1D4ED8]"
                   >
                     {RATING_FEATURES.map((feat) => (
                       <option key={feat} value={feat}>
@@ -370,7 +370,7 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                 <div>
                   <label
                     htmlFor="rating-name-input"
-                    className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                    className="block font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-1"
                   >
                     Your Name (optional)
                   </label>
@@ -381,7 +381,7 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g., Priya, Ravi, Alex..."
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-white border border-slate-200 dark:border-white/12 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 text-xs bg-[#EDF2F7] dark:bg-[#0F172A] text-[#0F172A] dark:text-[#EDF2F7] border border-[var(--line)] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D4ED8]"
                   />
                 </div>
               </div>
@@ -390,11 +390,11 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                 <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor="rating-comment-input"
-                    className="text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+                    className="font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]"
                   >
                     Short Review or Suggestion (optional)
                   </label>
-                  <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                  <span className="text-[10px] font-mono text-[#64748B] tabular-nums">
                     {comment.length}/500
                   </span>
                 </div>
@@ -405,16 +405,16 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder="Tell us what you loved or what we can improve..."
-                  className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-white border border-slate-200 dark:border-white/12 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 resize-none"
+                  className="w-full px-3 py-2 text-xs bg-[#EDF2F7] dark:bg-[#0F172A] text-[#0F172A] dark:text-[#EDF2F7] border border-[var(--line)] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D4ED8] resize-none"
                 />
               </div>
 
               {errorMsg && (
-                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{errorMsg}</p>
+                <p className="text-xs font-medium text-[#1D4ED8] dark:text-[#60A5FA]">{errorMsg}</p>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="font-mono text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
                   {savedUserRating
                     ? `You previously rated ${savedUserRating.stars} stars`
                     : 'No login required · Instant live rating'}
@@ -422,7 +422,7 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
                 <button
                   type="submit"
                   disabled={submitting || selectedStars < 1}
-                  className="btn-3d-prominent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 border border-white/20 shadow-[0_6px_18px_rgba(245,158,11,0.35)] disabled:opacity-50 disabled:cursor-not-allowed transition-all whitespace-nowrap"
+                  className="btn-3d-prominent inline-flex items-center gap-2 px-5 py-2 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] border border-[#0F172A] hover:bg-[#1D4ED8] hover:border-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7] dark:hover:bg-[#60A5FA] dark:hover:border-[#60A5FA] dark:hover:text-white disabled:opacity-45 disabled:cursor-not-allowed transition-all whitespace-nowrap"
                 >
                   <Send className="w-3.5 h-3.5" />
                   {submitting
@@ -439,41 +439,41 @@ export const SiteRatingWidget: React.FC<SiteRatingWidgetProps> = ({ defaultName 
 
       {/* Live Community Reviews Strip (only renders real submitted ratings) */}
       {recentRatings.length > 0 && (
-        <div className="border-t border-slate-200/80 dark:border-white/[0.08] px-5 sm:px-6 py-4 bg-slate-50/75 dark:bg-[#0b1120]/50 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
-            <MessageSquareHeart className="w-4 h-4 text-amber-500" />
-            <span>Recent User Ratings</span>
+        <div className="border-t border-[var(--line)] px-5 sm:px-6 py-4 bg-[#EDF2F7]/70 dark:bg-[#0F172A]/60 space-y-3">
+          <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em] text-[#334155] dark:text-[#CBD5E1]">
+            <MessageSquareHeart className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+            <span>Recent Reader Reviews</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {recentRatings.map((item) => (
               <div
                 key={item.id}
-                className="p-3.5 rounded-xl bg-white dark:bg-[#111c34] border border-slate-200/80 dark:border-white/[0.08] space-y-1.5"
+                className="p-3.5 bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-0.5" aria-label={`${item.stars} out of 5 stars`}>
                     {[1, 2, 3, 4, 5].map((n) => (
                       <Star
                         key={n}
-                        className={`w-3.5 h-3.5 ${
+                        className={`w-3 h-3 ${
                           n <= item.stars
-                            ? 'fill-amber-400 text-amber-500'
-                            : 'fill-transparent text-slate-300 dark:text-slate-600'
+                            ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]'
+                            : 'fill-transparent text-[#0F172A]/20 dark:text-[#EDF2F7]/20'
                         }`}
                       />
                     ))}
                   </div>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 truncate max-w-[130px]">
+                  <span className="font-mono text-[9.5px] uppercase tracking-wider px-1.5 py-0.5 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line-subtle)] text-[#334155] dark:text-[#CBD5E1] truncate max-w-[130px]">
                     {item.featureUsed}
                   </span>
                 </div>
                 {item.comment && (
-                  <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed line-clamp-3">
+                  <p className="text-xs text-[#0F172A] dark:text-[#EDF2F7] leading-relaxed line-clamp-3 italic">
                     &ldquo;{item.comment}&rdquo;
                   </p>
                 )}
-                <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 pt-0.5">
-                  <span className="font-semibold truncate">{item.name || 'Verified Visitor'}</span>
+                <div className="flex items-center justify-between font-mono text-[10px] text-[#64748B] dark:text-[#94A3B8] pt-0.5">
+                  <span className="font-medium truncate">{item.name || 'Verified Visitor'}</span>
                   <span className="shrink-0">{formatRelativeDate(item.createdAtMs)}</span>
                 </div>
               </div>

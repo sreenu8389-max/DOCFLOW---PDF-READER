@@ -922,9 +922,647 @@ function findAsciiSubarray(haystack: Uint8Array, needle: string): number {
   return -1;
 }
 
+function escapePdfText(str: string): string {
+  return (str || '')
+    .replace(/[^\x20-\x7e]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+    .trim();
+}
+
+function serializePdfValue(obj: unknown, context: PDFDocument['context']): string {
+  if (!obj) return 'null';
+  if (typeof (obj as { objectNumber?: number; generationNumber?: number }).objectNumber === 'number') {
+    const ref = obj as { objectNumber: number; generationNumber: number };
+    return `${ref.objectNumber} ${ref.generationNumber} R`;
+  }
+  if (typeof (obj as { toString?: () => string }).toString === 'function') {
+    return (obj as { toString: () => string }).toString();
+  }
+  void context;
+  return 'null';
+}
+
+function findLastStartXref(bytes: Uint8Array): { startXrefOffset: number; prevXrefOffset: number } | null {
+  const tailLen = Math.min(bytes.length, 4096);
+  const tailText = new TextDecoder('latin1').decode(bytes.subarray(bytes.length - tailLen));
+  const matches = [...tailText.matchAll(/startxref[\r\n\s]+(\d+)/g)];
+  if (matches.length === 0) return null;
+  const last = matches[matches.length - 1];
+  const prevXrefOffset = parseInt(last[1], 10);
+  if (!Number.isFinite(prevXrefOffset) || prevXrefOffset < 0 || prevXrefOffset >= bytes.length) {
+    return null;
+  }
+  return {
+    startXrefOffset: bytes.length - tailLen + (last.index ?? 0),
+    prevXrefOffset,
+  };
+}
+
+function detectXrefStreamAtOffset(bytes: Uint8Array, xrefOffset: number): boolean {
+  const sliceEnd = Math.min(bytes.length, xrefOffset + 256);
+  const head = new TextDecoder('latin1').decode(bytes.subarray(xrefOffset, sliceEnd)).trimStart();
+  if (head.startsWith('xref')) return false;
+  return /^\d+\s+\d+\s+obj\b/.test(head) && /\/Type\s*\/XRef\b/.test(head);
+}
+
+/**
+ * Recursively locates an existing /FT /Sig AcroForm field matching `targetName`,
+ * traversing both top-level /Fields and nested /Kids trees (as used in MCA V3 / AEM forms).
+ */
+function findSignatureFieldRecursive(
+  context: PDFDocument['context'],
+  fieldsArr: PDFArray,
+  targetName: string,
+  parentPrefix = '',
+): { ref: { objectNumber: number; generationNumber: number }; dict: PDFDict } | null {
+  for (let i = 0; i < fieldsArr.size(); i++) {
+    const rawRef = fieldsArr.get(i);
+    const dict = context.lookup(rawRef);
+    if (!(dict instanceof PDFDict)) continue;
+
+    const tObj = dict.get(PDFName.of('T'));
+    const localName =
+      tObj instanceof PDFString || tObj instanceof PDFHexString ? tObj.decodeText() : '';
+    const fullName = parentPrefix && localName ? `${parentPrefix}.${localName}` : localName || parentPrefix;
+
+    const ftObj = dict.get(PDFName.of('FT'));
+    const isSig = ftObj?.toString() === '/Sig';
+    const hasValue = Boolean(dict.get(PDFName.of('V')));
+
+    if (
+      isSig &&
+      !hasValue &&
+      (localName === targetName || fullName === targetName) &&
+      typeof (rawRef as { objectNumber?: number }).objectNumber === 'number'
+    ) {
+      return {
+        ref: rawRef as unknown as { objectNumber: number; generationNumber: number },
+        dict,
+      };
+    }
+
+    const kidsArr = dict.lookupMaybe(PDFName.of('Kids'), PDFArray);
+    if (kidsArr) {
+      const nested = findSignatureFieldRecursive(context, kidsArr, targetName, fullName);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds a clean vector PDF Form XObject (/Subtype /Form) appearance stream for a digital
+ * signature widget so Adobe Acrobat, Chrome, and 123PDFWORLD render the DSC stamp cleanly
+ * inside incremental updates without rewriting page content streams.
+ */
+function buildSignatureAppearanceObject(
+  objNum: number,
+  fontObjNum: number,
+  widthPt: number,
+  heightPt: number,
+  req: CertificateSigningRequest,
+  signDate: Date,
+): string {
+  const w = Math.max(40, widthPt);
+  const h = Math.max(18, heightPt);
+  const cn = escapePdfText(req.identity.commonName || 'Digital Signer').slice(0, 44);
+  const dateStr = escapePdfText(
+    `${signDate.getUTCFullYear()}-${String(signDate.getUTCMonth() + 1).padStart(2, '0')}-${String(signDate.getUTCDate()).padStart(2, '0')} ` +
+      `${String(signDate.getUTCHours()).padStart(2, '0')}:${String(signDate.getUTCMinutes()).padStart(2, '0')} UTC`,
+  );
+  const reason = escapePdfText(req.reason || 'Digitally signed').slice(0, 46);
+  const badgeText =
+    req.identity.source === 'usb-token' ? 'Digitally signed (USB DSC)' : 'Digitally signed (X.509)';
+
+  const titleSize = Math.max(6.5, Math.min(9.5, h * 0.22));
+  const detailSize = Math.max(5.2, Math.min(7.2, h * 0.16));
+  const padX = Math.max(4, Math.min(8, w * 0.04));
+  const lineGap = Math.max(detailSize + 1.5, (h - 8) / 4);
+
+  const y1 = Math.max(4, h - titleSize - 3);
+  const y2 = Math.max(3, y1 - lineGap);
+  const y3 = Math.max(3, y2 - lineGap);
+  const y4 = Math.max(2, y3 - lineGap);
+
+  const lines: string[] = [
+    'q',
+    // Crisp white/tinted card background & subtle emerald/slate border
+    '0.98 0.995 0.985 rg',
+    `0.5 0.5 ${(w - 1).toFixed(2)} ${(h - 1).toFixed(2)} re f`,
+    '0.08 0.48 0.34 RG 0.75 w',
+    `0.5 0.5 ${(w - 1).toFixed(2)} ${(h - 1).toFixed(2)} re S`,
+    // Left verification stripe
+    '0.08 0.48 0.34 rg',
+    `0.5 0.5 3.0 ${(h - 1).toFixed(2)} re f`,
+    // Signer CN
+    'BT',
+    `/F1 ${titleSize.toFixed(2)} Tf`,
+    '0.06 0.09 0.16 rg',
+    `${(padX + 2).toFixed(2)} ${y1.toFixed(2)} Td`,
+    `(${cn}) Tj`,
+    'ET',
+    // Badge line
+    'BT',
+    `/F1 ${detailSize.toFixed(2)} Tf`,
+    '0.05 0.42 0.29 rg',
+    `${(padX + 2).toFixed(2)} ${y2.toFixed(2)} Td`,
+    `(${badgeText}) Tj`,
+    'ET',
+  ];
+
+  if (h >= 28) {
+    lines.push(
+      'BT',
+      `/F1 ${detailSize.toFixed(2)} Tf`,
+      '0.22 0.27 0.35 rg',
+      `${(padX + 2).toFixed(2)} ${y3.toFixed(2)} Td`,
+      `(Date: ${dateStr}) Tj`,
+      'ET',
+    );
+  }
+  if (h >= 38 && reason) {
+    lines.push(
+      'BT',
+      `/F1 ${detailSize.toFixed(2)} Tf`,
+      '0.28 0.33 0.42 rg',
+      `${(padX + 2).toFixed(2)} ${y4.toFixed(2)} Td`,
+      `(Reason: ${reason}) Tj`,
+      'ET',
+    );
+  }
+  lines.push('Q');
+
+  const streamContent = lines.join('\n');
+  const streamBytes = new TextEncoder().encode(streamContent);
+
+  return (
+    `${objNum} 0 obj\n` +
+    `<< /Type /XObject /Subtype /Form /BBox [0 0 ${w.toFixed(2)} ${h.toFixed(2)}] ` +
+    `/Resources << /Font << /F1 ${fontObjNum} 0 R >> >> /Length ${streamBytes.length} >>\n` +
+    `stream\n${streamContent}\nendstream\nendobj\n`
+  );
+}
+
+function encodeBigEndianUint(val: number, byteLen: number): Uint8Array {
+  const out = new Uint8Array(byteLen);
+  let v = Math.max(0, Math.floor(val));
+  for (let i = byteLen - 1; i >= 0; i--) {
+    out[i] = v & 0xff;
+    v = Math.floor(v / 256);
+  }
+  return out;
+}
+
+/**
+ * Appends a genuine ISO 32000-1 incremental PDF update containing a PKCS#7 detached signature.
+ * Original bytes [0 .. pdfBytes.length - 1] are NEVER modified, so:
+ *  - All prior digital signatures remain 100% cryptographically valid (multi-DSC sequential signing)
+ *  - MCA V3 / government hidden anchor tags (DIN1### / DIN2###), fonts, and permissions stay intact
+ *  - Works with both classic xref tables and PDF 1.5+ cross-reference streams (/Type /XRef)
+ */
+async function appendIncrementalPdfSignature(
+  originalBytes: Uint8Array,
+  req: CertificateSigningRequest,
+  certDer: Uint8Array,
+  signDate: Date,
+  signAttrsFn: (signedAttrsDer: Uint8Array) => Promise<Uint8Array>,
+  externalSignCmsDetachedFn?: (signedBytes: Uint8Array) => Promise<Uint8Array | null>,
+): Promise<Uint8Array | null> {
+  const xrefMeta = findLastStartXref(originalBytes);
+  if (!xrefMeta) return null;
+
+  let pdfDoc: PDFDocument;
+  try {
+    pdfDoc = await PDFDocument.load(originalBytes, {
+      ignoreEncryption: true,
+      updateMetadata: false,
+    });
+  } catch {
+    return null;
+  }
+
+  const context = pdfDoc.context;
+  const pages = pdfDoc.getPages();
+  if (pages.length === 0) return null;
+
+  const rootEntry = context.trailerInfo.Root as { objectNumber?: number; generationNumber?: number } | undefined;
+  if (!rootEntry || typeof rootEntry.objectNumber !== 'number') return null;
+
+  const infoEntry = context.trailerInfo.Info as { objectNumber?: number; generationNumber?: number } | undefined;
+  const encryptEntry = context.trailerInfo.Encrypt as { objectNumber?: number; generationNumber?: number } | undefined;
+  const idEntry = context.trailerInfo.ID;
+
+  // Determine highest existing object number so incremental objects never collide
+  let maxObjNum = rootEntry.objectNumber;
+  for (const [ref] of context.enumerateIndirectObjects()) {
+    if (ref.objectNumber > maxObjNum) maxObjNum = ref.objectNumber;
+  }
+  let nextObjNum = maxObjNum + 1;
+  const allocObj = () => nextObjNum++;
+
+  const pageIdx = Math.max(0, Math.min(pages.length - 1, (req.pageNumber || 1) - 1));
+  const targetPage = pages[pageIdx];
+  const targetPageRef = targetPage.ref;
+  const crop = targetPage.getCropBox();
+
+  let widgetRect: [number, number, number, number] = [0, 0, 0, 0];
+  if (req.rectNorm && req.rectNorm.width > 0 && req.rectNorm.height > 0) {
+    const x1 = crop.x + req.rectNorm.x * crop.width;
+    const wPt = req.rectNorm.width * crop.width;
+    const hPt = req.rectNorm.height * crop.height;
+    const y1 = crop.y + crop.height - (req.rectNorm.y + req.rectNorm.height) * crop.height;
+    widgetRect = [x1, y1, x1 + wPt, y1 + hPt];
+  }
+
+  const PLACEHOLDER_HEX_LEN = 32768;
+  const BYTE_RANGE_PLACEHOLDER = '[0 999999999 999999999 999999999]';
+  const sigObjNum = allocObj();
+
+  // For encrypted PDFs (e.g. MCA V3 owner-locked PDFs), omit string fields inside the new
+  // incremental objects that would require object-key encryption, keeping /Contents + /ByteRange +
+  // /Filter + /SubFilter (which ISO 32000-1 specifies are NEVER encrypted) 100% standards compliant!
+  const isOriginalEncrypted = Boolean(encryptEntry);
+  const sigOptionalStrings = isOriginalEncrypted
+    ? ''
+    : ` /Name (${escapePdfText(req.identity.commonName)})` +
+      ` /Reason (${escapePdfText(req.reason || 'Digitally signed with 123PDFWORLD Reader')})` +
+      ` /Location (${escapePdfText(req.location || 'Local Device')})` +
+      ` /M (${formatPdfDate(signDate)})`;
+
+  const sigObjBody =
+    `${sigObjNum} 0 obj\n` +
+    `<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached` +
+    ` /ByteRange ${BYTE_RANGE_PLACEHOLDER}` +
+    ` /Contents <${'0'.repeat(PLACEHOLDER_HEX_LEN)}>` +
+    `${sigOptionalStrings} >>\nendobj\n`;
+
+  const updatedObjects: Array<{ objNum: number; genNum: number; content: string }> = [
+    { objNum: sigObjNum, genNum: 0, content: sigObjBody },
+  ];
+
+  // Optional clean vector /AP appearance stream when signing unencrypted PDFs with a visible rect
+  let apObjNum: number | null = null;
+  const hasVisibleRect = widgetRect[2] - widgetRect[0] >= 12 && widgetRect[3] - widgetRect[1] >= 10;
+  if (hasVisibleRect && !isOriginalEncrypted) {
+    const fontObjNum = allocObj();
+    apObjNum = allocObj();
+    updatedObjects.push({
+      objNum: fontObjNum,
+      genNum: 0,
+      content: `${fontObjNum} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+    });
+    updatedObjects.push({
+      objNum: apObjNum,
+      genNum: 0,
+      content: buildSignatureAppearanceObject(
+        apObjNum,
+        fontObjNum,
+        widgetRect[2] - widgetRect[0],
+        widgetRect[3] - widgetRect[1],
+        req,
+        signDate,
+      ),
+    });
+  }
+
+  const existingAcroEntry = pdfDoc.catalog.get(PDFName.of('AcroForm'));
+  const existingAcroDict = pdfDoc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
+
+  // Try to bind to an existing unsigned /FT /Sig widget (including nested /Kids)
+  let boundExisting = false;
+  if (req.targetFieldName && existingAcroDict) {
+    const fieldsArr = existingAcroDict.lookupMaybe(PDFName.of('Fields'), PDFArray);
+    if (fieldsArr) {
+      const match = findSignatureFieldRecursive(context, fieldsArr, req.targetFieldName);
+      if (match) {
+        const clonedEntries: string[] = [];
+        for (const [k, v] of match.dict.entries()) {
+          const keyName = k.toString();
+          if (keyName === '/V' || keyName === '/F' || keyName === '/AP') continue;
+          clonedEntries.push(`${keyName} ${serializePdfValue(v, context)}`);
+        }
+        clonedEntries.push(`/V ${sigObjNum} 0 R`);
+        clonedEntries.push('/F 132');
+        if (apObjNum !== null) {
+          clonedEntries.push(`/AP << /N ${apObjNum} 0 R >>`);
+        }
+        updatedObjects.push({
+          objNum: match.ref.objectNumber,
+          genNum: match.ref.generationNumber || 0,
+          content: `${match.ref.objectNumber} ${match.ref.generationNumber || 0} obj\n<< ${clonedEntries.join(' ')} >>\nendobj\n`,
+        });
+
+        // Ensure AcroForm has /SigFlags 3
+        if (
+          existingAcroEntry &&
+          typeof (existingAcroEntry as { objectNumber?: number }).objectNumber === 'number'
+        ) {
+          const acroRef = existingAcroEntry as unknown as { objectNumber: number; generationNumber: number };
+          const acroEntries: string[] = [];
+          for (const [k, v] of existingAcroDict.entries()) {
+            if (k.toString() === '/SigFlags') continue;
+            acroEntries.push(`${k.toString()} ${serializePdfValue(v, context)}`);
+          }
+          acroEntries.push('/SigFlags 3');
+          updatedObjects.push({
+            objNum: acroRef.objectNumber,
+            genNum: acroRef.generationNumber || 0,
+            content: `${acroRef.objectNumber} ${acroRef.generationNumber || 0} obj\n<< ${acroEntries.join(' ')} >>\nendobj\n`,
+          });
+        } else {
+          // Direct AcroForm dict in Catalog -> update Catalog incrementally
+          const catEntries: string[] = [];
+          for (const [k, v] of pdfDoc.catalog.entries()) {
+            if (k.toString() === '/AcroForm') continue;
+            catEntries.push(`${k.toString()} ${serializePdfValue(v, context)}`);
+          }
+          const acroEntries: string[] = [];
+          for (const [k, v] of existingAcroDict.entries()) {
+            if (k.toString() === '/SigFlags') continue;
+            acroEntries.push(`${k.toString()} ${serializePdfValue(v, context)}`);
+          }
+          acroEntries.push('/SigFlags 3');
+          catEntries.push(`/AcroForm << ${acroEntries.join(' ')} >>`);
+          updatedObjects.push({
+            objNum: rootEntry.objectNumber,
+            genNum: rootEntry.generationNumber || 0,
+            content: `${rootEntry.objectNumber} ${rootEntry.generationNumber || 0} obj\n<< ${catEntries.join(' ')} >>\nendobj\n`,
+          });
+        }
+        boundExisting = true;
+      }
+    }
+  }
+
+  if (!boundExisting) {
+    const widgetObjNum = allocObj();
+    const cleanFieldName = escapePdfText(
+      (req.targetFieldName || '').trim() || `DocFlowSignature_${Date.now()}`,
+    );
+    const tPart = isOriginalEncrypted ? '' : ` /T (${cleanFieldName})`;
+    const apPart = apObjNum !== null ? ` /AP << /N ${apObjNum} 0 R >>` : '';
+    const widgetBody =
+      `${widgetObjNum} 0 obj\n` +
+      `<< /Type /Annot /Subtype /Widget /FT /Sig${tPart}` +
+      ` /Rect [${widgetRect.map((n) => n.toFixed(2)).join(' ')}]` +
+      ` /V ${sigObjNum} 0 R /F 132 /P ${targetPageRef.objectNumber} ${targetPageRef.generationNumber || 0} R${apPart} >>\nendobj\n`;
+    updatedObjects.push({ objNum: widgetObjNum, genNum: 0, content: widgetBody });
+
+    // Update target Page dictionary incrementally to add widgetObjNum to /Annots
+    const existingAnnotsArr = targetPage.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    const annotRefs: string[] = [];
+    if (existingAnnotsArr) {
+      for (let i = 0; i < existingAnnotsArr.size(); i++) {
+        annotRefs.push(serializePdfValue(existingAnnotsArr.get(i), context));
+      }
+    }
+    annotRefs.push(`${widgetObjNum} 0 R`);
+
+    const pageEntries: string[] = [];
+    for (const [k, v] of targetPage.node.entries()) {
+      if (k.toString() === '/Annots') continue;
+      pageEntries.push(`${k.toString()} ${serializePdfValue(v, context)}`);
+    }
+    pageEntries.push(`/Annots [${annotRefs.join(' ')}]`);
+    updatedObjects.push({
+      objNum: targetPageRef.objectNumber,
+      genNum: targetPageRef.generationNumber || 0,
+      content: `${targetPageRef.objectNumber} ${targetPageRef.generationNumber || 0} obj\n<< ${pageEntries.join(' ')} >>\nendobj\n`,
+    });
+
+    // Update AcroForm (indirect or direct in Catalog)
+    if (existingAcroDict) {
+      const existingFieldsArr = existingAcroDict.lookupMaybe(PDFName.of('Fields'), PDFArray);
+      const fieldRefs: string[] = [];
+      if (existingFieldsArr) {
+        for (let i = 0; i < existingFieldsArr.size(); i++) {
+          fieldRefs.push(serializePdfValue(existingFieldsArr.get(i), context));
+        }
+      }
+      fieldRefs.push(`${widgetObjNum} 0 R`);
+
+      const acroEntries: string[] = [];
+      for (const [k, v] of existingAcroDict.entries()) {
+        const kn = k.toString();
+        if (kn === '/Fields' || kn === '/SigFlags') continue;
+        acroEntries.push(`${kn} ${serializePdfValue(v, context)}`);
+      }
+      acroEntries.push(`/Fields [${fieldRefs.join(' ')}]`);
+      acroEntries.push('/SigFlags 3');
+
+      if (
+        existingAcroEntry &&
+        typeof (existingAcroEntry as { objectNumber?: number }).objectNumber === 'number'
+      ) {
+        const acroRef = existingAcroEntry as unknown as { objectNumber: number; generationNumber: number };
+        updatedObjects.push({
+          objNum: acroRef.objectNumber,
+          genNum: acroRef.generationNumber || 0,
+          content: `${acroRef.objectNumber} ${acroRef.generationNumber || 0} obj\n<< ${acroEntries.join(' ')} >>\nendobj\n`,
+        });
+      } else {
+        const catEntries: string[] = [];
+        for (const [k, v] of pdfDoc.catalog.entries()) {
+          if (k.toString() === '/AcroForm') continue;
+          catEntries.push(`${k.toString()} ${serializePdfValue(v, context)}`);
+        }
+        catEntries.push(`/AcroForm << ${acroEntries.join(' ')} >>`);
+        updatedObjects.push({
+          objNum: rootEntry.objectNumber,
+          genNum: rootEntry.generationNumber || 0,
+          content: `${rootEntry.objectNumber} ${rootEntry.generationNumber || 0} obj\n<< ${catEntries.join(' ')} >>\nendobj\n`,
+        });
+      }
+    } else {
+      const acroObjNum = allocObj();
+      updatedObjects.push({
+        objNum: acroObjNum,
+        genNum: 0,
+        content: `${acroObjNum} 0 obj\n<< /Fields [${widgetObjNum} 0 R] /SigFlags 3 >>\nendobj\n`,
+      });
+      const catEntries: string[] = [];
+      for (const [k, v] of pdfDoc.catalog.entries()) {
+        if (k.toString() === '/AcroForm') continue;
+        catEntries.push(`${k.toString()} ${serializePdfValue(v, context)}`);
+      }
+      catEntries.push(`/AcroForm ${acroObjNum} 0 R`);
+      updatedObjects.push({
+        objNum: rootEntry.objectNumber,
+        genNum: rootEntry.generationNumber || 0,
+        content: `${rootEntry.objectNumber} ${rootEntry.generationNumber || 0} obj\n<< ${catEntries.join(' ')} >>\nendobj\n`,
+      });
+    }
+  }
+
+  // Deduplicate by object number (keep last definition if same obj updated twice)
+  const dedupMap = new Map<number, { objNum: number; genNum: number; content: string }>();
+  for (const item of updatedObjects) {
+    dedupMap.set(item.objNum, item);
+  }
+  const finalObjects = Array.from(dedupMap.values()).sort((a, b) => a.objNum - b.objNum);
+
+  const enc = new TextEncoder();
+  const needsLeadingNewline =
+    originalBytes.length > 0 &&
+    originalBytes[originalBytes.length - 1] !== 0x0a &&
+    originalBytes[originalBytes.length - 1] !== 0x0d;
+
+  const chunks: Uint8Array[] = [originalBytes];
+  let cursor = originalBytes.length;
+  if (needsLeadingNewline) {
+    const nl = enc.encode('\n');
+    chunks.push(nl);
+    cursor += nl.length;
+  }
+
+  const objOffsets = new Map<number, { offset: number; genNum: number }>();
+  for (const item of finalObjects) {
+    objOffsets.set(item.objNum, { offset: cursor, genNum: item.genNum });
+    const bytes = enc.encode(item.content);
+    chunks.push(bytes);
+    cursor += bytes.length;
+  }
+
+  const useXrefStream = detectXrefStreamAtOffset(originalBytes, xrefMeta.prevXrefOffset);
+  const rootStr = `${rootEntry.objectNumber} ${rootEntry.generationNumber || 0} R`;
+  const infoStr =
+    infoEntry && typeof infoEntry.objectNumber === 'number'
+      ? ` /Info ${infoEntry.objectNumber} ${infoEntry.generationNumber || 0} R`
+      : '';
+  const encryptStr =
+    encryptEntry && typeof encryptEntry.objectNumber === 'number'
+      ? ` /Encrypt ${encryptEntry.objectNumber} ${encryptEntry.generationNumber || 0} R`
+      : '';
+  const idStr = idEntry ? ` /ID ${serializePdfValue(idEntry, context)}` : '';
+
+  const newXrefOffset = cursor;
+
+  if (useXrefStream) {
+    const xrefObjNum = allocObj();
+    objOffsets.set(xrefObjNum, { offset: newXrefOffset, genNum: 0 });
+    const finalSize = Math.max(nextObjNum, xrefObjNum + 1);
+    const sortedNums = Array.from(objOffsets.keys()).sort((a, b) => a - b);
+
+    // Group consecutive object numbers into /Index [start count ...] pairs
+    const indexPairs: number[] = [];
+    const entryRows: Uint8Array[] = [];
+    let i = 0;
+    while (i < sortedNums.length) {
+      const start = sortedNums[i];
+      let count = 1;
+      while (i + count < sortedNums.length && sortedNums[i + count] === start + count) {
+        count++;
+      }
+      indexPairs.push(start, count);
+      for (let k = 0; k < count; k++) {
+        const num = sortedNums[i + k];
+        const meta = objOffsets.get(num)!;
+        // W = [1 4 2] -> type=1 (in-use uncompressed), 4-byte offset, 2-byte gen
+        entryRows.push(
+          concatU8(
+            new Uint8Array([1]),
+            encodeBigEndianUint(meta.offset, 4),
+            encodeBigEndianUint(meta.genNum, 2),
+          ),
+        );
+      }
+      i += count;
+    }
+
+    const streamData = concatU8(...entryRows);
+    const xrefHeader =
+      `${xrefObjNum} 0 obj\n` +
+      `<< /Type /XRef /Size ${finalSize} /W [1 4 2] /Index [${indexPairs.join(' ')}]` +
+      ` /Root ${rootStr}${infoStr}${encryptStr}${idStr}` +
+      ` /Prev ${xrefMeta.prevXrefOffset} /Length ${streamData.length} >>\nstream\n`;
+    const xrefFooter = `\nendstream\nendobj\nstartxref\n${newXrefOffset}\n%%EOF\n`;
+    chunks.push(enc.encode(xrefHeader), streamData, enc.encode(xrefFooter));
+  } else {
+    const finalSize = nextObjNum;
+    const sortedNums = Array.from(objOffsets.keys()).sort((a, b) => a - b);
+    const xrefLines: string[] = ['xref'];
+    let i = 0;
+    while (i < sortedNums.length) {
+      const start = sortedNums[i];
+      let count = 1;
+      while (i + count < sortedNums.length && sortedNums[i + count] === start + count) {
+        count++;
+      }
+      xrefLines.push(`${start} ${count}`);
+      for (let k = 0; k < count; k++) {
+        const meta = objOffsets.get(sortedNums[i + k])!;
+        const offStr = String(meta.offset).padStart(10, '0');
+        const genStr = String(meta.genNum).padStart(5, '0');
+        xrefLines.push(`${offStr} ${genStr} n `);
+      }
+      i += count;
+    }
+    const trailerBlock =
+      `${xrefLines.join('\n')}\n` +
+      `trailer\n<< /Size ${finalSize} /Root ${rootStr}${infoStr}${encryptStr}${idStr}` +
+      ` /Prev ${xrefMeta.prevXrefOffset} >>\n` +
+      `startxref\n${newXrefOffset}\n%%EOF\n`;
+    chunks.push(enc.encode(trailerBlock));
+  }
+
+  const signedPdf = concatU8(...chunks);
+
+  // Locate the newly appended ByteRange & Contents placeholders strictly inside the appended tail
+  const appendStart = originalBytes.length;
+  const tailSlice = signedPdf.subarray(appendStart);
+  const localBrPos = findAsciiSubarray(tailSlice, BYTE_RANGE_PLACEHOLDER);
+  if (localBrPos < 0) return null;
+  const brPos = appendStart + localBrPos;
+  const brLen = BYTE_RANGE_PLACEHOLDER.length;
+
+  const contentsNeedle = `<${'0'.repeat(64)}`;
+  const localContentsPos = findAsciiSubarray(tailSlice.subarray(localBrPos), contentsNeedle);
+  if (localContentsPos < 0) return null;
+  const contentsLtPos = brPos + localContentsPos;
+  const contentsGtPos = contentsLtPos + 1 + PLACEHOLDER_HEX_LEN;
+  if (signedPdf[contentsGtPos] !== 0x3e) return null;
+
+  const r1Start = 0;
+  const r1Len = contentsLtPos;
+  const r2Start = contentsGtPos + 1;
+  const r2Len = signedPdf.length - r2Start;
+  const actualBr = `[${r1Start} ${r1Len} ${r2Start} ${r2Len}]`;
+  if (actualBr.length > brLen) {
+    throw new Error('PDF file too large for signature ByteRange placeholder.');
+  }
+  signedPdf.set(enc.encode(actualBr.padEnd(brLen, ' ')), brPos);
+
+  const signedBytes = concatU8(
+    signedPdf.subarray(r1Start, r1Start + r1Len),
+    signedPdf.subarray(r2Start, r2Start + r2Len),
+  );
+
+  let cmsDer: Uint8Array | null = null;
+  if (externalSignCmsDetachedFn) {
+    cmsDer = await externalSignCmsDetachedFn(signedBytes);
+  }
+  if (!cmsDer || cmsDer.length === 0) {
+    const byteRangeDigest = await sha256(signedBytes);
+    cmsDer = await buildCmsPkcs7Detached(byteRangeDigest, certDer, signDate, signAttrsFn);
+  }
+
+  const cmsHex = toHex(cmsDer);
+  if (cmsHex.length > PLACEHOLDER_HEX_LEN) {
+    throw new Error('Digital certificate signature exceeds PDF placeholder capacity.');
+  }
+  signedPdf.set(enc.encode(cmsHex.padEnd(PLACEHOLDER_HEX_LEN, '0')), contentsLtPos + 1);
+  return signedPdf;
+}
+
 /**
  * Embeds a real ISO 32000-1 §12.8 PKCS#7 detached digital signature (/Type /Sig, /ByteRange, /Contents)
  * into a PDF using either a local X.509 RSA private key OR a hardware USB DSC token external signer.
+ *
+ * Defaults to TRUE INCREMENTAL PDF UPDATES so:
+ *  - Multiple sequential USB DSC signatures (e.g. MCA V3 DIR-12 Director + CA) all remain valid
+ *  - Original MCA V3 hidden anchors (DIN1### / DIN2###), encryption, and structure are preserved byte-for-byte
  */
 export async function signPdfWithCertificate(
   pdfBytes: Uint8Array,
@@ -946,6 +1584,28 @@ export async function signPdfWithCertificate(
       return new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, copy.buffer));
     });
 
+  // 1. Primary path: True ISO 32000-1 incremental PDF update (preserves prior DSCs & MCA V3 structure)
+  try {
+    const incrementalSigned = await appendIncrementalPdfSignature(
+      pdfBytes,
+      req,
+      certDer,
+      signDate,
+      signAttrsFn,
+      externalSignCmsDetachedFn,
+    );
+    if (incrementalSigned && incrementalSigned.length > pdfBytes.length) {
+      return incrementalSigned;
+    }
+  } catch (err) {
+    // Re-throw real cryptographic / USB token PIN errors instead of silently falling back
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/pin|token|usb|certificate|placeholder|canceled|cancelled/i.test(msg)) {
+      throw err;
+    }
+  }
+
+  // 2. Fallback path for severely damaged / malformed PDFs without a valid startxref
   const pdfDoc = await loadReadablePdfDocument(pdfBytes, pdfPassword || '');
   const context = pdfDoc.context;
   const pages = pdfDoc.getPages();
@@ -955,7 +1615,6 @@ export async function signPdfWithCertificate(
   const pageIdx = Math.max(0, Math.min(pages.length - 1, (req.pageNumber || 1) - 1));
   const targetPage = pages[pageIdx];
 
-  // 32768 hex chars = 16384 bytes binary: safely fits full X.509 certificate chains (e.g., Indian CCA/eMudhra DSCs)
   const PLACEHOLDER_HEX_LEN = 32768;
   const BYTE_RANGE_PLACEHOLDER_VAL = 999999999;
 
@@ -989,32 +1648,20 @@ export async function signPdfWithCertificate(
     widgetRect = [x1, y1, x1 + wPt, y1 + hPt];
   }
 
-  // If signing an existing unsigned /FT /Sig field with matching name, bind /V directly to it!
   let boundExistingWidget = false;
   const existingAcro = pdfDoc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
   if (req.targetFieldName && existingAcro) {
     const fieldsArr = existingAcro.lookupMaybe(PDFName.of('Fields'), PDFArray);
     if (fieldsArr) {
-      for (let i = 0; i < fieldsArr.size(); i++) {
-        const fRef = fieldsArr.get(i);
-        const fDict = context.lookup(fRef);
-        if (!(fDict instanceof PDFDict)) continue;
-        const ftObj = fDict.get(PDFName.of('FT'));
-        const tObj = fDict.get(PDFName.of('T'));
-        const tStr =
-          tObj instanceof PDFString || tObj instanceof PDFHexString
-            ? tObj.decodeText()
-            : '';
-        if (ftObj?.toString() === '/Sig' && tStr === req.targetFieldName) {
-          fDict.set(PDFName.of('V'), sigDictRef);
-          fDict.set(PDFName.of('F'), PDFNumber.of(132));
-          if (widgetRect[2] > widgetRect[0] && widgetRect[3] > widgetRect[1]) {
-            fDict.set(PDFName.of('Rect'), context.obj(widgetRect));
-          }
-          existingAcro.set(PDFName.of('SigFlags'), PDFNumber.of(3));
-          boundExistingWidget = true;
-          break;
+      const match = findSignatureFieldRecursive(context, fieldsArr, req.targetFieldName);
+      if (match) {
+        match.dict.set(PDFName.of('V'), sigDictRef);
+        match.dict.set(PDFName.of('F'), PDFNumber.of(132));
+        if (widgetRect[2] > widgetRect[0] && widgetRect[3] > widgetRect[1]) {
+          match.dict.set(PDFName.of('Rect'), context.obj(widgetRect));
         }
+        existingAcro.set(PDFName.of('SigFlags'), PDFNumber.of(3));
+        boundExistingWidget = true;
       }
     }
   }
@@ -1087,7 +1734,6 @@ export async function signPdfWithCertificate(
   }
 
   const contentsStartNeedle = `<${'0'.repeat(64)}`;
-  // Search near the newly injected ByteRange first so already-signed PDFs never collide
   const searchWindowStart = Math.max(0, brPos - 2048);
   const searchWindowEnd = Math.min(signedPdf.length, brPos + 4096 + PLACEHOLDER_HEX_LEN);
   const localPos = findAsciiSubarray(

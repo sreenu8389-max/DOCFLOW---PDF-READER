@@ -73,6 +73,9 @@ export interface MobileReaderTopBarProps {
   onSave: () => void;
   onResetTool: () => void;
   onOpenLocalFile?: () => void;
+  onOpenDonate?: () => void;
+  onOpenProtectModal?: () => void;
+  onOpenSignModal?: (mode: 'draw' | 'certificate') => void;
   onShowToast: (msg: string) => void;
   onOpenPagesSheet: () => void;
 }
@@ -102,20 +105,23 @@ export const MobileReaderTopBar: React.FC<MobileReaderTopBarProps> = ({
   onSave,
   onResetTool,
   onOpenLocalFile,
+  onOpenDonate,
+  onOpenProtectModal,
+  onOpenSignModal,
   onShowToast,
   onOpenPagesSheet,
 }) => {
   if (hidden) return null;
 
   return (
-    <div className="bg-slate-900 text-white border-b border-slate-800 h-[52px] px-1.5 flex items-center justify-between gap-1 shrink-0 z-30 select-none">
-      {/* Left: Back + Title */}
-      <div className="flex items-center gap-1 min-w-0 flex-1">
+    <div className="w-full max-w-full overflow-x-clip bg-[#0F241D] text-white border-b border-[#1E3D32] h-[52px] px-1.5 flex items-center justify-between gap-1 shrink-0 z-30 select-none">
+      {/* Left: Back + Title (strictly truncates, never overlaps right controls) */}
+      <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back to Recent PDFs"
-          className="w-11 h-11 rounded-xl flex items-center justify-center text-slate-200 active:bg-slate-800 shrink-0"
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-emerald-100 active:bg-[#1A392E] shrink-0"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
@@ -123,27 +129,27 @@ export const MobileReaderTopBar: React.FC<MobileReaderTopBarProps> = ({
         <button
           type="button"
           onClick={onOpenPagesSheet}
-          className="min-w-0 flex-1 text-left py-1 pr-1 active:opacity-80"
+          className="min-w-0 flex-1 text-left py-1 pr-1 active:opacity-80 overflow-hidden"
         >
           <div className="text-[13px] font-semibold text-white truncate leading-tight">
             {title || 'PDF Document'}
           </div>
-          <div className="text-[11px] text-slate-400 font-mono tabular-nums leading-tight mt-0.5">
-            Page {currentPage} of {numPages || 1}
+          <div className="text-[10px] text-emerald-200/80 font-mono tabular-nums truncate leading-tight mt-0.5">
+            Page {currentPage} / {numPages || 1}
           </div>
         </button>
       </div>
 
-      {/* Right: Active Tool Done chip OR Search + Save + Overflow */}
-      <div className="flex items-center gap-0.5 shrink-0">
+      {/* Right: Compact non-overlapping action controls */}
+      <div className="flex items-center gap-1 shrink-0">
         {activeTool !== 'select' && (
           <button
             type="button"
             onClick={onResetTool}
-            className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold mr-0.5"
+            className="inline-flex items-center gap-1 h-8 px-2 max-w-[88px] rounded-lg bg-amber-400 text-slate-950 text-[11px] font-bold shrink-0"
           >
-            <Check className="w-3.5 h-3.5" />
-            <span>{TOOL_DISPLAY_LABELS[activeTool] || 'Done'}</span>
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{TOOL_DISPLAY_LABELS[activeTool] || 'Done'}</span>
           </button>
         )}
 
@@ -152,27 +158,32 @@ export const MobileReaderTopBar: React.FC<MobileReaderTopBarProps> = ({
             type="button"
             onClick={onSave}
             aria-label="Save PDF changes"
-            className="w-11 h-11 rounded-xl flex items-center justify-center text-emerald-400 active:bg-slate-800"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-emerald-300 active:bg-[#1A392E] shrink-0"
           >
-            <Save className="w-5 h-5" />
+            <Save className="w-4 h-4" />
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={onToggleSearch}
-          aria-label="Search in PDF"
-          className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors ${
-            showSearchBar ? 'bg-blue-600 text-white' : 'text-slate-200 active:bg-slate-800'
-          }`}
-        >
-          <Search className="w-5 h-5" />
-        </button>
+        {activeTool === 'select' && (
+          <button
+            type="button"
+            onClick={onToggleSearch}
+            aria-label="Search in PDF"
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+              showSearchBar ? 'bg-[#0F766E] text-white' : 'text-emerald-100 active:bg-[#1A392E]'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+        )}
 
         <MobileReaderAppMenu
           activeDocTitle={title}
           activePdfBytes={pdfBytes}
           onOpenLocalFile={onOpenLocalFile}
+          onOpenDonate={onOpenDonate}
+          onOpenProtectModal={onOpenProtectModal}
+          onOpenSignModal={onOpenSignModal}
           onShowToast={onShowToast}
           variant="dark"
         />
@@ -904,109 +915,130 @@ export const MobileReaderBottomDock: React.FC<MobileReaderBottomDockProps> = ({
               </>
             )}
 
-            {/* ==================== ANNOTATE & SIGN SHEET ==================== */}
+            {/* ==================== TOOLS: ANNOTATE, SIGN & PROTECT SHEET (SORTED BY FEATURE) ==================== */}
             {activeSheet === 'annotate' && (
-              <>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { tool: 'select' as EditorTool, label: 'Pan / Select', icon: MousePointer },
-                    { tool: 'highlight' as EditorTool, label: 'Highlight', icon: Highlighter },
-                    { tool: 'draw' as EditorTool, label: 'Freehand Draw', icon: Pencil },
-                    { tool: 'note' as EditorTool, label: 'Sticky Note', icon: MessageSquarePlus },
-                    { tool: 'addText' as EditorTool, label: 'Add Text', icon: Type },
-                    { tool: 'editText' as EditorTool, label: 'Edit Text', icon: Edit3 },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    const active = activeTool === item.tool;
-                    return (
-                      <button
-                        key={item.tool}
-                        type="button"
-                        onClick={() => chooseToolAndClose(item.tool)}
-                        className={`h-12 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2.5 ${
-                          active
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-slate-50 text-slate-800 border-slate-200 active:bg-slate-100'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSheet(null);
-                      onOpenSignModal('draw');
-                    }}
-                    className="h-12 px-3 rounded-xl border border-slate-200 bg-slate-50 active:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-2.5"
-                  >
-                    <Pencil className="w-4 h-4 text-blue-600 shrink-0" />
-                    <span>eSign PDF</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSheet(null);
-                      onOpenSignModal('certificate');
-                    }}
-                    className="h-12 px-3 rounded-xl border border-slate-200 bg-slate-50 active:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-2.5"
-                  >
-                    <Award className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <span>Cert Sign (.p12)</span>
-                  </button>
+              <div className="space-y-4 w-full max-w-full overflow-x-hidden">
+                {/* 1. Annotate & Edit */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Annotate &amp; Edit
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { tool: 'select' as EditorTool, label: 'Select / Pan', icon: MousePointer },
+                      { tool: 'highlight' as EditorTool, label: 'Highlight', icon: Highlighter },
+                      { tool: 'draw' as EditorTool, label: 'Freehand Draw', icon: Pencil },
+                      { tool: 'note' as EditorTool, label: 'Sticky Note', icon: MessageSquarePlus },
+                      { tool: 'addText' as EditorTool, label: 'Add Text', icon: Type },
+                      { tool: 'editText' as EditorTool, label: 'Edit Text', icon: Edit3 },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      const active = activeTool === item.tool;
+                      return (
+                        <button
+                          key={item.tool}
+                          type="button"
+                          onClick={() => chooseToolAndClose(item.tool)}
+                          className={`h-11 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 min-w-0 ${
+                            active
+                              ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                              : 'bg-slate-50 text-slate-800 border-slate-200 active:bg-slate-100'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={onUndo}
-                    disabled={!canUndo}
-                    className="h-11 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-35"
-                  >
-                    <Undo2 className="w-4 h-4" />
-                    <span>Undo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onRedo}
-                    disabled={!canRedo}
-                    className="h-11 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-35"
-                  >
-                    <Redo2 className="w-4 h-4" />
-                    <span>Redo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSheet(null);
-                      onOpenLockModal();
-                    }}
-                    className="h-11 px-3 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-800 inline-flex items-center gap-1.5"
-                  >
-                    <Lock className="w-4 h-4" />
-                    <span>Lock</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSave();
-                      setActiveSheet(null);
-                    }}
-                    className={`flex-1 h-11 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 ${
-                      hasUnsavedEdits
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-900 text-white'
-                    }`}
-                  >
-                    <Save className="w-4 h-4" />
-                    <span>Save</span>
-                  </button>
+                {/* 2. Sign & Security */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Sign &amp; Security
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSheet(null);
+                        onOpenSignModal('draw');
+                      }}
+                      className="h-11 px-2.5 rounded-xl border border-slate-200 bg-slate-50 active:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-2 min-w-0"
+                    >
+                      <Pencil className="w-4 h-4 text-[#0F766E] shrink-0" />
+                      <span className="truncate">eSign PDF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSheet(null);
+                        onOpenSignModal('certificate');
+                      }}
+                      className="h-11 px-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 active:bg-indigo-100 text-xs font-semibold text-indigo-900 inline-flex items-center gap-2 min-w-0"
+                    >
+                      <Award className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span className="truncate">DSC / Cert Sign</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSheet(null);
+                        onOpenLockModal();
+                      }}
+                      className="col-span-2 h-11 px-3 rounded-xl border border-emerald-200 bg-emerald-50 active:bg-emerald-100 text-xs font-semibold text-emerald-950 inline-flex items-center justify-center gap-2 min-w-0"
+                    >
+                      <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="truncate">Protect PDF &amp; Blockchain Integrity Seal</span>
+                    </button>
+                  </div>
                 </div>
-              </>
+
+                {/* 3. History & Save (Fixed 3-col grid — never overflows narrow widths) */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    History &amp; Save
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={onUndo}
+                      disabled={!canUndo}
+                      className="h-11 px-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 disabled:opacity-35 min-w-0"
+                    >
+                      <Undo2 className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Undo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onRedo}
+                      disabled={!canRedo}
+                      className="h-11 px-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 disabled:opacity-35 min-w-0"
+                    >
+                      <Redo2 className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Redo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSave();
+                        setActiveSheet(null);
+                      }}
+                      className={`h-11 px-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 min-w-0 ${
+                        hasUnsavedEdits
+                          ? 'bg-[#0F766E] text-white'
+                          : 'bg-slate-900 text-white'
+                      }`}
+                    >
+                      <Save className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Save</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -1085,14 +1117,21 @@ export const MobileReaderBottomDock: React.FC<MobileReaderBottomDockProps> = ({
         </div>
       )}
 
-      {/* Fixed Thumb-Zone Bottom Action Bar (56px, 5 clear labeled targets) */}
+      {/* Fixed Thumb-Zone Bottom Action Bar (56px, strictly fits width, zero overflow, sorted by workflow) */}
       {!hidden && (
         <nav
           aria-label="PDF Reader tools"
-          className="bg-white border-t border-slate-200 h-[56px] px-1 grid grid-cols-5 items-center shrink-0 z-50 select-none"
+          className="w-full max-w-full overflow-hidden bg-white border-t border-slate-200 h-[56px] px-1 grid grid-cols-5 items-center shrink-0 z-50 select-none"
         >
           {(
             [
+              {
+                id: 'view' as const,
+                label: 'View',
+                icon: SlidersHorizontal,
+                active: activeSheet === 'view' || flipBookMode,
+                onClick: () => toggleSheet('view'),
+              },
               {
                 id: 'readAloud' as const,
                 label: 'Listen',
@@ -1108,15 +1147,8 @@ export const MobileReaderBottomDock: React.FC<MobileReaderBottomDockProps> = ({
                 onClick: () => toggleSheet('ocr'),
               },
               {
-                id: 'view' as const,
-                label: 'View',
-                icon: SlidersHorizontal,
-                active: activeSheet === 'view' || flipBookMode,
-                onClick: () => toggleSheet('view'),
-              },
-              {
                 id: 'annotate' as const,
-                label: 'Annotate',
+                label: 'Tools',
                 icon: Highlighter,
                 active: activeSheet === 'annotate' || activeTool !== 'select',
                 onClick: () => toggleSheet('annotate'),
@@ -1139,12 +1171,14 @@ export const MobileReaderBottomDock: React.FC<MobileReaderBottomDockProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={tab.onClick}
-                className={`h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                  tab.active ? 'text-blue-600' : 'text-slate-600 active:bg-slate-100'
+                className={`min-w-0 w-full h-12 px-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  tab.active ? 'text-[#0F766E]' : 'text-slate-600 active:bg-slate-100'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-semibold leading-none">{tab.label}</span>
+                <Icon className="w-[19px] h-[19px] shrink-0" />
+                <span className="text-[10px] font-semibold leading-none truncate max-w-full whitespace-nowrap">
+                  {tab.label}
+                </span>
               </button>
             );
           })}

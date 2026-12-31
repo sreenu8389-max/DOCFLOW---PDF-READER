@@ -43,6 +43,9 @@ export interface ExtractedPdfWidget {
   bubbleCode?: string;
   isOmrStyle?: boolean;
   isNativeSig?: boolean;
+  isMcaAnchor?: boolean;
+  mcaRoleTag?: string;
+  mcaSignerId?: string;
   options?: Array<{ exportValue: string; displayValue: string }>;
   initialValue?: string | boolean;
   maxLen?: number;
@@ -170,9 +173,8 @@ export async function extractPageAcroFormWidgets(
     const viewport = page.getViewport({ scale: 1.0, rotation: totalRot });
     const rawAnnots = (await page.getAnnotations({ intent: 'display' })) as PdfJsRawAnnotation[];
 
-    if (!Array.isArray(rawAnnots) || rawAnnots.length === 0) return [];
-
     const widgets: ExtractedPdfWidget[] = [];
+    if (Array.isArray(rawAnnots) && rawAnnots.length > 0) {
     for (let i = 0; i < rawAnnots.length; i++) {
       const a = rawAnnots[i];
       if (!a || a.subtype !== 'Widget' || !Array.isArray(a.rect) || a.rect.length < 4) {
@@ -180,7 +182,13 @@ export async function extractPageAcroFormWidgets(
       }
       const fieldType = a.fieldType;
       const rawFieldName = (a.fieldName || '').trim();
-      if (rawFieldName === DOCFLOW_TIMER_STATE_FIELD) continue;
+      if (
+        rawFieldName === DOCFLOW_TIMER_STATE_FIELD ||
+        rawFieldName === 'DocFlow_OMR_AnswerKey' ||
+        rawFieldName === 'DocFlow_OMR_Submitted'
+      ) {
+        continue;
+      }
       const isEmbeddedStartBtn = rawFieldName === DOCFLOW_START_BUTTON_FIELD;
       const isEmbeddedTimerBox = rawFieldName === DOCFLOW_TIMER_DISPLAY_FIELD;
       if (a.pushButton && !isEmbeddedStartBtn) continue;
@@ -303,6 +311,122 @@ export async function extractPageAcroFormWidgets(
         fontSizePt,
         textAlign,
       });
+    }
+    }
+
+    // Auto-detect MCA V3 / Indian e-Governance hidden signature anchors (e.g. DIN1### 01660327, DIN2### 017799)
+    try {
+      const textContent = await page.getTextContent();
+      const rawItems = (textContent?.items || []) as Array<{
+        str?: string;
+        transform?: number[];
+        width?: number;
+        height?: number;
+      }>;
+      const anchoredItems: Array<{
+        roleTag: string;
+        signerId: string;
+        pdfX: number;
+        pdfY: number;
+      }> = [];
+
+      const singleRx = /\b(DIN\d*|DSC\d*|PAN\d*|SIGN\d*|MEM\d*)###\s*([A-Za-z0-9]{4,20})/i;
+      const tagOnlyRx = /\b(DIN\d*|DSC\d*|PAN\d*|SIGN\d*|MEM\d*)###\s*$/i;
+      const idOnlyRx = /^([A-Za-z0-9]{4,20})\b/;
+
+      for (let idx = 0; idx < rawItems.length; idx++) {
+        const it = rawItems[idx];
+        const str = (it?.str || '').trim();
+        if (!str || !Array.isArray(it.transform) || it.transform.length < 6) continue;
+
+        const mSingle = str.match(singleRx);
+        if (mSingle) {
+          anchoredItems.push({
+            roleTag: mSingle[1].toUpperCase(),
+            signerId: mSingle[2],
+            pdfX: it.transform[4],
+            pdfY: it.transform[5],
+          });
+          continue;
+        }
+
+        const mTag = str.match(tagOnlyRx);
+        if (mTag) {
+          // Look ahead up to 3 items on the same baseline for the signer DIN/Membership ID
+          for (let look = idx + 1; look <= Math.min(rawItems.length - 1, idx + 3); look++) {
+            const nxt = rawItems[look];
+            const nxtStr = (nxt?.str || '').trim();
+            if (!nxtStr) continue;
+            const sameLine =
+              Array.isArray(nxt.transform) &&
+              nxt.transform.length >= 6 &&
+              Math.abs(nxt.transform[5] - it.transform[5]) < 14;
+            const mId = nxtStr.match(idOnlyRx);
+            if (sameLine && mId) {
+              anchoredItems.push({
+                roleTag: mTag[1].toUpperCase(),
+                signerId: mId[1],
+                pdfX: it.transform[4],
+                pdfY: it.transform[5],
+              });
+              idx = look;
+              break;
+            }
+          }
+        }
+      }
+
+      anchoredItems.forEach((anchor, aIdx) => {
+        const pt = viewport.convertToViewportPoint(anchor.pdfX, anchor.pdfY);
+        const anchorXNorm = pt[0] / viewport.width;
+        const anchorYNorm = pt[1] / viewport.height;
+
+        // Check if an existing native /Sig widget already covers this anchor
+        const overlappingSig = widgets.find(
+          (w) =>
+            w.kind === 'signature' &&
+            anchorXNorm >= w.x - 0.04 &&
+            anchorXNorm <= w.x + w.width + 0.04 &&
+            anchorYNorm >= w.y - 0.04 &&
+            anchorYNorm <= w.y + w.height + 0.04,
+        );
+        if (overlappingSig) {
+          overlappingSig.isMcaAnchor = true;
+          overlappingSig.mcaRoleTag = anchor.roleTag;
+          overlappingSig.mcaSignerId = anchor.signerId;
+          overlappingSig.readOnly = false;
+          overlappingSig.tooltip = `MCA V3 DSC Box (${anchor.roleTag} · ${anchor.signerId}) — Click to apply USB DSC / Digital Certificate`;
+          return;
+        }
+
+        // Standard MCA V3 signature box dimensions around the hidden white anchor text (~170pt x 48pt)
+        const boxWPt = Math.min(182, Math.max(138, viewport.width * 0.27));
+        const boxHPt = 46;
+        const boxLeftPx = Math.max(4, Math.min(viewport.width - boxWPt - 4, pt[0] - 8));
+        const boxTopPx = Math.max(4, Math.min(viewport.height - boxHPt - 4, pt[1] - boxHPt * 0.52));
+
+        widgets.push({
+          id: `mca_sig_p${pageNumber}_${aIdx}_${anchor.roleTag}_${anchor.signerId}`,
+          fieldName: `MCA_${anchor.roleTag}_${anchor.signerId}_P${pageNumber}`,
+          pageNumber,
+          kind: 'signature',
+          x: Math.max(0, Math.min(1, boxLeftPx / viewport.width)),
+          y: Math.max(0, Math.min(1, boxTopPx / viewport.height)),
+          width: Math.max(0.05, Math.min(1 - boxLeftPx / viewport.width, boxWPt / viewport.width)),
+          height: Math.max(0.025, Math.min(1 - boxTopPx / viewport.height, boxHPt / viewport.height)),
+          widthPt: boxWPt,
+          heightPt: boxHPt,
+          readOnly: false,
+          required: true,
+          isNativeSig: true,
+          isMcaAnchor: true,
+          mcaRoleTag: anchor.roleTag,
+          mcaSignerId: anchor.signerId,
+          tooltip: `MCA V3 DSC Box (${anchor.roleTag} · ${anchor.signerId}) — Click to sign incrementally with USB DSC`,
+        });
+      });
+    } catch {
+      // Ignore text scan errors on image-only pages
     }
 
     return widgets;
@@ -1004,24 +1128,40 @@ export const PdfAcroFormOverlay: React.FC<PdfAcroFormOverlayProps> = React.memo(
                       w.tooltip ||
                       'Click to e-Sign (Draw, Type Full Name, Upload Image, or Digital Certificate)'
                     }
-                    className="w-full h-full px-1.5 flex items-center justify-center gap-1.5 text-blue-900 hover:text-blue-700 cursor-pointer select-none"
+                    className={`w-full h-full px-1.5 flex items-center justify-center gap-1.5 cursor-pointer select-none ${
+                      w.isMcaAnchor
+                        ? 'text-emerald-900 bg-emerald-50/75 hover:bg-emerald-100/90'
+                        : 'text-blue-900 hover:text-blue-700'
+                    }`}
                   >
-                    <PenTool
-                      className="shrink-0 text-blue-600"
-                      style={{
-                        width: Math.max(11, Math.min(16, boxH * 0.42)),
-                        height: Math.max(11, Math.min(16, boxH * 0.42)),
-                      }}
-                    />
+                    {w.isMcaAnchor ? (
+                      <ShieldCheck
+                        className="shrink-0 text-emerald-600"
+                        style={{
+                          width: Math.max(12, Math.min(16, boxH * 0.42)),
+                          height: Math.max(12, Math.min(16, boxH * 0.42)),
+                        }}
+                      />
+                    ) : (
+                      <PenTool
+                        className="shrink-0 text-blue-600"
+                        style={{
+                          width: Math.max(11, Math.min(16, boxH * 0.42)),
+                          height: Math.max(11, Math.min(16, boxH * 0.42)),
+                        }}
+                      />
+                    )}
                     <span
                       className="font-semibold truncate leading-tight"
-                      style={{ fontSize: `${Math.max(9, Math.min(13, boxH * 0.34))}px` }}
+                      style={{ fontSize: `${Math.max(9, Math.min(12.5, boxH * 0.32))}px` }}
                     >
-                      {boxW >= 145
-                        ? 'Click to Sign (Draw · Type · Upload · Cert)'
-                        : boxW >= 78
-                          ? 'Click to Sign'
-                          : 'Sign'}
+                      {w.isMcaAnchor
+                        ? `MCA DSC (${w.mcaRoleTag || 'DSC'}: ${w.mcaSignerId || 'Sign'})`
+                        : boxW >= 145
+                          ? 'Click to Sign (Draw · Type · Upload · Cert)'
+                          : boxW >= 78
+                            ? 'Click to Sign'
+                            : 'Sign'}
                     </span>
                   </button>
                 )}

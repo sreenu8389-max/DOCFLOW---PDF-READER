@@ -259,6 +259,13 @@ import {
 import { AiScannerToggle } from './AiScannerToggle';
 import { SignatureModal, type SigMode } from './SignatureModal';
 import { LockPdfModal } from './LockPdfModal';
+import {
+  evaluateOmrCandidateValues,
+  inspectOmrAnswerKeyInPdf,
+  type InspectedOmrKeyInfo,
+  type OmrEvaluationReport,
+} from '../lib/omrAnswerKey';
+import { OmrScorecardModal } from './OmrScorecardModal';
 
 type ResizeHandle = 'nw' | 'sw' | 'se' | 'e' | 's';
 type BoxHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -325,6 +332,7 @@ interface PdfViewerEditorProps {
   nativeFilePath?: string | null;
   onUpdateNativeFilePath?: (docId: string, filePath: string) => void;
   onReadingAloudChange?: (active: boolean) => void;
+  onOpenDonate?: () => void;
 }
 
 // Reusable offscreen canvas for measuring single-line CSS text width so replacement text never overlaps adjacent columns
@@ -3744,6 +3752,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   nativeFilePath = null,
   onUpdateNativeFilePath,
   onReadingAloudChange,
+  onOpenDonate,
 }) => {
   const isReader = mode === 'reader';
   const nativeBridge = getDocFlowNative();
@@ -3952,8 +3961,15 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
   const [sigModalInitialMode, setSigModalInitialMode] = useState<SigMode>('draw');
   const [showLockModal, setShowLockModal] = useState(false);
   const [pendingCertRequest, setPendingCertRequest] = useState<CertificateSigningRequest | null>(null);
+  const [pendingCertQueue, setPendingCertQueue] = useState<CertificateSigningRequest[]>([]);
   const [certPlacedPage, setCertPlacedPage] = useState<number | null>(null);
   const [showSigDetails, setShowSigDetails] = useState(false);
+
+  // Hidden OMR Answer Key inspection & post-submission evaluation state
+  const [omrKeyInfo, setOmrKeyInfo] = useState<InspectedOmrKeyInfo | null>(null);
+  const [omrSubmittedThisSession, setOmrSubmittedThisSession] = useState(false);
+  const [showOmrScorecard, setShowOmrScorecard] = useState(false);
+  const [omrScoreReport, setOmrScoreReport] = useState<OmrEvaluationReport | null>(null);
 
   const [ocrLang, setOcrLang] = useOcrLanguage();
   const [aiEngine, setAiEngine] = useAiScannerEngine();
@@ -4202,9 +4218,67 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
     });
   }, []);
 
+  useEffect(() => {
+    setOmrSubmittedThisSession(false);
+    setShowOmrScorecard(false);
+    setOmrScoreReport(null);
+  }, [docItem?.id]);
+
+  useEffect(() => {
+    if (!pdfBytes || pdfBytes.length === 0) {
+      setOmrKeyInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const info = await inspectOmrAnswerKeyInPdf(pdfBytes);
+        if (!cancelled) {
+          setOmrKeyInfo(info);
+        }
+      } catch {
+        if (!cancelled) setOmrKeyInfo(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfBytes, pdfPassword]);
+
+  const triggerPostSaveOmrEvaluation = useCallback(
+    async (candidateValues: Record<string, string | boolean>) => {
+      if (!omrKeyInfo?.hasKey || !omrKeyInfo.rawEnvelope) return;
+      setOmrSubmittedThisSession(true);
+      if (omrKeyInfo.evaluationMode === 'immediate') {
+        try {
+          const candName =
+            typeof candidateValues.Candidate_Name === 'string'
+              ? candidateValues.Candidate_Name
+              : undefined;
+          const candRoll =
+            typeof candidateValues.Roll_ID_Number === 'string'
+              ? candidateValues.Roll_ID_Number
+              : undefined;
+          const report = await evaluateOmrCandidateValues({
+            rawEnvelope: omrKeyInfo.rawEnvelope,
+            candidateValues,
+            candidateName: candName,
+            rollNumber: candRoll,
+            fileName: docItem?.title,
+          });
+          setOmrScoreReport(report);
+          setShowOmrScorecard(true);
+        } catch {
+          // ignore evaluation error if key cannot be decoded
+        }
+      }
+    },
+    [omrKeyInfo, docItem?.title],
+  );
+
   const handleRequestSignAcroField = useCallback((widget: ExtractedPdfWidget) => {
     setActiveSigningAcroWidget(widget);
-    setSigModalInitialMode('draw');
+    setSigModalInitialMode(widget.isMcaAnchor || widget.isNativeSig ? 'certificate' : 'draw');
     setShowSigModal(true);
   }, []);
 
@@ -4215,6 +4289,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       delete next[fieldName];
       return next;
     });
+    setPendingCertQueue((prev) => prev.filter((item) => item.targetFieldName !== fieldName));
     setPendingCertRequest((prev) => {
       if (prev?.targetFieldName === fieldName) {
         setCertPlacedPage(null);
@@ -7408,12 +7483,16 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         });
       }
 
-      // 1. Persist live filled AcroForm values, e-Signatures & user-selected text formatting (explicit fontSize, never giant!)
-      const sigStampsList = Object.values(acroSignatureStamps);
+      // 1. Persist live filled AcroForm values, non-cert e-Signatures & user-selected text formatting
+      // IMPORTANT: Exclude certificate-backed signature stamps from triggering fillAndCreatePdfForm()
+      // so MCA V3 / multi-DSC PDFs stay untouched and get true ISO 32000-1 incremental signature updates!
+      const nonCertSigStamps = Object.values(acroSignatureStamps).filter((s) => !s.isCertificate);
+      const shouldMarkOmrSubmitted = Boolean(omrKeyInfo?.hasKey);
       const hasFormChanges =
         acroDirtyFields.size > 0 ||
-        sigStampsList.length > 0 ||
+        nonCertSigStamps.length > 0 ||
         sessionConfigForSave !== undefined ||
+        shouldMarkOmrSubmitted ||
         (acroFieldStats.totalFields > 0 && (acroUseCustomFormat || acroFlattenOnSave));
       if (hasFormChanges) {
         const mappedIndicChoice =
@@ -7422,10 +7501,11 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           updates: acroFormValues,
           flatten: acroFlattenOnSave,
           formTextFormat: acroTextFormat,
-          signatureStamps: sigStampsList,
+          signatureStamps: nonCertSigStamps,
           sessionConfig: sessionConfigForSave,
           indicFontChoice: mappedIndicChoice,
           password: activePwd,
+          markOmrSubmitted: shouldMarkOmrSubmitted,
         });
         result = filledRes.bytes;
       }
@@ -7439,16 +7519,29 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           activePwd,
         );
       }
+
+      // 3. Apply all queued digital certificate signatures sequentially as true incremental PDF updates
+      // so every Director / CA / Witness USB DSC remains independently valid without breaking prior hashes
+      const certRequestsToApply: CertificateSigningRequest[] = [...pendingCertQueue];
       if (pendingCertRequest && certPlacedPage !== null) {
-        const requestWithPage: CertificateSigningRequest = {
-          ...pendingCertRequest,
-          pageNumber: certPlacedPage,
-        };
-        if (requestWithPage.usbTokenMeta) {
-          const meta = requestWithPage.usbTokenMeta;
+        const alreadyQueued =
+          pendingCertRequest.targetFieldName &&
+          certRequestsToApply.some(
+            (r) => r.targetFieldName === pendingCertRequest.targetFieldName,
+          );
+        if (!alreadyQueued) {
+          certRequestsToApply.push({
+            ...pendingCertRequest,
+            pageNumber: certPlacedPage,
+          });
+        }
+      }
+      for (const certReqItem of certRequestsToApply) {
+        if (certReqItem.usbTokenMeta) {
+          const meta = certReqItem.usbTokenMeta;
           result = await signPdfWithCertificate(
             result,
-            requestWithPage,
+            certReqItem,
             (signedAttrsDer) =>
               signAttrsWithUsbTokenBridge({
                 thumbprint: meta.thumbprint,
@@ -7466,7 +7559,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
             activePwd,
           );
         } else {
-          result = await signPdfWithCertificate(result, requestWithPage, undefined, undefined, activePwd);
+          result = await signPdfWithCertificate(result, certReqItem, undefined, undefined, activePwd);
         }
       }
       return result;
@@ -7477,7 +7570,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       getHydratedAnnotations,
       pageRotations,
       pendingCertRequest,
+      pendingCertQueue,
       certPlacedPage,
+      omrKeyInfo?.hasKey,
       acroDirtyFields,
       acroSignatureStamps,
       acroFieldStats.totalFields,
@@ -7567,8 +7662,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setAcroSignatureStamps({});
       setActiveSigningAcroWidget(null);
       setPendingCertRequest(null);
+      setPendingCertQueue([]);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
+      void triggerPostSaveOmrEvaluation(acroFormValues);
       setSavingStatus(
         timedSessionPhase === 'running'
           ? 'Draft saved — timer still running, continue editing'
@@ -7627,8 +7724,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setAcroSignatureStamps({});
       setActiveSigningAcroWidget(null);
       setPendingCertRequest(null);
+      setPendingCertQueue([]);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
+      void triggerPostSaveOmrEvaluation(acroFormValues);
       setSavingStatus('Form saved & finished — core fields locked');
       setTimeout(() => setSavingStatus(''), 4500);
     } catch (err) {
@@ -7722,8 +7821,9 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         ? docItem.title
         : `${docItem.title}.pdf`;
       triggerDownload(baked, filename);
+      void triggerPostSaveOmrEvaluation(acroFormValues);
       setSavingStatus(
-        pendingCertRequest && certPlacedPage !== null
+        pendingCertQueue.length > 0 || (pendingCertRequest && certPlacedPage !== null)
           ? 'Downloaded certificate-signed PDF'
           : timedSessionPhase === 'running'
             ? 'Downloaded draft PDF (timer still running)'
@@ -7769,8 +7869,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       setAcroSignatureStamps({});
       setActiveSigningAcroWidget(null);
       setPendingCertRequest(null);
+      setPendingCertQueue([]);
       setCertPlacedPage(null);
       setPendingImageUrl(null);
+      void triggerPostSaveOmrEvaluation(acroFormValues);
       setSavingStatus(
         timedSessionPhase === 'running'
           ? 'Draft saved — timer still running'
@@ -7824,8 +7926,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setAcroSignatureStamps({});
           setActiveSigningAcroWidget(null);
           setPendingCertRequest(null);
+          setPendingCertQueue([]);
           setCertPlacedPage(null);
           setPendingImageUrl(null);
+          void triggerPostSaveOmrEvaluation(acroFormValues);
           setSavingStatus(
             timedSessionPhase === 'running' ? 'Draft saved to disk (timer active)' : 'Saved PDF to disk',
           );
@@ -7838,6 +7942,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
       }
       preserveRunningSessionOnReloadRef.current = null;
       triggerDownload(baked, filename);
+      void triggerPostSaveOmrEvaluation(acroFormValues);
       setSavingStatus(
         timedSessionPhase === 'running' ? 'Downloaded draft PDF (timer active)' : 'Downloaded PDF',
       );
@@ -7893,8 +7998,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setAcroSignatureStamps({});
           setActiveSigningAcroWidget(null);
           setPendingCertRequest(null);
+          setPendingCertQueue([]);
           setCertPlacedPage(null);
           setPendingImageUrl(null);
+          void triggerPostSaveOmrEvaluation(acroFormValues);
           setSavingStatus(
             res.mode === 'overwrite'
               ? `Saved directly over ${res.fileName || filename}`
@@ -7966,8 +8073,10 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         setAcroSignatureStamps({});
         setActiveSigningAcroWidget(null);
         setPendingCertRequest(null);
+        setPendingCertQueue([]);
         setCertPlacedPage(null);
         setPendingImageUrl(null);
+        void triggerPostSaveOmrEvaluation(acroFormValues);
         setSavingStatus(
           timedSessionPhase === 'running' ? 'Draft saved — timer still running' : 'Saved to file',
         );
@@ -8323,7 +8432,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               onClick={onBackToLibrary}
               className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
             >
-              {isReader ? 'Reader Home' : 'Go to Library'}
+              {isReader ? 'Reader Home' : 'Go to Home'}
             </button>
           </div>
         </div>
@@ -8338,7 +8447,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           <BookOpen className="w-8 h-8 text-blue-600 mx-auto" />
           <h3 className="text-base font-semibold text-slate-900">No Document Selected</h3>
           <p className="text-sm text-slate-600">
-            Select a PDF from your Library or open a local file from your device.
+            Select a PDF from Home or upload a local document from your device.
           </p>
           <div className="flex items-center justify-center gap-2">
             {onOpenLocalFile && (
@@ -8348,7 +8457,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                Open Local PDF
+                Upload / Open PDF
               </button>
             )}
             <button
@@ -8356,7 +8465,7 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
               onClick={onBackToLibrary}
               className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
             >
-              {isReader ? 'Reader Home' : 'Go to Library'}
+              {isReader ? 'Reader Home' : 'Go to Home'}
             </button>
           </div>
         </div>
@@ -8398,6 +8507,12 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           }}
           onResetTool={() => setActiveTool('select')}
           onOpenLocalFile={onOpenLocalFile}
+          onOpenDonate={onOpenDonate}
+          onOpenProtectModal={() => setShowLockModal(true)}
+          onOpenSignModal={(mode) => {
+            setSigModalInitialMode(mode);
+            setShowSigModal(true);
+          }}
           onShowToast={(msg) => setSavingStatus(msg)}
           onOpenPagesSheet={() => setMobileActiveSheet('view')}
         />
@@ -8438,18 +8553,30 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg whitespace-nowrap"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
-                Recent
+                Home
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={onBackToLibrary}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg whitespace-nowrap"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              Library
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onBackToLibrary}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg whitespace-nowrap"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Home
+              </button>
+              {onOpenLocalFile && (
+                <button
+                  type="button"
+                  onClick={onOpenLocalFile}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Upload PDF
+                </button>
+              )}
+            </>
           )}
           <button
             type="button"
@@ -11151,36 +11278,93 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
         </div>
       )}
 
-      {/* Pending Certificate Digital Signature Banner */}
-      {pendingCertRequest && (
+      {/* Post-Submission OMR Auto-Evaluation Banner (STRICTLY hidden until candidate saves/submits!) */}
+      {omrKeyInfo?.hasKey && (omrKeyInfo.isSubmitted || omrSubmittedThisSession) && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+          <span className="inline-flex items-center gap-2 font-medium min-w-0">
+            <Award className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span className="truncate">
+              {omrKeyInfo.evaluationMode === 'evaluator-password'
+                ? `OMR Sheet Submitted (${omrKeyInfo.totalQuestions} keyed questions) — Evaluator password required to grade.`
+                : `OMR Sheet Submitted (${omrKeyInfo.totalQuestions} keyed questions) — Instant scorecard ready.`}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!omrKeyInfo.rawEnvelope) return;
+              if (omrKeyInfo.evaluationMode === 'evaluator-password') {
+                setOmrScoreReport(null);
+                setShowOmrScorecard(true);
+              } else {
+                const report = await evaluateOmrCandidateValues({
+                  rawEnvelope: omrKeyInfo.rawEnvelope,
+                  candidateValues: acroFormValues,
+                  candidateName:
+                    typeof acroFormValues.Candidate_Name === 'string'
+                      ? acroFormValues.Candidate_Name
+                      : undefined,
+                  rollNumber:
+                    typeof acroFormValues.Roll_ID_Number === 'string'
+                      ? acroFormValues.Roll_ID_Number
+                      : undefined,
+                  fileName: docItem?.title,
+                });
+                setOmrScoreReport(report);
+                setShowOmrScorecard(true);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs shrink-0 shadow-xs"
+          >
+            {omrKeyInfo.evaluationMode === 'evaluator-password' ? (
+              <Lock className="w-3.5 h-3.5" />
+            ) : (
+              <Check className="w-3.5 h-3.5" />
+            )}
+            {omrKeyInfo.evaluationMode === 'evaluator-password' ? 'Evaluate OMR' : 'View Score'}
+          </button>
+        </div>
+      )}
+
+      {/* Pending Certificate Digital Signature Banner (Supports Multi-DSC Incremental Queue!) */}
+      {(pendingCertRequest || pendingCertQueue.length > 0) && (
         <div className="bg-indigo-50 border-b border-indigo-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950">
           <span className="inline-flex items-center gap-2 font-medium">
             <Award className="w-4 h-4 text-indigo-600 shrink-0" />
-            {certPlacedPage === null
-              ? `Click anywhere on a PDF page to place your "${pendingCertRequest.identity.commonName}" certificate seal.`
-              : pendingCertRequest.targetFieldName
-                ? `Digital Certificate "${pendingCertRequest.identity.commonName}" attached to signature box "${pendingCertRequest.targetFieldName}" on Page ${certPlacedPage}. Click Save or Download PDF to embed the PKCS#7 digital signature.`
-                : `Certificate seal placed on Page ${certPlacedPage}. Click Save Local, Download PDF, or Upload to Drive to embed the PKCS#7 digital signature.`}
+            {pendingCertQueue.length > 1
+              ? `${pendingCertQueue.length} Digital Certificates queued for incremental signing (${pendingCertQueue.map((c) => c.targetFieldName || c.identity.commonName).join(', ')}). Click Save or Download PDF to embed all PKCS#7 signatures sequentially.`
+              : pendingCertRequest && certPlacedPage === null
+                ? `Click anywhere on a PDF page to place your "${pendingCertRequest.identity.commonName}" certificate seal.`
+                : pendingCertRequest?.targetFieldName
+                  ? `Digital Certificate "${pendingCertRequest.identity.commonName}" attached to "${pendingCertRequest.targetFieldName}" on Page ${certPlacedPage} (Incremental Update Ready). Click another DSC box to add a co-signer, or Save/Download PDF.`
+                  : `Certificate seal placed on Page ${certPlacedPage}. Click Save Local, Download PDF, or Upload to Drive to embed the PKCS#7 digital signature.`}
           </span>
           <button
             type="button"
             onClick={() => {
-              const targetName = pendingCertRequest.targetFieldName;
-              if (targetName) {
+              const targetNames = new Set<string>();
+              if (pendingCertRequest?.targetFieldName) targetNames.add(pendingCertRequest.targetFieldName);
+              for (const item of pendingCertQueue) {
+                if (item.targetFieldName) targetNames.add(item.targetFieldName);
+              }
+              if (targetNames.size > 0) {
                 setAcroSignatureStamps((prev) => {
                   const next = { ...prev };
-                  delete next[targetName];
+                  targetNames.forEach((tn) => {
+                    delete next[tn];
+                  });
                   return next;
                 });
               }
               setPendingCertRequest(null);
+              setPendingCertQueue([]);
               setCertPlacedPage(null);
               setPendingImageUrl(null);
               setActiveTool(isReader ? 'select' : 'editText');
             }}
             className="text-indigo-700 hover:underline font-semibold"
           >
-            Cancel Certificate
+            Cancel Certificate{pendingCertQueue.length > 1 ? 's' : ''}
           </button>
         </div>
       )}
@@ -12121,13 +12305,8 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                 signerLabel: certReq?.identity?.commonName || userDisplayName || undefined,
               },
             }));
-            setAcroDirtyFields((prev) => {
-              const next = new Set(prev);
-              next.add(target.fieldName);
-              return next;
-            });
             if (certReq) {
-              setPendingCertRequest({
+              const targetedReq: CertificateSigningRequest = {
                 ...certReq,
                 pageNumber: target.pageNumber,
                 targetFieldName: target.fieldName,
@@ -12137,10 +12316,24 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
                   width: target.width,
                   height: target.height,
                 },
-              });
+              };
+              setPendingCertRequest(targetedReq);
+              setPendingCertQueue((prev) => [
+                ...prev.filter((r) => r.targetFieldName !== target.fieldName),
+                targetedReq,
+              ]);
               setCertPlacedPage(target.pageNumber);
             } else {
+              // Non-certificate visual signature needs form persistence
+              setAcroDirtyFields((prev) => {
+                const next = new Set(prev);
+                next.add(target.fieldName);
+                return next;
+              });
               // If user switched from certificate to Draw/Type/Upload for this same field, clear prior cert targeting it
+              setPendingCertQueue((prev) =>
+                prev.filter((r) => r.targetFieldName !== target.fieldName),
+              );
               setPendingCertRequest((prev) => {
                 if (prev?.targetFieldName === target.fieldName) {
                   setCertPlacedPage(null);
@@ -12178,14 +12371,45 @@ export const PdfViewerEditor: React.FC<PdfViewerEditorProps> = ({
           setRedoStack([]);
           setPageRotations({});
           setPendingCertRequest(null);
+          setPendingCertQueue([]);
           setCertPlacedPage(null);
-          setSavingStatus('PDF locked with 128-bit password');
+          setSavingStatus('PDF protected & sealed');
           setTimeout(() => setSavingStatus(''), 3000);
         }}
         onLockedDownload={(lockedBytes, suggestedFilename) => {
           triggerDownload(lockedBytes, suggestedFilename);
-          setSavingStatus('Downloaded password-locked PDF');
+          setSavingStatus('Downloaded protected PDF');
           setTimeout(() => setSavingStatus(''), 3000);
+        }}
+      />
+
+      <OmrScorecardModal
+        open={showOmrScorecard}
+        title={docItem.title}
+        requiresPassword={
+          omrKeyInfo?.evaluationMode === 'evaluator-password' && !omrScoreReport
+        }
+        report={omrScoreReport}
+        onClose={() => setShowOmrScorecard(false)}
+        onUnlockWithPassword={async (password) => {
+          if (!omrKeyInfo?.rawEnvelope) {
+            throw new Error('No embedded OMR answer key found.');
+          }
+          const report = await evaluateOmrCandidateValues({
+            rawEnvelope: omrKeyInfo.rawEnvelope,
+            candidateValues: acroFormValues,
+            evaluatorPassword: password,
+            candidateName:
+              typeof acroFormValues.Candidate_Name === 'string'
+                ? acroFormValues.Candidate_Name
+                : undefined,
+            rollNumber:
+              typeof acroFormValues.Roll_ID_Number === 'string'
+                ? acroFormValues.Roll_ID_Number
+                : undefined,
+            fileName: docItem.title,
+          });
+          setOmrScoreReport(report);
         }}
       />
 

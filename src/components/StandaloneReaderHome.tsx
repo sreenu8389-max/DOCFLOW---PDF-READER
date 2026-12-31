@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import {
   Award,
   BookOpen,
-  CloudUpload,
   Download,
   ExternalLink,
   FileText,
   FolderOpen,
+  Heart,
   Highlighter,
   Laptop,
   Lock,
@@ -30,6 +30,7 @@ interface StandaloneReaderHomeProps {
   onTriggerOpenPicker: () => void;
   onOpenRecentDoc: (docItem: DocFlowDocument) => void;
   onSwitchToFullStudio: () => void;
+  onOpenDonate?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -45,6 +46,7 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
   onTriggerOpenPicker,
   onOpenRecentDoc,
   onSwitchToFullStudio,
+  onOpenDonate,
 }) => {
   const [dragging, setDragging] = useState(false);
   const usbTokens = useUsbTokenAutoDetect(true);
@@ -61,15 +63,15 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
   const tokenCertCount = hardwareCerts.length;
   const connectedUsbCount = usbTokens.usbDevices.length;
 
-  // Clean, touch-first mobile layout for Android Reader & narrow mobile screens
+  // Simple, clean Android Reader home page in a distinct Warm Sage & Forest Emerald palette
   if (isNativeAndroid) {
     return (
-      <div className="flex-1 overflow-y-auto bg-slate-100 px-4 pt-4 pb-8">
+      <div className="flex-1 overflow-y-auto bg-[#EEF4F0] dark:bg-[#0D1713] text-[#0F241D] dark:text-[#ECFDF5] px-4 pt-4 pb-8 w-full max-w-full overflow-x-hidden">
         <div className="max-w-lg mx-auto space-y-4">
-          {/* Primary Action Card */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3.5">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-slate-50 ring-1 ring-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+          {/* Simple Hero Card */}
+          <div className="bg-white dark:bg-[#14221C] rounded-2xl border border-[#C8DBCF] dark:border-[#243B31] p-4 shadow-xs space-y-3.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-[#F3F8F5] dark:bg-[#1A2D25] ring-1 ring-[#C8DBCF] dark:ring-[#2A463A] p-1 flex items-center justify-center shrink-0 overflow-hidden">
                 <img
                   src={logo123PdfWorld}
                   alt="123PDFWORLD"
@@ -78,11 +80,11 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
                 />
               </div>
               <div className="min-w-0">
-                <h1 className="text-base font-bold text-slate-900 leading-tight">
+                <h1 className="text-base font-bold text-[#0F241D] dark:text-[#ECFDF5] leading-tight truncate">
                   123PDFWORLD Reader
                 </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Offline PDF Viewer · OCR · Read Aloud (22+ Languages)
+                <p className="text-xs text-[#446256] dark:text-[#9FC2B3] mt-0.5 truncate">
+                  Offline Viewer · OCR · Read Aloud · Sign &amp; Seal
                 </p>
               </div>
             </div>
@@ -90,40 +92,40 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
             <button
               type="button"
               onClick={onTriggerOpenPicker}
-              className="w-full h-13 rounded-xl bg-blue-600 active:bg-blue-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm"
+              className="w-full h-12 rounded-xl bg-[#0F766E] active:bg-[#115E59] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm"
             >
-              <FolderOpen className="w-5 h-5" />
-              <span>Open PDF from Phone</span>
+              <FolderOpen className="w-5 h-5 shrink-0" />
+              <span className="truncate">Open PDF from Phone</span>
             </button>
 
             {!isOnline && (
-              <div className="flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <div className="flex items-center gap-1.5 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
                 <WifiOff className="w-4 h-4 shrink-0" />
-                <span>Offline mode active — viewer, Indian OCR &amp; Read Aloud work offline.</span>
+                <span>Offline mode active — viewer, OCR &amp; Read Aloud work offline.</span>
               </div>
             )}
           </div>
 
-          {/* Recent PDFs Front-and-Center */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Recent PDFs</h2>
-              <span className="text-[11px] text-slate-500">
-                {offlineDocs.length > 0 ? `${offlineDocs.length} saved locally` : 'Local device'}
+          {/* Recent PDFs */}
+          <div className="bg-white dark:bg-[#14221C] rounded-2xl border border-[#C8DBCF] dark:border-[#243B31] overflow-hidden shadow-xs">
+            <div className="px-4 py-3 border-b border-[#DFECE4] dark:border-[#243B31] flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[#0F241D] dark:text-[#ECFDF5]">Recent PDFs</h2>
+              <span className="text-[11px] text-[#446256] dark:text-[#9FC2B3] shrink-0">
+                {offlineDocs.length > 0 ? `${offlineDocs.length} local` : 'On device'}
               </span>
             </div>
 
             {offlineDocs.length > 0 ? (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-[#E7F0EA] dark:divide-[#1F352C]">
                 {offlineDocs.map((doc) => (
                   <button
                     key={doc.id}
                     type="button"
                     onClick={() => onOpenRecentDoc(doc)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 active:bg-slate-50 text-left min-h-[60px]"
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 active:bg-[#F3F8F5] dark:active:bg-[#1B2E26] text-left min-h-[58px]"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-12 rounded-lg bg-red-50 border border-red-100 flex items-center justify-center shrink-0 overflow-hidden">
+                      <div className="w-9 h-11 rounded-lg bg-[#E6F3EE] dark:bg-[#1C332B] border border-[#C8DBCF] dark:border-[#2A463A] flex items-center justify-center shrink-0 overflow-hidden">
                         {doc.thumbnailDataUrl ? (
                           <img
                             src={doc.thumbnailDataUrl}
@@ -131,20 +133,19 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <FileText className="w-5 h-5 text-red-600" />
+                          <FileText className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4]" />
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 truncate">
+                        <div className="text-sm font-semibold text-[#0F241D] dark:text-[#ECFDF5] truncate">
                           {doc.title}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'} ·{' '}
-                          {formatBytes(doc.fileSize)}
+                        <div className="text-xs text-[#446256] dark:text-[#9FC2B3] mt-0.5 tabular-nums">
+                          {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'} · {formatBytes(doc.fileSize)}
                         </div>
                       </div>
                     </div>
-                    <span className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold shrink-0">
+                    <span className="px-3 py-1.5 rounded-lg bg-[#E6F3EE] dark:bg-[#1C332B] text-[#0F766E] dark:text-[#5EEAD4] text-xs font-semibold shrink-0">
                       Open
                     </span>
                   </button>
@@ -152,56 +153,50 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               </div>
             ) : (
               <div className="px-4 py-6 text-center space-y-1.5">
-                <BookOpen className="w-7 h-7 text-slate-300 mx-auto" />
-                <p className="text-xs font-medium text-slate-600">No recent PDFs yet</p>
-                <p className="text-[11px] text-slate-400">
+                <BookOpen className="w-6 h-6 text-[#8EB3A3] mx-auto" />
+                <p className="text-xs font-semibold text-[#2E4A3E] dark:text-[#B9D8CA]">
+                  No recent PDFs yet
+                </p>
+                <p className="text-[11px] text-[#557366] dark:text-[#8FB4A4]">
                   Tap &ldquo;Open PDF from Phone&rdquo; or open any PDF from Files, WhatsApp, or Gmail.
                 </p>
               </div>
             )}
           </div>
 
-          {/* Compact Capabilities Summary */}
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { icon: BookOpen, label: 'Read Aloud', sub: '22+ Languages', cls: 'text-blue-600 bg-blue-50' },
-              { icon: Highlighter, label: 'Indian OCR', sub: 'Offline Scan', cls: 'text-indigo-600 bg-indigo-50' },
-              { icon: Lock, label: 'Sign & Lock', sub: 'eSign & .p12', cls: 'text-emerald-600 bg-emerald-50' },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.label}
-                  className="bg-white rounded-xl border border-slate-200 p-3 text-center space-y-1"
-                >
-                  <div className={`w-8 h-8 rounded-lg mx-auto flex items-center justify-center ${item.cls}`}>
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="text-xs font-semibold text-slate-900">{item.label}</div>
-                  <div className="text-[10px] text-slate-500">{item.sub}</div>
-                </div>
-              );
-            })}
-          </div>
+          {/* Simple Quick Footer Actions */}
+          <div className="flex flex-col gap-2">
+            {!isAirGapped && onOpenDonate && (
+              <button
+                type="button"
+                onClick={onOpenDonate}
+                className="w-full h-11 rounded-xl bg-white dark:bg-[#14221C] border border-[#C8DBCF] dark:border-[#243B31] active:bg-[#F3F8F5] text-xs font-semibold text-[#0F766E] dark:text-[#5EEAD4] inline-flex items-center justify-center gap-2"
+              >
+                <Heart className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                <span className="truncate">Support / Donate — Keep 123PDFWORLD Free</span>
+              </button>
+            )}
 
-          {!isAirGapped && isOnline && (
-            <button
-              type="button"
-              onClick={onSwitchToFullStudio}
-              className="w-full h-11 rounded-xl bg-white border border-slate-200 active:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-2"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Open Full 123pdfworld.com Online Studio</span>
-            </button>
-          )}
+            {!isAirGapped && isOnline && (
+              <button
+                type="button"
+                onClick={onSwitchToFullStudio}
+                className="w-full h-11 rounded-xl bg-white dark:bg-[#14221C] border border-[#C8DBCF] dark:border-[#243B31] active:bg-[#F3F8F5] text-xs font-semibold text-[#1D3A2F] dark:text-[#CFE6DC] inline-flex items-center justify-center gap-2"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4] shrink-0" />
+                <span className="truncate">Open Online 123pdfworld.com Studio</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
+  // Simple, clean Desktop & Chrome Extension Reader home page in a distinct Warm Sage & Forest Emerald palette
   return (
     <div
-      className="flex-1 overflow-y-auto bg-slate-100/80 px-4 sm:px-8 py-6 sm:py-10"
+      className="flex-1 overflow-y-auto bg-[#EEF4F0] dark:bg-[#0D1713] text-[#0F241D] dark:text-[#ECFDF5] px-4 sm:px-8 py-6 sm:py-10"
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -215,16 +210,16 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
         }
       }}
     >
-      <div className="max-w-5xl mx-auto space-y-6">
-        {/* Dropzone Hero Card */}
+      <div className="max-w-4xl mx-auto space-y-6">
+        {/* Clean Minimal Hero & Dropzone (like website, distinct Sage & Emerald color theme) */}
         <div
-          className={`rounded-2xl border-2 border-dashed bg-white p-7 sm:p-10 text-center transition-all shadow-xs ${
+          className={`rounded-2xl border-2 border-dashed bg-white dark:bg-[#14221C] p-6 sm:p-9 text-center transition-all shadow-xs ${
             dragging
-              ? 'border-blue-600 bg-blue-50/70 scale-[1.005]'
-              : 'border-slate-300 hover:border-blue-400'
+              ? 'border-[#0F766E] bg-[#E6F4F0] dark:bg-[#183029] scale-[1.004]'
+              : 'border-[#BFD6C9] dark:border-[#2A463A] hover:border-[#0F766E]'
           }`}
         >
-          <div className="w-16 h-16 rounded-2xl bg-white ring-1 ring-slate-200 p-1.5 flex items-center justify-center mx-auto shadow-md shadow-blue-600/10 mb-4 overflow-hidden">
+          <div className="w-14 h-14 rounded-2xl bg-[#F3F8F5] dark:bg-[#1A2D25] ring-1 ring-[#C8DBCF] dark:ring-[#2A463A] p-1.5 flex items-center justify-center mx-auto mb-3.5 overflow-hidden">
             <img
               src={logo123PdfWorld}
               alt="123PDFWORLD"
@@ -232,37 +227,37 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               draggable={false}
             />
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#0F241D] dark:text-[#ECFDF5] tracking-tight">
             {isChromeExtension
-              ? '123PDFWORLD Chrome Offline PDF Reader'
+              ? '123PDFWORLD Chrome PDF Reader'
               : '123PDFWORLD Offline PDF Reader'}
           </h1>
-          <p className="text-sm text-slate-600 max-w-xl mx-auto mt-2">
-            Lightweight standalone reader for local PDFs — crisp HiDPI zoom (up to 500%), offline OCR &amp; Read Aloud across English and all 22 Indian languages, highlights, 128-bit password lock, and eSign / certificate signing 100% offline.
+          <p className="text-sm text-[#446256] dark:text-[#9FC2B3] max-w-lg mx-auto mt-1.5">
+            Fast offline reading, OCR &amp; Read Aloud in 22+ languages, multi-DSC incremental signing, and Blockchain PDF protection.
           </p>
 
           {(tokenCertCount > 0 || connectedUsbCount > 0) && (
-            <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900">
-              <Usb className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-[#E6F4F0] dark:bg-[#17322A] border border-[#99D5C6] dark:border-[#265648] text-xs font-semibold text-[#0F4C43] dark:text-[#86EFAC]">
+              <Usb className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4] shrink-0" />
               {tokenCertCount > 0 ? (
                 <span>
-                  USB DSC Token Auto-Detected: {tokenCertCount}{' '}
-                  {tokenCertCount === 1 ? 'digital certificate' : 'digital certificates'} ready to sign
+                  USB DSC Token Ready: {tokenCertCount}{' '}
+                  {tokenCertCount === 1 ? 'certificate' : 'certificates'}
                   {hardwareCerts[0]?.commonName ? ` (${hardwareCerts[0].commonName})` : ''}
                 </span>
               ) : (
                 <span>
-                  USB Hardware Token Detected ({usbTokens.usbDevices[0]?.brandLabel || usbTokens.usbDevices[0]?.productName}) — open a PDF and click Certificate Sign
+                  USB Token Detected ({usbTokens.usbDevices[0]?.brandLabel || usbTokens.usbDevices[0]?.productName}) — open a PDF to sign
                 </span>
               )}
             </div>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={onTriggerOpenPicker}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold shadow-sm"
             >
               <FolderOpen className="w-4 h-4" />
               Open PDF from Computer
@@ -271,110 +266,93 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
               <button
                 type="button"
                 onClick={onSwitchToFullStudio}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F3F8F5] dark:bg-[#1A2D25] hover:bg-[#E4EFE8] dark:hover:bg-[#223B31] text-[#0F241D] dark:text-[#ECFDF5] border border-[#C8DBCF] dark:border-[#2A463A] text-sm font-semibold"
               >
-                <ExternalLink className="w-4 h-4 text-emerald-600" />
-                Open Online 123pdfworld.com Studio
+                <ExternalLink className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4]" />
+                Online Studio
+              </button>
+            )}
+            {!isAirGapped && onOpenDonate && (
+              <button
+                type="button"
+                onClick={onOpenDonate}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-[#14221C] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-[#C8DBCF] dark:border-[#2A463A] text-sm font-semibold transition-colors"
+              >
+                <Heart className="w-4 h-4 text-rose-600" />
+                Donate
               </button>
             )}
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
+          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#557366] dark:text-[#8FB4A4]">
             <span>
               {isChromeExtension
-                ? 'Drop any .pdf file here, press Ctrl+O, or right-click any PDF link in Chrome'
+                ? 'Drop any .pdf here or press Ctrl+O'
                 : 'Drop any .pdf file here or press Ctrl+O'}
             </span>
             {!isOnline && (
-              <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-medium">
                 <WifiOff className="w-3.5 h-3.5" />
-                Offline Mode Active — Reader tools ready
+                Offline Mode Active
               </span>
             )}
           </div>
 
           {!isNativeDesktop && (
-            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2">
-              <span className="text-xs font-medium text-slate-500 mr-1">Download Offline App:</span>
+            <div className="mt-5 pt-4 border-t border-[#E4EFE8] dark:border-[#21382F] flex flex-wrap items-center justify-center gap-2">
+              <span className="text-xs font-medium text-[#557366] dark:text-[#8FB4A4] mr-1">Offline Apps:</span>
               <button
                 type="button"
                 onClick={() => void downloadLatestReaderAsset('windows')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F8F5] dark:bg-[#1A2D25] hover:bg-[#E4EFE8] text-[#0F241D] dark:text-[#ECFDF5] text-xs font-semibold border border-[#C8DBCF] dark:border-[#2A463A]"
               >
-                <Laptop className="w-3.5 h-3.5 text-blue-600" />
-                Windows (.exe)
+                <Laptop className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4]" />
+                Windows
                 <Download className="w-3 h-3 opacity-70" />
               </button>
               <button
                 type="button"
                 onClick={() => void downloadLatestReaderAsset('android')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold border border-emerald-200 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F8F5] dark:bg-[#1A2D25] hover:bg-[#E4EFE8] text-[#0F241D] dark:text-[#ECFDF5] text-xs font-semibold border border-[#C8DBCF] dark:border-[#2A463A]"
               >
-                <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
-                Android (.apk)
+                <Smartphone className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4]" />
+                Android
                 <Download className="w-3 h-3 opacity-70" />
               </button>
               <button
                 type="button"
                 onClick={() => void downloadLatestReaderAsset('appimage')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F8F5] dark:bg-[#1A2D25] hover:bg-[#E4EFE8] text-[#0F241D] dark:text-[#ECFDF5] text-xs font-semibold border border-[#C8DBCF] dark:border-[#2A463A]"
               >
-                <Terminal className="w-3.5 h-3.5 text-slate-600" />
-                Linux (.AppImage)
+                <Terminal className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4]" />
+                Linux
                 <Download className="w-3 h-3 opacity-70" />
               </button>
             </div>
           )}
         </div>
 
-        {/* Core Built-In Offline Capabilities */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {/* Minimal 4-Item Capability Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            {
-              icon: Highlighter,
-              iconClass: 'bg-amber-100 text-amber-700',
-              title: 'Crisp View, OCR & Read Aloud',
-              desc: 'HiDPI zoom up to 500%, pinch/wheel zoom, offline OCR & Read Aloud for all 22 Indian languages, tints & highlights.',
-            },
-            {
-              icon: Lock,
-              iconClass: 'bg-rose-100 text-rose-700',
-              title: 'Lock PDF Offline',
-              desc: '128-bit password protection & print/copy/edit restrictions readable in Adobe Reader.',
-            },
-            {
-              icon: Award,
-              iconClass: 'bg-indigo-100 text-indigo-700',
-              title: 'USB DSC & Certificate Sign',
-              desc: 'Auto-detect USB tokens (ePass2003, ProxKey, SafeNet, YubiKey), eSign, or .p12/.pfx certificates.',
-            },
-            isAirGapped
-              ? {
-                  icon: ShieldCheck,
-                  iconClass: 'bg-emerald-100 text-emerald-700',
-                  title: 'Air-Gapped & Local-Only',
-                  desc: 'Zero outbound network pings, zero cloud uploads — hardened for BOSS Linux, NICNET, and offline workstations.',
-                }
-              : {
-                  icon: CloudUpload,
-                  iconClass: 'bg-emerald-100 text-emerald-700',
-                  title: isNativeDesktop ? 'Open in Online Studio' : 'Upload to Drive',
-                  desc: isNativeDesktop
-                    ? 'Launch 123pdfworld.com in your browser anytime for Google Drive sync, OCR, Merge & Office Convert.'
-                    : '1-click upload to Google Drive and open in 123pdfworld.com for OCR, Edit & Convert.',
-                },
-          ].map((card) => {
-            const Icon = card.icon;
+            { icon: Highlighter, title: 'View, OCR & Read Aloud', sub: '22+ languages offline' },
+            { icon: Award, title: 'Multi-DSC & MCA Sign', sub: 'USB token incremental sign' },
+            { icon: Lock, title: 'Lock & Blockchain Seal', sub: '128-bit + SHA-256 Merkle' },
+            { icon: ShieldCheck, title: isAirGapped ? 'Air-Gapped Local' : '100% Private Local', sub: 'Zero server uploads' },
+          ].map((item) => {
+            const Icon = item.icon;
             return (
               <div
-                key={card.title}
-                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 shadow-2xs"
+                key={item.title}
+                className="bg-white dark:bg-[#14221C] rounded-xl border border-[#C8DBCF] dark:border-[#243B31] px-3.5 py-3 flex items-center gap-2.5"
               >
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${card.iconClass}`}>
+                <div className="w-8 h-8 rounded-lg bg-[#E6F3EE] dark:bg-[#1C332B] text-[#0F766E] dark:text-[#5EEAD4] flex items-center justify-center shrink-0">
                   <Icon className="w-4 h-4" />
                 </div>
-                <h2 className="text-sm font-semibold text-slate-900">{card.title}</h2>
-                <p className="text-xs text-slate-600 leading-relaxed">{card.desc}</p>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#0F241D] dark:text-[#ECFDF5] truncate">{item.title}</div>
+                  <div className="text-[11px] text-[#557366] dark:text-[#8FB4A4] truncate">{item.sub}</div>
+                </div>
               </div>
             );
           })}
@@ -382,24 +360,24 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
 
         {/* Recent Offline Local PDFs */}
         {offlineDocs.length > 0 && (
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white dark:bg-[#14221C] rounded-2xl border border-[#C8DBCF] dark:border-[#243B31] overflow-hidden shadow-xs">
+            <div className="px-5 py-3 border-b border-[#DFECE4] dark:border-[#243B31] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-blue-600" />
-                <h2 className="text-sm font-semibold text-slate-900">Recent Offline PDFs</h2>
+                <ShieldCheck className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4]" />
+                <h2 className="text-sm font-semibold text-[#0F241D] dark:text-[#ECFDF5]">Recent Local PDFs</h2>
               </div>
-              <span className="text-xs text-slate-500">Stored locally on this device</span>
+              <span className="text-xs text-[#557366] dark:text-[#8FB4A4]">Stored on this device</span>
             </div>
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-[#E7F0EA] dark:divide-[#1F352C]">
               {offlineDocs.map((doc) => (
                 <button
                   key={doc.id}
                   type="button"
                   onClick={() => onOpenRecentDoc(doc)}
-                  className="w-full px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors text-left"
+                  className="w-full px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#F3F8F5] dark:hover:bg-[#1B2E26] transition-colors text-left"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-11 rounded-lg bg-red-50 border border-red-100 flex items-center justify-center shrink-0 overflow-hidden">
+                    <div className="w-9 h-11 rounded-lg bg-[#E6F3EE] dark:bg-[#1C332B] border border-[#C8DBCF] dark:border-[#2A463A] flex items-center justify-center shrink-0 overflow-hidden">
                       {doc.thumbnailDataUrl ? (
                         <img
                           src={doc.thumbnailDataUrl}
@@ -407,21 +385,21 @@ export const StandaloneReaderHome: React.FC<StandaloneReaderHomeProps> = ({
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <FileText className="w-4 h-4 text-red-600" />
+                        <FileText className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4]" />
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">
+                      <div className="text-sm font-semibold text-[#0F241D] dark:text-[#ECFDF5] truncate">
                         {doc.title}
                       </div>
-                      <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                      <div className="text-xs text-[#557366] dark:text-[#8FB4A4] flex items-center gap-2 mt-0.5 tabular-nums">
                         <span>{doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}</span>
                         <span>·</span>
                         <span>{formatBytes(doc.fileSize)}</span>
                       </div>
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold shrink-0">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E6F3EE] dark:bg-[#1C332B] text-[#0F766E] dark:text-[#5EEAD4] text-xs font-semibold shrink-0">
                     <PenTool className="w-3 h-3" />
                     Open
                   </span>

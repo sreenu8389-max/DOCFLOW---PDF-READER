@@ -16,11 +16,12 @@ import {
   OperationType,
 } from './siteTraffic';
 
+import donationQrImg from '../assets/donation-upi-qr.png';
+
 export const BUY_ME_A_COFFEE_URL = 'https://buymeacoffee.com/123pdfworld';
 export const DONATION_UPI_ID = 'sreenu8389-9@okaxis';
 export const DONATION_UPI_PAYEE_NAME = 'Gunturu Srinivasa Reddy';
-export const DONATION_QR_IMAGE_PATH =
-  '/assets/aistudio/WhatsApp_Image_2026-12-23_at_12.23.12_AM_3c6b921e.jpeg';
+export const DONATION_QR_IMAGE_PATH = donationQrImg;
 
 const DONATIONS_COLLECTION = 'donations';
 // Synchronized verbatim with firebase-blueprint.json DonationSubmission schema

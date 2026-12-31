@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Award,
   Bluetooth,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
   FolderOpen,
+  Heart,
   Info,
   Loader2,
+  Lock,
   Mail,
   MessageCircle,
   MoreVertical,
@@ -30,6 +33,9 @@ interface MobileReaderAppMenuProps {
   activeDocTitle?: string;
   activePdfBytes?: Uint8Array | null;
   onOpenLocalFile?: () => void;
+  onOpenDonate?: () => void;
+  onOpenProtectModal?: () => void;
+  onOpenSignModal?: (mode: 'draw' | 'certificate') => void;
   onShowToast?: (msg: string) => void;
   variant?: 'dark' | 'light';
 }
@@ -69,6 +75,9 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
   activeDocTitle,
   activePdfBytes,
   onOpenLocalFile,
+  onOpenDonate,
+  onOpenProtectModal,
+  onOpenSignModal,
   onShowToast,
   variant = 'dark',
 }) => {
@@ -328,11 +337,11 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
         )}
       </button>
 
-      {/* Dropdown App Menu */}
+      {/* Dropdown App Menu — Feature-Sorted & Viewport-Safe */}
       {menuOpen && (
         <div
           role="menu"
-          className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-white text-slate-900 shadow-2xl border border-slate-200 py-1.5 z-50 origin-top-right"
+          className="absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-16px)] max-h-[76dvh] overflow-y-auto rounded-xl bg-white text-slate-900 shadow-2xl border border-slate-200 py-1.5 z-50 origin-top-right"
         >
           <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-2">
             <img
@@ -343,60 +352,125 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
             />
             <div className="min-w-0">
               <div className="text-xs font-bold text-slate-900 truncate">123PDFWORLD Reader</div>
-              <div className="text-[10px] text-slate-500 font-mono">
+              <div className="text-[10px] text-slate-500 font-mono truncate">
                 v{installedVersion} · PDF 2.0
               </div>
             </div>
           </div>
 
-          {onOpenLocalFile && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenLocalFile();
-              }}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2.5"
-            >
-              <FolderOpen className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>Open PDF File</span>
-            </button>
+          {/* 1. FILE & SHARE */}
+          {(onOpenLocalFile || (activePdfBytes && activeDocTitle)) && (
+            <>
+              <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                File &amp; Share
+              </div>
+              {onOpenLocalFile && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenLocalFile();
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
+                >
+                  <FolderOpen className="w-4 h-4 text-[#0F766E] shrink-0" />
+                  <span className="truncate">Open PDF File</span>
+                </button>
+              )}
+
+              {activePdfBytes && activeDocTitle && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleSharePdf()}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
+                >
+                  <Share2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="truncate">Share Current PDF</span>
+                </button>
+              )}
+            </>
           )}
 
-          {activePdfBytes && activeDocTitle && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void handleSharePdf()}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2.5"
-            >
-              <Share2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Share Current PDF</span>
-            </button>
+          {/* 2. SIGN & SECURITY */}
+          {(onOpenSignModal || onOpenProtectModal) && (
+            <>
+              <div className="my-1 border-t border-slate-100" />
+              <div className="px-3 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Sign &amp; Security
+              </div>
+              {onOpenSignModal && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenSignModal('certificate');
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
+                >
+                  <Award className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span className="truncate">Digital Sign (DSC / .p12)</span>
+                </button>
+              )}
+              {onOpenProtectModal && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenProtectModal();
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
+                >
+                  <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span className="truncate">Protect &amp; Blockchain Seal</span>
+                </button>
+              )}
+            </>
           )}
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => void handleShareApp()}
-            className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2.5"
-          >
-            <Share2 className="w-4 h-4 text-indigo-600 shrink-0" />
-            <span>Share App</span>
-          </button>
-
+          {/* 3. APP & SUPPORT */}
           <div className="my-1 border-t border-slate-100" />
+          <div className="px-3 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            App &amp; Support
+          </div>
 
           <button
             type="button"
             role="menuitem"
             onClick={handleOpenCheckUpdate}
-            className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2.5"
+            className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
           >
             <RefreshCw className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Check for Update</span>
+            <span className="truncate">Check for Update</span>
           </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void handleShareApp()}
+            className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
+          >
+            <Share2 className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="truncate">Share App</span>
+          </button>
+
+          {onOpenDonate && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenDonate();
+              }}
+              className="w-full px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2.5 min-w-0"
+            >
+              <Heart className="w-4 h-4 text-rose-600 shrink-0" />
+              <span className="truncate">Support / Donate</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -405,10 +479,10 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
               setMenuOpen(false);
               setShowAbout(true);
             }}
-            className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2.5"
+            className="w-full px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 flex items-center gap-2.5 min-w-0"
           >
             <Info className="w-4 h-4 text-slate-600 shrink-0" />
-            <span>About</span>
+            <span className="truncate">About</span>
           </button>
         </div>
       )}

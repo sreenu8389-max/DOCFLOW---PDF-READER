@@ -45,7 +45,7 @@ function syncDocumentTheme(resolved: ResolvedTheme): void {
 
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta) {
-    themeMeta.content = resolved === 'dark' ? '#0b1120' : '#f8fafc';
+    themeMeta.content = resolved === 'dark' ? '#0B1120' : '#EDF2F7';
   }
 }
 

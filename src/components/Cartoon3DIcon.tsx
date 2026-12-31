@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import iconLibraryImg from '../assets/images/icon_3d_library_home_1798047756172.jpg';
 import iconViewerImg from '../assets/images/icon_3d_viewer_editor_1798047757484.jpg';
 import iconScannerImg from '../assets/images/icon_3d_camera_scanner_1798047759017.jpg';
 import iconOrganizerImg from '../assets/images/icon_3d_organize_compress_1798047757601.jpg';
@@ -7,6 +6,7 @@ import iconOcrImg from '../assets/images/icon_3d_ocr_convert_1798047760446.jpg';
 import iconToolsImg from '../assets/images/icon_3d_tools_suite_1798047763389.jpg';
 
 export type Cartoon3DIconName =
+  | 'home'
   | 'library'
   | 'viewer'
   | 'scanner'
@@ -52,11 +52,6 @@ interface Cartoon3DIconProps {
 }
 
 const IMAGE_ICON_MAP: Partial<Record<Cartoon3DIconName, { src: string; alt: string; ring: string }>> = {
-  library: {
-    src: iconLibraryImg,
-    alt: 'My PDFs Library',
-    ring: 'ring-blue-200/90 dark:ring-blue-400/40',
-  },
   viewer: {
     src: iconViewerImg,
     alt: 'PDF Viewer, Editor and Read Aloud',
@@ -94,6 +89,42 @@ const SIZE_CLASSES: Record<NonNullable<Cartoon3DIconProps['size']>, string> = {
 
 const renderCartoonSvg = (name: Cartoon3DIconName): React.ReactNode => {
   switch (name) {
+    case 'home':
+    case 'library':
+      return (
+        <svg viewBox="0 0 40 40" className="w-full h-full" aria-hidden="true">
+          <defs>
+            <linearGradient id="c3d-home-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#eff6ff" />
+              <stop offset="100%" stopColor="#dbeafe" />
+            </linearGradient>
+            <linearGradient id="c3d-home-roof" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#60a5fa" />
+              <stop offset="55%" stopColor="#2563eb" />
+              <stop offset="100%" stopColor="#1d4ed8" />
+            </linearGradient>
+            <linearGradient id="c3d-home-wall" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="100%" stopColor="#e2e8f0" />
+            </linearGradient>
+          </defs>
+          <rect x="3" y="4" width="34" height="32" rx="11" fill="url(#c3d-home-bg)" />
+          <path
+            d="M11.5 19.5 V30.5 C11.5 31.6 12.4 32.5 13.5 32.5 H26.5 C27.6 32.5 28.5 31.6 28.5 30.5 V19.5 L20 12.5 Z"
+            fill="url(#c3d-home-wall)"
+            stroke="#cbd5e1"
+            strokeWidth="1"
+          />
+          <rect x="17.2" y="23.2" width="5.6" height="9.3" rx="2.2" fill="#f59e0b" />
+          <circle cx="21.2" cy="27.8" r="0.9" fill="#fffbeb" />
+          <path
+            d="M7.6 19.8 L18.6 10.4 C19.4 9.7 20.6 9.7 21.4 10.4 L32.4 19.8 C33.1 20.4 32.7 21.6 31.7 21.6 H29.2 L20 13.8 L10.8 21.6 H8.3 C7.3 21.6 6.9 20.4 7.6 19.8 Z"
+            fill="url(#c3d-home-roof)"
+          />
+          <rect x="25.5" y="10.8" width="3.2" height="5.5" rx="1" fill="#1d4ed8" />
+        </svg>
+      );
+
     case 'demo':
       return (
         <svg viewBox="0 0 40 40" className="w-full h-full" aria-hidden="true">

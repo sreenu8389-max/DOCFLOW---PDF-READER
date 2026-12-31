@@ -519,6 +519,455 @@
         }
       },
       "required": ["id", "totalRatings", "totalStars", "star1", "star2", "star3", "star4", "star5", "updatedAt"]
+    },
+    "UserSession": {
+      "title": "UserSession",
+      "description": "Single active device login session for Asta Chamma cross-platform sync.",
+      "type": "object",
+      "properties": {
+        "activeSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["WEB", "WINDOWS", "ANDROID"]
+        },
+        "deviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "premiumActive": {
+          "type": "boolean"
+        },
+        "premiumPlanId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["activeSessionId", "platform", "deviceName", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Zero-PII Asta Chamma player profile, online presence, and leaderboard stats.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "onlineStatus": {
+          "type": "string",
+          "enum": ["ONLINE", "OFFLINE", "IN_GAME"]
+        },
+        "hasConfirmedName": {
+          "type": "boolean"
+        },
+        "publicLeaderboard": {
+          "type": "boolean"
+        },
+        "gamesPlayed": {
+          "type": "integer"
+        },
+        "gamesWon": {
+          "type": "integer"
+        },
+        "totalFours": {
+          "type": "integer"
+        },
+        "totalEights": {
+          "type": "integer"
+        },
+        "totalCaptures": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "onlineStatus",
+        "hasConfirmedName",
+        "publicLeaderboard",
+        "gamesPlayed",
+        "gamesWon",
+        "totalFours",
+        "totalEights",
+        "totalCaptures",
+        "createdAt",
+        "updatedAt",
+        "lastSeenAt"
+      ]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Accepted Asta Chamma friend record stored privately under users/{userId}/friends/{friendUid}.",
+      "type": "object",
+      "properties": {
+        "friendUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "addedFromMatchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["friendUid", "displayName", "addedFromMatchId", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin-authored Asta Chamma community announcement.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "body", "createdAt"]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Live Asta Chamma online match room supporting 2P, 3P, 4P, and 2x2 Teams across Easy, Medium, and Hard boards.",
+      "type": "object",
+      "properties": {
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "randomPublic": {
+          "type": "boolean"
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": ["TWO_PLAYERS", "THREE_PLAYERS", "FOUR_PLAYERS", "TWO_TEAMS"]
+        },
+        "gameLevel": {
+          "type": "string",
+          "enum": ["EASY", "MEDIUM", "HARD"]
+        },
+        "maxPlayers": {
+          "type": "integer"
+        },
+        "diceMode": {
+          "type": "string",
+          "enum": ["COWRIE_SHELLS", "TAMARIND_SEEDS", "RANDOM_SHUFFLE"]
+        },
+        "bonusTurnOnSpecial": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["WAITING", "ACTIVE", "FINISHED"]
+        },
+        "memberUids": {
+          "type": "array"
+        },
+        "seatUids": {
+          "type": "object"
+        },
+        "seatNames": {
+          "type": "object"
+        },
+        "team1Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "team2Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "currentTurn": {
+          "type": "string",
+          "enum": ["ONE", "TWO", "THREE", "FOUR"]
+        },
+        "turnPhase": {
+          "type": "string",
+          "enum": ["ROLLING", "MOVING"]
+        },
+        "turnCounter": {
+          "type": "integer"
+        },
+        "pendingScores": {
+          "type": "array"
+        },
+        "selectedScoreIndex": {
+          "type": "integer"
+        },
+        "pendingCaptureBonusRolls": {
+          "type": "integer"
+        },
+        "turnHadBonusTrigger": {
+          "type": "boolean"
+        },
+        "activeToolForTurn": {
+          "type": "string",
+          "enum": ["COWRIE_SHELLS", "TAMARIND_SEEDS"]
+        },
+        "lastRollScore": {
+          "type": "integer"
+        },
+        "lastRollTool": {
+          "type": "string",
+          "enum": ["COWRIE_SHELLS", "TAMARIND_SEEDS"]
+        },
+        "lastRollFacesUp": {
+          "type": "array"
+        },
+        "pieces": {
+          "type": "array"
+        },
+        "startedSeats": {
+          "type": "array"
+        },
+        "innerUnlockedSeats": {
+          "type": "array"
+        },
+        "statsMap": {
+          "type": "object"
+        },
+        "turnHistory": {
+          "type": "array"
+        },
+        "statusMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "winnerId": {
+          "type": "string",
+          "enum": ["ONE", "TWO", "THREE", "FOUR"]
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hostUid",
+        "inviteCode",
+        "randomPublic",
+        "matchMode",
+        "gameLevel",
+        "maxPlayers",
+        "diceMode",
+        "bonusTurnOnSpecial",
+        "status",
+        "memberUids",
+        "seatUids",
+        "seatNames",
+        "team1Name",
+        "team2Name",
+        "currentTurn",
+        "turnPhase",
+        "turnCounter",
+        "pendingScores",
+        "selectedScoreIndex",
+        "pendingCaptureBonusRolls",
+        "turnHadBonusTrigger",
+        "activeToolForTurn",
+        "lastRollScore",
+        "lastRollTool",
+        "lastRollFacesUp",
+        "pieces",
+        "startedSeats",
+        "innerUnlockedSeats",
+        "statsMap",
+        "turnHistory",
+        "statusMessage",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchReaction": {
+      "title": "MatchReaction",
+      "description": "In-match emoji reaction sent by a current match member.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderSeat": {
+          "type": "string",
+          "enum": ["ONE", "TWO", "THREE", "FOUR"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "senderSeat", "senderName", "emoji", "createdAt"]
+    },
+    "MatchChatMessage": {
+      "title": "MatchChatMessage",
+      "description": "In-match text chat message sent by a current match member.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderSeat": {
+          "type": "string",
+          "enum": ["ONE", "TWO", "THREE", "FOUR"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "senderSeat", "senderName", "message", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request sent between two Asta Chamma players from an online match.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "recipientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACCEPTED", "DECLINED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "recipientUid",
+        "recipientName",
+        "matchId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -529,6 +978,10 @@
     "/users/{userId}/devices/{deviceId}": {
       "schema": { "$ref": "#/entities/ConnectedDevice" },
       "description": "Registered Web and Android devices syncing under the same Google account."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Private accepted Asta Chamma friends list owned by userId."
     },
     "/folders/{folderId}": {
       "schema": { "$ref": "#/entities/Folder" },
@@ -561,6 +1014,34 @@
     "/site_rating_summary/{summaryId}": {
       "schema": { "$ref": "#/entities/SiteRatingSummary" },
       "description": "Single global aggregate counters doc (global) updated strictly by +1 star bucket deltas."
+    },
+    "/userSessions/{userId}": {
+      "schema": { "$ref": "#/entities/UserSession" },
+      "description": "Single active device login session for Asta Chamma."
+    },
+    "/playerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Zero-PII Asta Chamma player profiles and global leaderboard rankings."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Read-only Asta Chamma community announcements."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "Live Asta Chamma online match rooms."
+    },
+    "/matches/{matchId}/reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/MatchReaction" },
+      "description": "In-match emoji reactions gated on parent match membership."
+    },
+    "/matches/{matchId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/MatchChatMessage" },
+      "description": "In-match chat messages gated on parent match membership."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Pending and resolved Asta Chamma friend requests."
     }
   }
 }

@@ -32,6 +32,14 @@ import {
   embedIndicAcroFont,
   type IndicAcroFontChoice,
 } from './indicPdfFonts';
+import {
+  DOCFLOW_OMR_ANSWER_KEY_FIELD,
+  DOCFLOW_OMR_SUBMITTED_FIELD,
+  embedOmrAnswerKeyInPdfDoc,
+  encodeOmrAnswerKeyEnvelope,
+  markOmrPdfSubmittedInPdfDoc,
+  type OmrAnswerKeyConfig,
+} from './omrAnswerKey';
 
 // ============================================================================
 // 1. PDF FORMS (Inspect, Fill, Direct Edit, Visual Builder & Flatten AcroForm)
@@ -817,7 +825,9 @@ export async function inspectPdfFormFields(
       if (
         name === DOCFLOW_START_BUTTON_FIELD ||
         name === DOCFLOW_TIMER_DISPLAY_FIELD ||
-        name === DOCFLOW_TIMER_STATE_FIELD
+        name === DOCFLOW_TIMER_STATE_FIELD ||
+        name === DOCFLOW_OMR_ANSWER_KEY_FIELD ||
+        name === DOCFLOW_OMR_SUBMITTED_FIELD
       ) {
         continue;
       }
@@ -1206,7 +1216,9 @@ function applyAcroFieldTextFormat(
   const isInternalControl =
     fname === DOCFLOW_TIMER_DISPLAY_FIELD ||
     fname === DOCFLOW_TIMER_STATE_FIELD ||
-    fname === DOCFLOW_START_BUTTON_FIELD;
+    fname === DOCFLOW_START_BUTTON_FIELD ||
+    fname === DOCFLOW_OMR_ANSWER_KEY_FIELD ||
+    fname === DOCFLOW_OMR_SUBMITTED_FIELD;
   const activeIndicFont = !isInternalControl && indicFont ? indicFont : null;
   const daStr = buildAcroDefaultAppearanceString(
     family,
@@ -1602,6 +1614,10 @@ export async function fillAndCreatePdfForm(
     addGeneratorFooter?: boolean;
     /** Embed a full Latin + Indic TrueType CIDFont so Adobe Acrobat displays Telugu/Hindi/Tamil/etc. visibly instead of dots */
     indicFontChoice?: IndicAcroFontChoice;
+    /** Optional hidden prefilled OMR Answer Key for immediate or password-protected auto-evaluation */
+    answerKey?: OmrAnswerKeyConfig;
+    /** Mark the PDF as submitted by the candidate so password-protected evaluation unlocks */
+    markOmrSubmitted?: boolean;
   },
 ): Promise<{ bytes: Uint8Array; fieldCount: number; textEditCount: number }> {
   const pdfDoc = await loadReadablePdfDocument(bytes, options.password || '');
@@ -1930,7 +1946,9 @@ export async function fillAndCreatePdfForm(
         updatedFieldNames.has(fn) ||
         fn === DOCFLOW_START_BUTTON_FIELD ||
         fn === DOCFLOW_TIMER_DISPLAY_FIELD ||
-        fn === DOCFLOW_TIMER_STATE_FIELD
+        fn === DOCFLOW_TIMER_STATE_FIELD ||
+        fn === DOCFLOW_OMR_ANSWER_KEY_FIELD ||
+        fn === DOCFLOW_OMR_SUBMITTED_FIELD
       ) {
         continue;
       }
@@ -2514,7 +2532,9 @@ export async function fillAndCreatePdfForm(
         if (
           fname === DOCFLOW_START_BUTTON_FIELD ||
           fname === DOCFLOW_TIMER_DISPLAY_FIELD ||
-          fname === DOCFLOW_TIMER_STATE_FIELD
+          fname === DOCFLOW_TIMER_STATE_FIELD ||
+          fname === DOCFLOW_OMR_ANSWER_KEY_FIELD ||
+          fname === DOCFLOW_OMR_SUBMITTED_FIELD
         ) {
           continue;
         }
@@ -2690,7 +2710,7 @@ export async function fillAndCreatePdfForm(
           `  if (!doc) return;`,
           `  for (var k = 0; k < doc.numFields; k++) {`,
           `    var nm = doc.getNthFieldName(k);`,
-          `    if (nm === "${DOCFLOW_START_BUTTON_FIELD}" || nm === "${DOCFLOW_TIMER_DISPLAY_FIELD}" || nm === "${DOCFLOW_TIMER_STATE_FIELD}") continue;`,
+          `    if (nm === "${DOCFLOW_START_BUTTON_FIELD}" || nm === "${DOCFLOW_TIMER_DISPLAY_FIELD}" || nm === "${DOCFLOW_TIMER_STATE_FIELD}" || nm === "${DOCFLOW_OMR_ANSWER_KEY_FIELD}" || nm === "${DOCFLOW_OMR_SUBMITTED_FIELD}") continue;`,
           `    var ff = doc.getField(nm);`,
           `    if (!ff) continue;`,
           `    if (roFlag) {`,
@@ -2836,11 +2856,22 @@ export async function fillAndCreatePdfForm(
     stampGeneratorFooterOnPages(pdfDoc, pages, font, fontBold);
   }
 
+  // Embed hidden prefilled OMR Answer Key envelope if configured by creator
+  if (options.answerKey?.enabled && Object.keys(options.answerKey.answers || {}).length > 0) {
+    const envelope = await encodeOmrAnswerKeyEnvelope(options.answerKey);
+    embedOmrAnswerKeyInPdfDoc(pdfDoc, envelope);
+  }
+  if (options.markOmrSubmitted) {
+    markOmrPdfSubmittedInPdfDoc(pdfDoc);
+  }
+
   const fieldCount = form.getFields().filter(
     (f) =>
       f.getName() !== DOCFLOW_START_BUTTON_FIELD &&
       f.getName() !== DOCFLOW_TIMER_DISPLAY_FIELD &&
-      f.getName() !== DOCFLOW_TIMER_STATE_FIELD,
+      f.getName() !== DOCFLOW_TIMER_STATE_FIELD &&
+      f.getName() !== DOCFLOW_OMR_ANSWER_KEY_FIELD &&
+      f.getName() !== DOCFLOW_OMR_SUBMITTED_FIELD,
   ).length;
   if (options.flatten) {
     form.flatten();
@@ -3475,3 +3506,478 @@ export async function buildComparisonReportPdf(
 
   return saveAsPdf20(pdfDoc, { title: `Comparison Report — ${titleA} vs ${titleB}` });
 }
+
+export type OmrOptionMode = 'letters' | 'numbers' | 'numbers-zero' | 'tf' | 'custom';
+
+export interface StandaloneOmrSheetConfig {
+  title: string;
+  subtitle?: string;
+  questionCount: number; // 1..500
+  startQuestionNumber?: number; // default 1
+  optionMode: OmrOptionMode;
+  optionCount: number; // 2..26 for letters, 2..99 for numbers, 2..100 for numbers-zero
+  customOptions?: string; // comma/newline/space separated when optionMode === 'custom'
+  multiSelect?: boolean; // false = single choice (Radio), true = multiple choice (Checkboxes)
+  columns?: number; // 0 = Auto, or 1 | 2 | 3 | 4
+  bubbleSize?: number; // 12..22 pt (default 15)
+  inkColorHex?: string; // e.g. '#0f172a', '#be123c', '#1d4ed8'
+  pageSize?: 'A4' | 'Letter';
+  includeStudentHeader?: boolean;
+  showRegistrationMarks?: boolean;
+  /** Optional hidden prefilled answer key for immediate or evaluator-password auto-evaluation */
+  answerKey?: OmrAnswerKeyConfig;
+}
+
+export interface StandaloneOmrSheetResult {
+  bytes: Uint8Array;
+  pageCount: number;
+  questionCount: number;
+  optionCount: number;
+  options: string[];
+  columnsUsed: number;
+}
+
+export function buildOmrOptionLabels(
+  optionMode: OmrOptionMode,
+  optionCount: number,
+  customOptions?: string,
+): string[] {
+  if (optionMode === 'tf') {
+    return ['T', 'F'];
+  }
+  if (optionMode === 'letters') {
+    const count = Math.max(2, Math.min(26, Math.round(optionCount || 4)));
+    return Array.from({ length: count }, (_, i) => String.fromCharCode(65 + i));
+  }
+  if (optionMode === 'numbers') {
+    const count = Math.max(2, Math.min(99, Math.round(optionCount || 4)));
+    return Array.from({ length: count }, (_, i) => String(i + 1));
+  }
+  if (optionMode === 'numbers-zero') {
+    const count = Math.max(2, Math.min(100, Math.round(optionCount || 10)));
+    return Array.from({ length: count }, (_, i) => String(i));
+  }
+  // Custom comma/semicolon/newline separated labels (fallback to whitespace if no commas)
+  const raw = (customOptions || '').trim();
+  const split = raw.includes(',') || raw.includes('\n') || raw.includes(';')
+    ? raw.split(/[,;\n]+/)
+    : raw.split(/\s+/);
+  const cleaned = split
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 99);
+  if (cleaned.length >= 2) return cleaned;
+  return ['A', 'B', 'C', 'D'];
+}
+
+export async function generateStandaloneOmrSheetPdf(
+  config: StandaloneOmrSheetConfig,
+): Promise<StandaloneOmrSheetResult> {
+  const questionCount = Math.max(1, Math.min(500, Math.round(config.questionCount || 20)));
+  const startNum = Math.max(1, Math.min(9999, Math.round(config.startQuestionNumber || 1)));
+  const options = buildOmrOptionLabels(config.optionMode, config.optionCount, config.customOptions);
+  const optionCount = options.length;
+  const multiSelect = Boolean(config.multiSelect);
+  const includeStudentHeader = config.includeStudentHeader !== false;
+  const showRegistrationMarks = config.showRegistrationMarks !== false;
+
+  const pageW = config.pageSize === 'Letter' ? 612 : 595.28;
+  const pageH = config.pageSize === 'Letter' ? 792 : 841.89;
+  const marginX = 36;
+  const marginTop = 34;
+  const marginBottom = 40;
+  const usableW = pageW - marginX * 2;
+
+  const requestedBubble = Math.max(12, Math.min(22, Math.round(config.bubbleSize || 15)));
+  const bubbleSize =
+    optionCount >= 20 && requestedBubble > 15 ? 14 : requestedBubble;
+  const bubbleGap = optionCount > 14 ? 4.5 : optionCount > 6 ? 6 : 8;
+  const subRowGap = 4.5;
+
+  const maxQuestionNumber = startNum + questionCount - 1;
+  const labelW = maxQuestionNumber >= 1000 ? 38 : maxQuestionNumber >= 100 ? 33 : 27;
+
+  // Estimate single-row width needed for one question
+  const singleRowContentW =
+    labelW + optionCount * bubbleSize + Math.max(0, optionCount - 1) * bubbleGap + 12;
+
+  const colGap = 14;
+  let columns = Math.max(0, Math.min(4, Math.round(config.columns ?? 0)));
+  if (columns === 0) {
+    // Auto-select columns: fit up to 4 columns cleanly without wrapping
+    let best = 1;
+    for (let c = 4; c >= 1; c--) {
+      const cw = (usableW - colGap * (c - 1)) / c;
+      if (singleRowContentW <= cw) {
+        best = c;
+        break;
+      }
+    }
+    // Keep very short sheets (<= 15 questions) neat without excessive empty columns
+    if (questionCount <= 10) best = Math.min(best, 1);
+    else if (questionCount <= 25) best = Math.min(best, 2);
+    columns = best;
+  } else {
+    // Ensure chosen column count doesn't squeeze bubbles to < 2 per row
+    while (columns > 1) {
+      const cw = (usableW - colGap * (columns - 1)) / columns;
+      if (cw - labelW - 10 >= bubbleSize * 2 + bubbleGap) break;
+      columns--;
+    }
+  }
+
+  const colW = (usableW - colGap * (columns - 1)) / columns;
+  const bubbleAreaW = Math.max(bubbleSize, colW - labelW - 10);
+  const bubblesPerSubRow = Math.max(
+    1,
+    Math.floor((bubbleAreaW + bubbleGap) / (bubbleSize + bubbleGap)),
+  );
+  const subRowsPerQuestion = Math.max(1, Math.ceil(optionCount / bubblesPerSubRow));
+  const questionBlockH =
+    subRowsPerQuestion === 1
+      ? Math.max(21, bubbleSize + 7)
+      : subRowsPerQuestion * bubbleSize + (subRowsPerQuestion - 1) * subRowGap + 10;
+
+  const inkHex = config.inkColorHex || '#0f172a';
+  const inkRgb01 = hexToRgb01(inkHex);
+  const inkColor = rgb(inkRgb01.r, inkRgb01.g, inkRgb01.b);
+  const mutedColor = rgb(0.35, 0.42, 0.52);
+  const borderColor = rgb(0.78, 0.83, 0.9);
+  const zebraColor = rgb(0.965, 0.975, 0.99);
+
+  const pdfDoc = await PDFDocument.create();
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const sheetTitle = (config.title || 'OMR Answer Sheet').trim() || 'OMR Answer Sheet';
+  const sheetSubtitle =
+    (config.subtitle || '').trim() ||
+    (multiSelect
+      ? `Fillable OMR Sheet (${questionCount} Questions · ${optionCount} Options · Multi-Select Allowed)`
+      : `Fillable OMR Sheet (${questionCount} Questions · ${optionCount} Options · Select One Bubble Per Question)`);
+
+  // Compute vertical geometry for Page 1 vs Continuation Pages
+  const titleBlockH = 44;
+  const studentHeaderH = includeStudentHeader ? 68 : 0;
+  const page1TopY = marginTop + titleBlockH + studentHeaderH + 10;
+  const contTopY = marginTop + 34;
+
+  const rowsOnPage1 = Math.max(1, Math.floor((pageH - marginBottom - page1TopY) / questionBlockH));
+  const rowsOnContPage = Math.max(1, Math.floor((pageH - marginBottom - contTopY) / questionBlockH));
+  const capacityPage1 = rowsOnPage1 * columns;
+  const capacityContPage = rowsOnContPage * columns;
+
+  const totalPages =
+    questionCount <= capacityPage1
+      ? 1
+      : 1 + Math.ceil((questionCount - capacityPage1) / capacityContPage);
+
+  const newFields: NewAcroFormFieldSpec[] = [];
+
+  // Create all pages & draw crisp static structure (headers, registration marks, borders, question labels)
+  const createdPages = Array.from({ length: totalPages }, () => pdfDoc.addPage([pageW, pageH]));
+
+  for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+    const page = createdPages[pIdx];
+    const pageNumber = pIdx + 1;
+
+    // Corner OMR registration timing marks
+    if (showRegistrationMarks) {
+      const mSize = 10;
+      const mInset = 14;
+      const markColor = rgb(0.1, 0.14, 0.22);
+      page.drawRectangle({ x: mInset, y: pageH - mInset - mSize, width: mSize, height: mSize, color: markColor });
+      page.drawRectangle({ x: pageW - mInset - mSize, y: pageH - mInset - mSize, width: mSize, height: mSize, color: markColor });
+      page.drawRectangle({ x: mInset, y: mInset, width: mSize, height: mSize, color: markColor });
+      page.drawRectangle({ x: pageW - mInset - mSize, y: mInset, width: mSize, height: mSize, color: markColor });
+    }
+
+    if (pIdx === 0) {
+      // Main header on Page 1
+      await drawUnicodeSafeLine(pdfDoc, page, sheetTitle, {
+        x: marginX,
+        y: pageH - marginTop - 16,
+        maxWidth: usableW,
+        size: 16,
+        font: fontBold,
+        color: inkRgb01,
+        bold: true,
+      });
+      await drawUnicodeSafeLine(pdfDoc, page, sheetSubtitle, {
+        x: marginX,
+        y: pageH - marginTop - 32,
+        maxWidth: usableW,
+        size: 9,
+        font: fontRegular,
+        color: { r: 0.32, g: 0.39, b: 0.5 },
+      });
+      page.drawLine({
+        start: { x: marginX, y: pageH - marginTop - 40 },
+        end: { x: pageW - marginX, y: pageH - marginTop - 40 },
+        thickness: 1.2,
+        color: inkColor,
+      });
+
+      if (includeStudentHeader) {
+        const boxTop = marginTop + titleBlockH + 4;
+        const boxY = pageH - boxTop - 60;
+        page.drawRectangle({
+          x: marginX,
+          y: boxY,
+          width: usableW,
+          height: 60,
+          borderColor,
+          borderWidth: 0.9,
+          color: rgb(0.985, 0.99, 1),
+        });
+
+        const halfW = (usableW - 24) / 2;
+        const row1Top = boxTop + 8;
+        const row2Top = boxTop + 34;
+
+        // Labels (top-down coordinates converted to PDF bottom-left)
+        const headerFields: Array<{
+          id: string;
+          name: string;
+          label: string;
+          lx: number;
+          topY: number;
+          fx: number;
+          fw: number;
+          kind: 'text' | 'date';
+        }> = [
+          {
+            id: 'omr_hdr_name',
+            name: 'Candidate_Name',
+            label: 'Name:',
+            lx: marginX + 8,
+            topY: row1Top,
+            fx: marginX + 48,
+            fw: halfW - 44,
+            kind: 'text',
+          },
+          {
+            id: 'omr_hdr_roll',
+            name: 'Roll_ID_Number',
+            label: 'Roll / ID:',
+            lx: marginX + halfW + 16,
+            topY: row1Top,
+            fx: marginX + halfW + 66,
+            fw: halfW - 58,
+            kind: 'text',
+          },
+          {
+            id: 'omr_hdr_date',
+            name: 'Exam_Date',
+            label: 'Date:',
+            lx: marginX + 8,
+            topY: row2Top,
+            fx: marginX + 48,
+            fw: halfW - 44,
+            kind: 'date',
+          },
+          {
+            id: 'omr_hdr_set',
+            name: 'Paper_Set_Code',
+            label: 'Set / Code:',
+            lx: marginX + halfW + 16,
+            topY: row2Top,
+            fx: marginX + halfW + 72,
+            fw: halfW - 64,
+            kind: 'text',
+          },
+        ];
+
+        for (const hf of headerFields) {
+          page.drawText(hf.label, {
+            x: hf.lx,
+            y: pageH - hf.topY - 14,
+            size: 8.5,
+            font: fontBold,
+            color: mutedColor,
+          });
+          newFields.push({
+            id: hf.id,
+            name: hf.name,
+            kind: hf.kind,
+            pageNumber: 1,
+            x: hf.fx,
+            y: hf.topY,
+            width: Math.max(60, hf.fw),
+            height: 19,
+            fontFamily: 'Helvetica',
+            fontSize: 9.5,
+            textColorHex: '#0f172a',
+            isNonCore: true,
+          });
+        }
+      }
+    } else {
+      // Continuation page compact header
+      await drawUnicodeSafeLine(pdfDoc, page, `${sheetTitle} (Continued)`, {
+        x: marginX,
+        y: pageH - marginTop - 13,
+        maxWidth: usableW - 80,
+        size: 11,
+        font: fontBold,
+        color: inkRgb01,
+        bold: true,
+      });
+      page.drawLine({
+        start: { x: marginX, y: pageH - marginTop - 22 },
+        end: { x: pageW - marginX, y: pageH - marginTop - 22 },
+        thickness: 0.8,
+        color: borderColor,
+      });
+    }
+
+    // Page indicator top-right on every page
+    const pageTag = `Page ${pageNumber} / ${totalPages}`;
+    const tagW = fontRegular.widthOfTextAtSize(pageTag, 8);
+    page.drawText(pageTag, {
+      x: pageW - marginX - tagW,
+      y: pageH - marginTop - 12,
+      size: 8,
+      font: fontRegular,
+      color: mutedColor,
+    });
+  }
+
+  // Place questions page-by-page, filling columns top-to-bottom like real standardized OMR sheets
+  let placed = 0;
+  for (let pIdx = 0; pIdx < totalPages && placed < questionCount; pIdx++) {
+    const page = createdPages[pIdx];
+    const pageNumber = pIdx + 1;
+    const gridTopY = pIdx === 0 ? page1TopY : contTopY;
+    const maxRowsThisPage = pIdx === 0 ? rowsOnPage1 : rowsOnContPage;
+    const remaining = questionCount - placed;
+    const countThisPage = Math.min(remaining, maxRowsThisPage * columns);
+    const colsUsedThisPage = Math.min(columns, Math.ceil(countThisPage / maxRowsThisPage));
+    const rowsPerCol =
+      countThisPage <= maxRowsThisPage
+        ? countThisPage
+        : Math.min(maxRowsThisPage, Math.ceil(countThisPage / colsUsedThisPage));
+
+    // Draw subtle vertical divider lines between active columns
+    if (colsUsedThisPage > 1) {
+      const dividerBottomPdfY = pageH - (gridTopY + rowsPerCol * questionBlockH);
+      const dividerTopPdfY = pageH - gridTopY + 2;
+      for (let c = 1; c < colsUsedThisPage; c++) {
+        const divX = marginX + c * colW + (c - 1) * colGap + colGap / 2;
+        page.drawLine({
+          start: { x: divX, y: Math.max(marginBottom, dividerBottomPdfY) },
+          end: { x: divX, y: dividerTopPdfY },
+          thickness: 0.6,
+          color: borderColor,
+        });
+      }
+    }
+
+    for (let localIdx = 0; localIdx < countThisPage; localIdx++) {
+      const qNum = startNum + placed;
+      placed++;
+
+      const colIdx = Math.floor(localIdx / rowsPerCol);
+      const rowIdx = localIdx % rowsPerCol;
+      const cellX = marginX + colIdx * (colW + colGap);
+      const cellTopY = gridTopY + rowIdx * questionBlockH;
+
+      // Subtle zebra shading on alternate rows for effortless visual tracking
+      if (rowIdx % 2 === 1) {
+        page.drawRectangle({
+          x: cellX,
+          y: pageH - cellTopY - questionBlockH + 1,
+          width: colW,
+          height: questionBlockH - 2,
+          color: zebraColor,
+        });
+      }
+
+      // Thin horizontal separator when a question wraps into multiple bubble rows (e.g. A–Z or 1–99)
+      if (subRowsPerQuestion > 1) {
+        page.drawLine({
+          start: { x: cellX, y: pageH - cellTopY - questionBlockH + 1 },
+          end: { x: cellX + colW, y: pageH - cellTopY - questionBlockH + 1 },
+          thickness: 0.45,
+          color: borderColor,
+        });
+      }
+
+      // Draw crisp question label (right-aligned inside label column)
+      const qLabel = `${qNum}.`;
+      const qLabelFs = Math.max(8, Math.min(10.5, bubbleSize * 0.6));
+      const qLabelW = fontBold.widthOfTextAtSize(qLabel, qLabelFs);
+      const firstRowOffsetY =
+        subRowsPerQuestion === 1
+          ? (questionBlockH - bubbleSize) / 2
+          : 5;
+      const labelPdfY =
+        pageH - (cellTopY + firstRowOffsetY + bubbleSize) + (bubbleSize - qLabelFs * 0.72) / 2;
+
+      page.drawText(qLabel, {
+        x: Math.max(cellX + 2, cellX + labelW - qLabelW - 4),
+        y: labelPdfY,
+        size: qLabelFs,
+        font: fontBold,
+        color: inkColor,
+      });
+
+      // Compute exact relative positions for every option bubble (handles 2..99 cleanly!)
+      const startBubblesX = cellX + labelW + 3;
+      const startBubblesTopY = cellTopY + firstRowOffsetY;
+      const itemPositions: OmrItemRelativePosition[] = options.map((opt, optIdx) => {
+        const subRow = Math.floor(optIdx / bubblesPerSubRow);
+        const subCol = optIdx % bubblesPerSubRow;
+        return {
+          label: opt,
+          dx: subCol * (bubbleSize + bubbleGap),
+          dy: subRow * (bubbleSize + subRowGap),
+        };
+      });
+
+      const usedSubRows = Math.ceil(optionCount / bubblesPerSubRow);
+      const usedSubCols = Math.min(optionCount, bubblesPerSubRow);
+      const fieldW = usedSubCols * bubbleSize + Math.max(0, usedSubCols - 1) * bubbleGap + 4;
+      const fieldH = usedSubRows * bubbleSize + Math.max(0, usedSubRows - 1) * subRowGap + 4;
+
+      newFields.push({
+        id: `omr_q_${qNum}`,
+        name: `Q${qNum}`,
+        kind: 'omr',
+        pageNumber,
+        x: startBubblesX,
+        y: startBubblesTopY,
+        width: fieldW,
+        height: fieldH,
+        options,
+        omrMultiSelect: multiSelect,
+        omrBubbleSize: bubbleSize,
+        omrBubbleGap: bubbleGap,
+        omrShowQuestionLabel: false,
+        omrQuestionLabel: `Q${qNum}.`,
+        omrColorHex: inkHex,
+        omrItemPositions: itemPositions,
+      });
+    }
+  }
+
+  const baseBytes = await pdfDoc.save();
+  const filledResult = await fillAndCreatePdfForm(baseBytes, {
+    updates: {},
+    newFields,
+    flatten: false,
+    addGeneratorFooter: true,
+    indicFontChoice: 'none',
+    answerKey: config.answerKey,
+  });
+
+  return {
+    bytes: filledResult.bytes,
+    pageCount: totalPages,
+    questionCount,
+    optionCount,
+    options,
+    columnsUsed: columns,
+  };
+}
+

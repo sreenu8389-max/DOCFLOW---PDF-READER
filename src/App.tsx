@@ -9,6 +9,7 @@ import {
   FileCheck2,
   FolderOpen,
   Heart,
+  Home,
   Laptop,
   Layers,
   LayoutGrid,
@@ -18,6 +19,7 @@ import {
   PlayCircle,
   Smartphone,
   Sparkles,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -2322,62 +2324,62 @@ function DocFlowShell() {
     {
       id: 'library',
       label: t('nav.library'),
-      icon: FolderOpen,
-      cartoonIcon: 'library',
-      iconBg: 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400',
-      iconColor: 'text-blue-600 dark:text-[#60a5fa]',
+      icon: Home,
+      cartoonIcon: 'home',
+      iconBg: 'bg-[#EDF2F7] text-[#0F172A] dark:bg-[#1E293B] dark:text-[#EDF2F7]',
+      iconColor: 'text-[#0F172A] dark:text-[#EDF2F7]',
       activeClass:
-        'bg-white text-slate-900 border-blue-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-blue-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
     {
       id: 'viewer',
       label: t('nav.viewer'),
       icon: BookOpen,
       cartoonIcon: 'viewer',
-      iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400',
-      iconColor: 'text-indigo-600 dark:text-[#818cf8]',
+      iconBg: 'bg-[#EDF2F7] text-[#0F172A] dark:bg-[#1E293B] dark:text-[#EDF2F7]',
+      iconColor: 'text-[#0F172A] dark:text-[#EDF2F7]',
       activeClass:
-        'bg-white text-slate-900 border-emerald-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-emerald-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
     {
       id: 'scanner',
       label: t('nav.scanner'),
       icon: Camera,
       cartoonIcon: 'scanner',
-      iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400',
-      iconColor: 'text-emerald-600 dark:text-[#34d399]',
+      iconBg: 'bg-[#EDF2F7] text-[#1D4ED8] dark:bg-[#1E293B] dark:text-[#60A5FA]',
+      iconColor: 'text-[#1D4ED8] dark:text-[#60A5FA]',
       activeClass:
-        'bg-white text-slate-900 border-cyan-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-cyan-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
     {
       id: 'organizer',
       label: t('nav.organizer'),
       icon: Layers,
       cartoonIcon: 'organizer',
-      iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400',
-      iconColor: 'text-rose-600 dark:text-[#fb7185]',
+      iconBg: 'bg-[#EDF2F7] text-[#0F172A] dark:bg-[#1E293B] dark:text-[#EDF2F7]',
+      iconColor: 'text-[#0F172A] dark:text-[#EDF2F7]',
       activeClass:
-        'bg-white text-slate-900 border-purple-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-purple-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
     {
       id: 'tools',
       label: t('nav.tools'),
       icon: Wrench,
       cartoonIcon: 'tools',
-      iconBg: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300',
-      iconColor: 'text-cyan-700 dark:text-[#22d3ee]',
+      iconBg: 'bg-[#EDF2F7] text-[#1D4ED8] dark:bg-[#1E293B] dark:text-[#60A5FA]',
+      iconColor: 'text-[#1D4ED8] dark:text-[#60A5FA]',
       activeClass:
-        'bg-white text-slate-900 border-rose-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-rose-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
     {
       id: 'ai-studio',
       label: t('nav.ocrConvert'),
       icon: Sparkles,
       cartoonIcon: 'ocr',
-      iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400',
-      iconColor: 'text-amber-600 dark:text-[#fbbf24]',
+      iconBg: 'bg-[#EDF2F7] text-[#1D4ED8] dark:bg-[#1E293B] dark:text-[#60A5FA]',
+      iconColor: 'text-[#1D4ED8] dark:text-[#60A5FA]',
       activeClass:
-        'bg-white text-slate-900 border-amber-200 shadow-xs dark:bg-[#182849] dark:text-white dark:border-amber-400/35 dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]',
+        'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
   ];
 
@@ -2423,27 +2425,29 @@ function DocFlowShell() {
                   : 'hidden md:flex'
                 : 'flex'
           } ${
-            getDocFlowNative()?.platform === 'android' ? 'h-[56px]' : 'h-[68px]'
-          } w-full max-w-full min-w-0 overflow-x-auto docflow-header-scroll bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
+            getDocFlowNative()?.platform === 'android'
+              ? 'h-[54px] overflow-x-clip px-2.5'
+              : 'h-[64px] overflow-x-auto docflow-header-scroll px-3 sm:px-5'
+          } w-full max-w-full min-w-0 bg-[#0F241D] text-white border-b border-[#1E3D32] items-center justify-between gap-2 shrink-0 z-30`}
         >
-          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 overflow-hidden">
             <button
               type="button"
               onClick={() => {
                 setActiveDoc(null);
                 setActiveBytes(null);
               }}
-              className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 shrink-0"
+              className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 shrink-0"
               title="123PDFWORLD Offline PDF Reader Home"
             >
               <DocFlowLogo size="sm" tone="dark" />
             </button>
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/30 text-blue-200 text-[11px] font-semibold whitespace-nowrap">
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[11px] font-semibold whitespace-nowrap">
               Offline Reader
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {getDocFlowNative()?.platform !== 'android' && (
               <button
                 type="button"
@@ -2548,11 +2552,24 @@ function DocFlowShell() {
                 </button>
               ))}
 
+            {!isAirGapDesktop && (
+              <button
+                type="button"
+                onClick={openManualDonateModal}
+                title="Support 123PDFWORLD — Help keep Desktop & Android Reader free"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs font-semibold text-rose-200 whitespace-nowrap transition-colors"
+              >
+                <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-400/80" />
+                <span className="hidden sm:inline">Donate</span>
+              </button>
+            )}
+
             <LanguageSelector compact />
 
             <MobileReaderAppMenu
               activeDocTitle={activeDoc?.title}
               activePdfBytes={activeBytes}
+              onOpenDonate={!isAirGapDesktop ? openManualDonateModal : undefined}
               onOpenLocalFile={() => {
                 const native = getDocFlowNative();
                 if (native) {
@@ -2635,6 +2652,7 @@ function DocFlowShell() {
                 onUpdateNativeFilePath={(docId, fp) =>
                   setNativeFilePaths((prev) => ({ ...prev, [docId]: fp }))
                 }
+                onOpenDonate={!isAirGapDesktop ? openManualDonateModal : undefined}
               />
             </Suspense>
           ) : (
@@ -2678,6 +2696,7 @@ function DocFlowShell() {
                 })();
               }}
               onSwitchToFullStudio={() => exitReaderModeToStudio()}
+              onOpenDonate={!isAirGapDesktop ? openManualDonateModal : undefined}
             />
           )}
         </main>
@@ -2798,7 +2817,7 @@ function DocFlowShell() {
 
   return (
     <div
-      className="h-dvh w-full max-w-full overflow-hidden flex flex-col bg-[#f8fafc] text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] relative"
+      className="h-dvh w-full max-w-full overflow-hidden flex flex-col bg-[#EDF2F7] text-[#0F172A] dark:bg-[#0F172A] dark:text-[#EDF2F7] relative"
       onDragEnter={(e) => {
         if (section === 'library') return;
         if (e.dataTransfer?.types?.includes('Files')) {
@@ -2845,82 +2864,94 @@ function DocFlowShell() {
       />
 
       {globalDragActive && (
-        <div className="fixed inset-0 z-50 bg-blue-600/15 dark:bg-blue-950/60 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
-          <div className="rounded-3xl bg-white dark:bg-[#111c34] border-2 border-dashed border-blue-500 px-10 py-8 text-center shadow-2xl">
-            <p className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/20 dark:bg-black/65 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+          <div className="bg-[#FFFFFF] dark:bg-[#111827] border-2 border-dashed border-[#1D4ED8] dark:border-[#60A5FA] px-10 py-8 text-center shadow-2xl">
+            <p className="font-display text-lg font-medium text-[#0F172A] dark:text-[#EDF2F7]">
               Drop PDF or Image anywhere to open
             </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Processed privately in your browser — zero server uploads
+            <p className="font-mono text-[11px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] mt-1">
+              Processed privately in your browser &middot; zero server uploads
             </p>
           </div>
         </div>
       )}
 
-      {/* Top Header (Streamlined single toolbar row — collapsed automatically in PDF Forms focus mode so the form fills the screen) */}
+      {/* Editorial Broadsheet Masthead (Variation 12 — double-ruled ink border) */}
       <header
         className={`${
           (section === 'viewer' && isReadingAloudActive) || (section === 'tools' && formsFocusMode)
             ? 'hidden'
             : 'flex'
-        } h-[58px] sm:h-[64px] w-full max-w-full min-w-0 bg-white/92 dark:bg-[#0b1120]/88 backdrop-blur-xl border-b border-slate-200/90 dark:border-white/[0.08] px-2.5 sm:px-4 lg:px-5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30`}
+        } min-h-[54px] sm:min-h-[60px] w-full max-w-full min-w-0 bg-[#EDF2F7] dark:bg-[#0F172A] border-b-[3px] border-double border-[#0F172A] dark:border-[#EDF2F7]/45 px-3 sm:px-5 lg:px-7 py-2 items-center justify-between gap-2 sm:gap-4 shrink-0 z-30`}
       >
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/80 hover:border-blue-300 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] transition-colors shrink-0"
+            className="hidden lg:inline-flex items-center justify-center w-8 h-8 bg-[#FFFFFF] hover:border-[#1D4ED8] border border-[#0F172A]/25 dark:bg-[#111827] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] transition-colors shrink-0"
           >
             <Cartoon3DIcon
               name={sidebarCollapsed ? 'panel-open' : 'panel-close'}
-              size="sm"
+              size="xs"
               animate={false}
             />
           </button>
-          {section !== 'library' && (
-            <button
-              type="button"
-              onClick={() => navigateSection('library')}
-              title="Back to 123PDFWORLD Home"
-              aria-label="Back to 123PDFWORLD Home"
-              className="inline-flex lg:hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/80 dark:bg-white/[0.04] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-100 shrink-0"
-            >
-              <Cartoon3DIcon name="library" size="xs" animate={false} />
-              <span>Home</span>
-            </button>
-          )}
+
+          <a
+            href="/"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              navigateSection('library');
+            }}
+            aria-label="123PDFWORLD Home"
+            className="inline-flex items-center shrink-0 hover:opacity-85 transition-opacity"
+          >
+            <DocFlowLogo layout="editorial" size="md" />
+          </a>
         </div>
 
-        {/* Single unified top toolbar scroller (fits desktop widths with zero scrollbar; at most ONE scroll on very narrow screens) */}
-        <div className="flex-1 min-w-0 overflow-x-auto docflow-header-scroll flex items-center justify-end gap-1.5 sm:gap-2 py-1">
-          {/* Primary Nav inside the single header scroll on tablet (md) & ultra-wide (2xl+) */}
+        {/* Single unified top toolbar scroller */}
+        <div className="flex-1 min-w-0 overflow-x-auto docflow-header-scroll flex items-center justify-end gap-1.5 sm:gap-2 py-0.5">
+          {/* Editorial Typographic Navigation Links */}
           <nav
             aria-label="Primary PDF Tools"
-            className="hidden md:flex lg:hidden 2xl:flex items-center gap-1 bg-slate-100/90 dark:bg-white/[0.04] p-1 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] shrink-0 mr-auto"
+            className="hidden xl:flex items-center gap-5 shrink-0 mx-auto"
           >
-            {navItems.map((item) => {
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateSection(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 border ${
-                    active
-                      ? item.activeClass
-                      : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/80 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/[0.06]'
-                  }`}
-                >
-                  <Cartoon3DIcon name={item.cartoonIcon} size="sm" animate={active} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            {navItems
+              .filter((item) => item.id !== 'library')
+              .map((item) => {
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-no-3d
+                    onClick={() => navigateSection(item.id)}
+                    className={`font-display text-[13.5px] tracking-[0.02em] pb-0.5 border-b transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'text-[#1D4ED8] dark:text-[#60A5FA] border-[#1D4ED8] dark:border-[#60A5FA] font-medium'
+                        : 'text-[#0F172A] dark:text-[#EDF2F7] border-transparent hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:border-[#1D4ED8]/50'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
           </nav>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => globalOpenInputRef.current?.click()}
+              title="Upload PDF, Word, Excel, PowerPoint, or Images from any page (Ctrl+O)"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium tracking-[0.02em] bg-[#0F172A] text-[#EDF2F7] border border-[#0F172A] hover:bg-[#1D4ED8] hover:border-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7] dark:hover:bg-[#60A5FA] dark:hover:border-[#60A5FA] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>Upload PDF</span>
+            </button>
             <BackgroundTaskHeaderButton
               onNavigateSection={navigateSection}
               onShowToast={showToast}
@@ -2932,9 +2963,9 @@ function DocFlowShell() {
                 type="button"
                 onClick={() => setShowDemoModal(true)}
                 title="Watch complete end-to-end HD Demo Video (Read Aloud, Audiobook, Sing Aloud & Offline Readers)"
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200 hover:border-indigo-300 dark:text-indigo-200 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:border-indigo-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/25 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
               >
-                <Cartoon3DIcon name="demo" size="sm" animate={false} />
+                <Cartoon3DIcon name="demo" size="xs" animate={false} />
                 <span className="hidden lg:inline">Demo</span>
               </button>
             )}
@@ -2943,9 +2974,9 @@ function DocFlowShell() {
                 type="button"
                 onClick={openManualDonateModal}
                 title="Support 123PDFWORLD — Help keep every PDF tool free forever"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50/90 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 dark:text-rose-200 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#FFFFFF] text-[#1D4ED8] border border-[#1D4ED8]/50 hover:bg-[#1D4ED8] hover:text-white dark:bg-[#111827] dark:text-[#60A5FA] dark:border-[#60A5FA]/50 dark:hover:bg-[#60A5FA] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                <Cartoon3DIcon name="donate" size="sm" animate={false} />
+                <Cartoon3DIcon name="donate" size="xs" animate={false} />
                 <span className="hidden sm:inline">Donate</span>
               </button>
             )}
@@ -2953,47 +2984,47 @@ function DocFlowShell() {
               type="button"
               onClick={enterReaderMode}
               title="Switch to Standalone Offline PDF Reader mode (View, Highlight, Lock, eSign & Certificate Sign)"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/25 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
             >
-              <Cartoon3DIcon name="reader" size="sm" animate={false} />
-              <span className="hidden xl:inline">Reader</span>
+              <Cartoon3DIcon name="reader" size="xs" animate={false} />
+              <span className="hidden 2xl:inline">Reader</span>
             </button>
             {isOwner && !readerMode && (
               <button
                 type="button"
                 onClick={() => setShowTrafficModal(true)}
                 title="Private Visitor Traffic (Admin Only)"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 dark:text-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.09] dark:border-white/[0.08] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/25 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
               >
-                <Cartoon3DIcon name="traffic" size="sm" animate={false} />
-                <span className="hidden xl:inline">Traffic</span>
+                <Cartoon3DIcon name="traffic" size="xs" animate={false} />
+                <span className="hidden 2xl:inline">Traffic</span>
               </button>
             )}
             {!authReady ? (
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 px-1">Loading...</span>
+              <span className="font-mono text-[11px] text-[#64748B] dark:text-[#94A3B8] px-1">Loading...</span>
             ) : user && driveConnected ? (
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowSyncModal(true)}
                   title="Google Drive & Android Sync"
-                  className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:bg-slate-50 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 bg-[#FFFFFF] border border-[#0F172A]/25 hover:border-[#1D4ED8] dark:bg-[#111827] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] transition-colors shrink-0"
                 >
                   {user.photoURL ? (
                     <img
                       src={user.photoURL}
                       alt={user.displayName || 'User'}
-                      width={24}
-                      height={24}
+                      width={20}
+                      height={20}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full border border-slate-200 dark:border-white/15 object-cover"
+                      className="w-5 h-5 border border-[#0F172A]/20 object-cover"
                     />
                   ) : (
                     <GoogleDriveLogo className="w-4 h-4" />
                   )}
                   <span
                     data-no-translate="true"
-                    className="hidden 2xl:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[110px] truncate"
+                    className="hidden 2xl:inline text-xs font-medium text-[#0F172A] dark:text-[#EDF2F7] max-w-[110px] truncate"
                   >
                     {user.displayName || user.email}
                   </span>
@@ -3001,10 +3032,10 @@ function DocFlowShell() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-white/20 dark:hover:bg-white/[0.09] transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/25 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/22 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Cartoon3DIcon name="signout" size="sm" animate={false} />
-                  <span className="hidden xl:inline">Sign out</span>
+                  <Cartoon3DIcon name="signout" size="xs" animate={false} />
+                  <span className="hidden 2xl:inline">Sign out</span>
                 </button>
               </div>
             ) : (
@@ -3030,9 +3061,9 @@ function DocFlowShell() {
                     type="button"
                     onClick={handleSignOut}
                     title="Sign out"
-                    className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 dark:text-slate-400 dark:hover:text-white dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:bg-white/[0.09] transition-colors"
+                    className="p-1.5 bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/25 hover:border-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/22 transition-colors"
                   >
-                    <Cartoon3DIcon name="signout" size="sm" animate={false} />
+                    <Cartoon3DIcon name="signout" size="xs" animate={false} />
                   </button>
                 )}
               </div>
@@ -3046,14 +3077,14 @@ function DocFlowShell() {
         <aside
           className={`${
             section === 'tools' && formsFocusMode ? 'hidden' : 'hidden lg:flex'
-          } bg-white/92 dark:bg-[#0b1120]/78 border-r border-slate-200/90 dark:border-white/[0.08] flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
-            sidebarCollapsed ? 'w-[84px] py-4 px-3 items-center' : 'w-[258px] xl:w-[270px] p-4'
+          } bg-[#FFFFFF] dark:bg-[#111827] border-r border-[var(--line)] flex-col justify-between shrink-0 overflow-y-auto overflow-x-visible transition-[width,padding] duration-200 ${
+            sidebarCollapsed ? 'w-[74px] py-4 px-2.5 items-center' : 'w-[244px] xl:w-[254px] p-4'
           }`}
         >
-          <div className={`flex flex-col ${sidebarCollapsed ? 'items-center gap-3 w-full' : 'gap-1.5 w-full'}`}>
+          <div className={`flex flex-col ${sidebarCollapsed ? 'items-center gap-2.5 w-full' : 'gap-1 w-full'}`}>
             {!sidebarCollapsed && (
-              <div className="flex items-center justify-between px-2 mb-1">
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              <div className="flex items-center justify-between px-2 pb-2 mb-1 border-b border-[var(--line-subtle)]">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#1D4ED8] dark:text-[#60A5FA]">
                   PDF Workspace
                 </span>
                 <button
@@ -3061,7 +3092,7 @@ function DocFlowShell() {
                   onClick={toggleSidebarCollapsed}
                   title="Collapse side toolbar"
                   aria-label="Collapse side toolbar"
-                  className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors"
+                  className="p-1 text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#EDF2F7] transition-colors"
                 >
                   <Cartoon3DIcon name="panel-close" size="xs" animate={false} />
                 </button>
@@ -3076,13 +3107,13 @@ function DocFlowShell() {
                   onClick={() => navigateSection(item.id)}
                   title={item.label}
                   aria-label={item.label}
-                  className={`w-13 h-13 rounded-2xl border flex items-center justify-center transition-all ${
+                  className={`w-11 h-11 border flex items-center justify-center transition-all ${
                     active
-                      ? 'bg-blue-600/10 border-blue-500 ring-2 ring-blue-500/25 shadow-[0_6px_16px_rgba(37,99,235,0.22)] dark:bg-blue-500/20 dark:border-blue-400'
-                      : 'bg-slate-50 border-slate-200 hover:bg-white hover:border-blue-300 dark:bg-white/[0.03] dark:border-white/[0.08] dark:hover:bg-white/[0.08] dark:hover:border-white/20'
+                      ? 'bg-[#0F172A] border-[#0F172A] dark:bg-[#EDF2F7] dark:border-[#EDF2F7]'
+                      : 'bg-[#EDF2F7] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#0F172A] dark:hover:border-[#60A5FA]'
                   }`}
                 >
-                  <Cartoon3DIcon name={item.cartoonIcon} size="md" animate={active} />
+                  <Cartoon3DIcon name={item.cartoonIcon} size="sm" animate={active} />
                 </button>
               ) : (
                 <button
@@ -3090,13 +3121,13 @@ function DocFlowShell() {
                   type="button"
                   onClick={() => navigateSection(item.id)}
                   title={item.label}
-                  className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-2xl text-[13px] font-semibold transition-all whitespace-nowrap border ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-[13.5px] font-medium transition-all whitespace-nowrap border ${
                     active
                       ? item.activeClass
-                      : 'bg-transparent text-slate-700 border-transparent hover:bg-slate-100/90 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/[0.05] dark:hover:text-white'
+                      : 'bg-transparent text-[#0F172A] border-transparent hover:bg-[#EDF2F7] hover:border-[var(--line)] dark:text-[#EDF2F7] dark:hover:bg-[#0F172A]'
                   }`}
                 >
-                  <Cartoon3DIcon name={item.cartoonIcon} size="md" animate={active} />
+                  <Cartoon3DIcon name={item.cartoonIcon} size="sm" animate={active} />
                   <span className="truncate">{item.label}</span>
                 </button>
               );
@@ -3106,38 +3137,38 @@ function DocFlowShell() {
           <div
             className={`${
               sidebarCollapsed
-                ? 'flex flex-col items-center gap-2.5 w-full pt-4 border-t border-slate-200 dark:border-white/[0.08]'
-                : 'pt-4 border-t border-slate-200 dark:border-white/[0.08] space-y-4 w-full'
+                ? 'flex flex-col items-center gap-2 w-full pt-4 border-t border-[var(--line)]'
+                : 'pt-4 border-t border-[var(--line)] space-y-4 w-full'
             }`}
           >
-            <div className={sidebarCollapsed ? 'flex flex-col items-center gap-2.5 w-full' : 'space-y-2'}>
+            <div className={sidebarCollapsed ? 'flex flex-col items-center gap-2 w-full' : 'space-y-1.5'}>
               {sidebarCollapsed ? (
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
                   title="Downloads"
                   aria-label="Downloads"
-                  className={`w-12 h-12 rounded-2xl border flex items-center justify-center transition-all ${
+                  className={`w-11 h-11 border flex items-center justify-center transition-all ${
                     section === 'downloads'
-                      ? 'bg-blue-600/15 border-blue-500 ring-2 ring-blue-500/25'
-                      : 'bg-slate-50 border-slate-200 hover:bg-white hover:border-blue-300 dark:bg-white/[0.03] dark:border-white/[0.08] dark:hover:bg-white/[0.08]'
+                      ? 'bg-[#0F172A] border-[#0F172A] dark:bg-[#EDF2F7] dark:border-[#EDF2F7]'
+                      : 'bg-[#EDF2F7] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#0F172A] dark:hover:border-[#60A5FA]'
                   }`}
                 >
-                  <Cartoon3DIcon name="apps" size="md" animate={false} />
+                  <Cartoon3DIcon name="apps" size="sm" animate={false} />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => navigateSection('downloads')}
                   title="Downloads — Offline PDF Readers & Asta Chamma on Google Play"
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap ${
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium border transition-all whitespace-nowrap ${
                     section === 'downloads'
-                      ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400 hover:bg-white dark:bg-white/[0.04] dark:text-slate-200 dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08]'
+                      ? 'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]'
+                      : 'bg-[#EDF2F7] text-[#0F172A] border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA]'
                   }`}
                 >
-                  <Cartoon3DIcon name="apps" size="sm" animate={false} />
-                  <span>Downloads</span>
+                  <Cartoon3DIcon name="apps" size="xs" animate={false} />
+                  <span>Offline Apps &amp; Downloads</span>
                 </button>
               )}
               {!isAirGapDesktop && (
@@ -3147,18 +3178,18 @@ function DocFlowShell() {
                     onClick={() => setShowDemoModal(true)}
                     title="Watch Full HD Demo Video"
                     aria-label="Watch Full HD Demo Video"
-                    className="w-12 h-12 rounded-2xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-50 hover:border-indigo-300 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:hover:bg-indigo-500/20 flex items-center justify-center transition-colors"
+                    className="w-11 h-11 border border-[var(--line)] bg-[#EDF2F7] hover:border-[#1D4ED8] dark:bg-[#0F172A] dark:hover:border-[#60A5FA] flex items-center justify-center transition-colors"
                   >
-                    <Cartoon3DIcon name="demo" size="md" animate={false} />
+                    <Cartoon3DIcon name="demo" size="sm" animate={false} />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setShowDemoModal(true)}
                     title="Watch or Download Complete HD Demo Video"
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200 dark:hover:bg-indigo-500/20 transition-all whitespace-nowrap"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium border border-[var(--line)] bg-[#EDF2F7] text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-all whitespace-nowrap"
                   >
-                    <Cartoon3DIcon name="demo" size="sm" animate={false} />
+                    <Cartoon3DIcon name="demo" size="xs" animate={false} />
                     <span>Watch Demo Video</span>
                   </button>
                 )
@@ -3170,18 +3201,18 @@ function DocFlowShell() {
                     onClick={openManualDonateModal}
                     title="Support / Donate to keep 123PDFWORLD free"
                     aria-label="Support / Donate"
-                    className="w-12 h-12 rounded-2xl border border-rose-200 bg-rose-50/70 hover:bg-rose-50 hover:border-rose-300 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 flex items-center justify-center transition-colors"
+                    className="w-11 h-11 border border-[#1D4ED8]/45 bg-[#EDF2F7] hover:border-[#1D4ED8] dark:border-[#60A5FA]/45 dark:bg-[#0F172A] flex items-center justify-center transition-colors"
                   >
-                    <Cartoon3DIcon name="donate" size="md" animate={false} />
+                    <Cartoon3DIcon name="donate" size="sm" animate={false} />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={openManualDonateModal}
                     title="Voluntary support to keep 123PDFWORLD free forever"
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50/70 text-rose-700 hover:border-rose-300 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20 transition-all whitespace-nowrap"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium border border-[#1D4ED8]/45 bg-[#EDF2F7] text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white dark:border-[#60A5FA]/45 dark:bg-[#0F172A] dark:text-[#60A5FA] dark:hover:bg-[#60A5FA] dark:hover:text-white transition-all whitespace-nowrap"
                   >
-                    <Cartoon3DIcon name="donate" size="sm" animate={false} />
+                    <Cartoon3DIcon name="donate" size="xs" animate={false} />
                     <span>Support / Donate</span>
                   </button>
                 )
@@ -3193,16 +3224,16 @@ function DocFlowShell() {
                 aria-label="Drive & Android Sync"
                 className={
                   sidebarCollapsed
-                    ? 'w-12 h-12 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-white hover:border-blue-300 dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors'
-                    : 'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-white dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap'
+                    ? 'w-11 h-11 border border-[var(--line)] bg-[#EDF2F7] hover:border-[#1D4ED8] dark:bg-[#0F172A] dark:hover:border-[#60A5FA] flex items-center justify-center transition-colors'
+                    : 'w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[#0F172A] bg-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:bg-[#0F172A] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap'
                 }
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <Cartoon3DIcon name="sync" size={sidebarCollapsed ? 'md' : 'sm'} animate={false} />
+                  <Cartoon3DIcon name="sync" size={sidebarCollapsed ? 'sm' : 'xs'} animate={false} />
                   {!sidebarCollapsed && <span>Drive &amp; Android</span>}
                 </span>
                 {!sidebarCollapsed && driveConnected && (
-                  <span className="font-mono text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-500/20 px-1.5 py-0.5 rounded-md tabular-nums">
+                  <span className="font-mono text-[10px] font-semibold text-[#EDF2F7] bg-[#1D4ED8] dark:bg-[#60A5FA] px-1.5 py-0.5 tabular-nums">
                     {devices.length}
                   </span>
                 )}
@@ -3213,9 +3244,9 @@ function DocFlowShell() {
                   onClick={handleSignOut}
                   title="Sign Out"
                   aria-label="Sign Out"
-                  className="w-12 h-12 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors"
+                  className="w-11 h-11 border border-[var(--line)] bg-[#EDF2F7] hover:border-[#1D4ED8] dark:bg-[#0F172A] flex items-center justify-center transition-colors"
                 >
-                  <Cartoon3DIcon name="signout" size="md" animate={false} />
+                  <Cartoon3DIcon name="signout" size="sm" animate={false} />
                 </button>
               )}
             </div>
@@ -3223,76 +3254,76 @@ function DocFlowShell() {
             {!sidebarCollapsed && (
               <>
                 <div>
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-2 block">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64748B] dark:text-[#94A3B8] mb-2 block">
                     Shortcuts
                   </span>
-                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="space-y-1.5 text-xs text-[#334155] dark:text-[#CBD5E1]">
                     <div className="flex items-center justify-between">
                       <span>Search Library</span>
-                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 dark:bg-white/[0.05] dark:text-slate-300 dark:border-white/10 px-1.5 py-0.5 rounded">
+                      <kbd className="font-mono text-[10px] bg-[#EDF2F7] text-[#0F172A] border border-[var(--line)] dark:bg-[#0F172A] dark:text-[#EDF2F7] px-1.5 py-0.5">
                         Ctrl+F
                       </kbd>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Open File</span>
-                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 dark:bg-white/[0.05] dark:text-slate-300 dark:border-white/10 px-1.5 py-0.5 rounded">
+                      <kbd className="font-mono text-[10px] bg-[#EDF2F7] text-[#0F172A] border border-[var(--line)] dark:bg-[#0F172A] dark:text-[#EDF2F7] px-1.5 py-0.5">
                         Ctrl+O
                       </kbd>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Undo / Redo</span>
-                      <kbd className="font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 dark:bg-white/[0.05] dark:text-slate-300 dark:border-white/10 px-1.5 py-0.5 rounded">
+                      <kbd className="font-mono text-[10px] bg-[#EDF2F7] text-[#0F172A] border border-[var(--line)] dark:bg-[#0F172A] dark:text-[#EDF2F7] px-1.5 py-0.5">
                         Ctrl+Z / Y
                       </kbd>
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08]">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-1.5 block">
+                <div className="pt-3 border-t border-[var(--line-subtle)]">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64748B] dark:text-[#94A3B8] mb-1.5 block">
                     Info &amp; Legal
                   </span>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#334155] dark:text-[#CBD5E1]">
                     <a
                       href="/support"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateLegal('support');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
+                      className="hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:underline underline-offset-2"
                     >
                       Support
                     </a>
-                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">&middot;</span>
+                    <span aria-hidden="true" className="opacity-40">&middot;</span>
                     <a
                       href="/about"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateLegal('about');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
+                      className="hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:underline underline-offset-2"
                     >
                       About
                     </a>
-                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">&middot;</span>
+                    <span aria-hidden="true" className="opacity-40">&middot;</span>
                     <a
                       href="/privacy"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateLegal('privacy-policy');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
+                      className="hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:underline underline-offset-2"
                     >
                       Privacy
                     </a>
-                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">&middot;</span>
+                    <span aria-hidden="true" className="opacity-40">&middot;</span>
                     <a
                       href="/terms"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateLegal('terms-and-conditions');
                       }}
-                      className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-2"
+                      className="hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:underline underline-offset-2"
                     >
                       Terms
                     </a>
@@ -3306,12 +3337,12 @@ function DocFlowShell() {
         <main
           className={`flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden ${
             section === 'library' || section === 'downloads'
-              ? 'docflow-blueprint-bg text-slate-900 dark:text-[#f8fafc]'
-              : 'bg-slate-50 text-slate-900'
+              ? 'docflow-blueprint-bg text-[#0F172A] dark:text-[#EDF2F7]'
+              : 'bg-[#EDF2F7] text-[#0F172A]'
           }`}
         >
           {pendingDriveFileId && !driveAccessToken && authReady && (
-            <div className="bg-blue-50 dark:bg-[#182849] border-b border-blue-200 dark:border-blue-500/30 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-900 dark:text-blue-100 shrink-0">
+            <div className="bg-[#FFFFFF] dark:bg-[#111827] border-b border-[var(--line)] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#0F172A] dark:text-[#EDF2F7] shrink-0">
               <span className="font-medium">
                 A PDF from Google Drive is ready to open in 123PDFWORLD Studio. Sign in with Google to load it.
               </span>
@@ -3320,7 +3351,7 @@ function DocFlowShell() {
                   type="button"
                   onClick={handleOpenDriveConnect}
                   disabled={signingIn || restoringDrive}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
+                  className="px-3 py-1.5 bg-[#0F172A] hover:bg-[#1D4ED8] text-[#EDF2F7] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:hover:bg-[#60A5FA] dark:hover:text-white font-medium"
                 >
                   {signingIn ? 'Connecting...' : restoringDrive ? 'Restoring...' : 'Sign in with Google'}
                 </button>
@@ -3330,7 +3361,7 @@ function DocFlowShell() {
                     setPendingDriveFileId(null);
                     window.history.replaceState({}, '', '/');
                   }}
-                  className="px-2 py-1.5 rounded-lg text-blue-700 hover:bg-blue-100 dark:text-blue-200 dark:hover:bg-white/10 font-medium"
+                  className="px-2 py-1.5 text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#EDF2F7] font-medium"
                 >
                   Dismiss
                 </button>
@@ -3395,6 +3426,8 @@ function DocFlowShell() {
                   onSaveDraftAnnotations={handleSaveDraftAnnotations}
                   onSaveFlattenedPdf={handleUpdateExistingPdfBytes}
                   onBackToLibrary={() => navigateSection('library')}
+                  onOpenLocalFile={() => globalOpenInputRef.current?.click()}
+                  onOpenDonate={!isAirGapDesktop ? openManualDonateModal : undefined}
                   userEmail={user?.email || null}
                   userDisplayName={user?.displayName || null}
                   googleConnected={driveConnected}
@@ -3445,6 +3478,7 @@ function DocFlowShell() {
                     notifyDonationTaskCompleted(`Creating "${created.title}"`);
                   }}
                   onUpdateExistingPdf={handleUpdateExistingPdfBytes}
+                  onUploadFiles={handleUploadFiles}
                 />
               </Suspense>
             </div>
@@ -3460,6 +3494,7 @@ function DocFlowShell() {
                   initialToolId={activeToolId}
                   onSelectedToolChange={handleSelectedToolChange}
                   onSelectDoc={(docItem) => loadDocumentAndOpen(docItem, 'tools')}
+                  onUploadFiles={handleUploadFiles}
                   onFormsFocusModeChange={setFormsFocusMode}
                   onSaveNewPdf={async (bytes, title, sourceType) => {
                     const created = await createAndStorePdfDocument(bytes, title, sourceType);
@@ -3525,7 +3560,7 @@ function DocFlowShell() {
         aria-label="Mobile Navigation"
         className={`${
           section === 'tools' && formsFocusMode ? 'hidden' : 'lg:hidden grid'
-        } h-16 bg-white/95 dark:bg-[#0b1120]/95 backdrop-blur-lg border-t border-slate-200 dark:border-white/[0.08] grid-cols-6 shrink-0`}
+        } h-16 bg-[#FFFFFF] dark:bg-[#111827] border-t border-[var(--line)] grid-cols-6 shrink-0`}
       >
         {navItems.map((item) => {
           const active = section === item.id;
@@ -3535,13 +3570,13 @@ function DocFlowShell() {
               type="button"
               data-no-3d
               onClick={() => navigateSection(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors border-t-2 ${
                 active
-                  ? 'text-blue-600 bg-blue-50/70 dark:text-[#60a5fa] dark:bg-blue-500/10'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  ? 'border-[#1D4ED8] text-[#1D4ED8] bg-[#EDF2F7] dark:border-[#60A5FA] dark:text-[#60A5FA] dark:bg-[#0F172A]'
+                  : 'border-transparent text-[#334155] hover:text-[#0F172A] dark:text-[#CBD5E1] dark:hover:text-[#EDF2F7]'
               }`}
             >
-              <Cartoon3DIcon name={item.cartoonIcon} size="sm" animate={active} />
+              <Cartoon3DIcon name={item.cartoonIcon} size="xs" animate={active} />
               <span className="truncate max-w-full px-1">{item.label.split(' ')[0]}</span>
             </button>
           );
@@ -3556,7 +3591,7 @@ function DocFlowShell() {
       <OfflineIndicator />
 
       {toast && (
-        <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-[#111c34] text-white text-xs font-medium shadow-2xl border border-slate-700 dark:border-blue-500/35">
+        <div className="fixed bottom-16 lg:bottom-5 right-5 z-50 px-4 py-2.5 bg-[#0F172A] dark:bg-[#FFFFFF] text-[#EDF2F7] dark:text-[#0F172A] text-xs font-medium shadow-xl border border-[#1D4ED8] dark:border-[#0F172A]">
           {toast}
         </div>
       )}

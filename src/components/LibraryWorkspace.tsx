@@ -45,8 +45,11 @@ import {
 import type { DocFlowDocument, DocFlowFolder, WorkspaceSection } from '../types/docflow';
 import type { LegalPageKind } from './LegalPages';
 import { GoogleAdSlot } from './GoogleAdSlot';
-import { Cartoon3DIcon, type Cartoon3DIconName } from './Cartoon3DIcon';
-import { DocFlowLogo } from './DocFlowLogo';
+import { Cartoon3DIcon } from './Cartoon3DIcon';
+import {
+  EditorialWireframeCanvas,
+  type EditorialWireframeVariant,
+} from './EditorialWireframeCanvas';
 import { SiteRatingCompactBadge, SiteRatingWidget } from './SiteRatingWidget';
 import {
   getUploadSizePolicy,
@@ -56,12 +59,14 @@ import {
 } from '../lib/pdfBrowserCapabilities';
 import { FEATURE_PAGES, type FeatureCategory } from '../lib/featurePages';
 
-const DIRECTORY_CATEGORIES: FeatureCategory[] = [
-  'PDF Tools & Forms',
-  'Edit, Read & Sign',
-  'Organize & Optimize',
-  'OCR & Format Conversion',
-  'Scan to PDF',
+const EDITORIAL_INDEX_COLUMNS: Array<{
+  heading: string;
+  categories: FeatureCategory[];
+}> = [
+  { heading: 'PDF Tools & Forms', categories: ['PDF Tools & Forms'] },
+  { heading: 'Edit & Sign', categories: ['Edit, Read & Sign'] },
+  { heading: 'OCR & Convert', categories: ['OCR & Format Conversion'] },
+  { heading: 'Organize & Scan', categories: ['Organize & Optimize', 'Scan to PDF'] },
 ];
 
 interface LibraryWorkspaceProps {
@@ -126,18 +131,16 @@ const FOLDER_VIEW_OPTIONS: Array<{
 
 interface SubToolAction {
   label: string;
-  cartoonIcon?: Cartoon3DIconName;
   onAction?: 'pdf-to-image';
 }
 
 interface ToolGroupDef {
   section: WorkspaceSection;
   href: string;
+  indexTag: string;
+  wireframeVariant: EditorialWireframeVariant;
   title: string;
   subtitle: string;
-  cartoonIcon: Cartoon3DIconName;
-  hoverBorderClass: string;
-  actionHoverClass: string;
   actions: SubToolAction[];
 }
 
@@ -145,67 +148,57 @@ const PDF_TOOL_GROUPS: ToolGroupDef[] = [
   {
     section: 'viewer',
     href: '/editor',
-    title: 'PDF Viewer, Editor & Voice Reader',
+    indexTag: '[01] Interactive',
+    wireframeVariant: 'cube',
+    title: 'Viewer, Editor & Voice Reader',
     subtitle: 'Edit text in-place, e-sign, highlight, or listen & sing aloud in 40+ languages.',
-    cartoonIcon: 'viewer',
-    hoverBorderClass: 'hover:border-emerald-300 dark:hover:border-emerald-500/45',
-    actionHoverClass:
-      'hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:border-emerald-400/50 dark:hover:bg-emerald-500/15 dark:hover:text-white',
     actions: [
-      { label: 'Edit Text', cartoonIcon: 'edit' },
-      { label: 'Sign PDF', cartoonIcon: 'tools' },
-      { label: 'Highlight', cartoonIcon: 'reader' },
-      { label: 'Read & Sing Aloud', cartoonIcon: 'audio' },
+      { label: 'Edit Text' },
+      { label: 'Sign PDF' },
+      { label: 'Highlight' },
+      { label: 'Read Aloud' },
     ],
   },
   {
     section: 'scanner',
     href: '/scanner',
+    indexTag: '[02] Optics',
+    wireframeVariant: 'cone',
     title: 'Live Camera & Hardware Scanner',
-    subtitle: 'Scan paper with webcam, phone, or USB/Wi-Fi scanner into editable, searchable PDFs.',
-    cartoonIcon: 'scanner',
-    hoverBorderClass: 'hover:border-cyan-300 dark:hover:border-cyan-500/45',
-    actionHoverClass:
-      'hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:hover:border-cyan-400/50 dark:hover:bg-cyan-500/15 dark:hover:text-white',
+    subtitle: 'Scan paper with webcam, phone, or USB/Wi-Fi flatbed into editable, searchable PDFs.',
     actions: [
       { label: 'Live Camera' },
-      { label: 'USB & Wi-Fi Scanner' },
-      { label: 'Auto Crop' },
-      { label: 'B&W / Paper Filter' },
-      { label: 'Save Editable PDF' },
+      { label: 'Auto-Crop' },
+      { label: 'B&W Filter' },
+      { label: 'Flatbed Scan' },
     ],
   },
   {
     section: 'organizer',
     href: '/organize',
-    title: 'Organise & Compress',
+    indexTag: '[03] Structure',
+    wireframeVariant: 'dodecahedron',
+    title: 'Organize & Compress',
     subtitle: 'Merge multiple files, split pages, re-order, rotate, or shrink file size locally.',
-    cartoonIcon: 'organizer',
-    hoverBorderClass: 'hover:border-purple-300 dark:hover:border-purple-500/45',
-    actionHoverClass:
-      'hover:border-purple-300 hover:bg-purple-50 hover:text-purple-800 dark:hover:border-purple-400/50 dark:hover:bg-purple-500/15 dark:hover:text-white',
     actions: [
-      { label: 'Merge', cartoonIcon: 'merge' },
-      { label: 'Split', cartoonIcon: 'split' },
-      { label: 'Re-order', cartoonIcon: 'tools' },
-      { label: 'Rotate', cartoonIcon: 'rotate' },
-      { label: 'Compress', cartoonIcon: 'compress' },
+      { label: 'Merge' },
+      { label: 'Split' },
+      { label: 'Rotate' },
+      { label: 'Compress' },
     ],
   },
   {
     section: 'ai-studio',
     href: '/convert',
+    indexTag: '[04] Intelligence',
+    wireframeVariant: 'sphere',
     title: 'Smart OCR & Office Converter',
     subtitle: 'Turn scanned tables & PDFs into editable Word, Excel, PowerPoint, or 600 DPI images.',
-    cartoonIcon: 'ocr',
-    hoverBorderClass: 'hover:border-amber-300 dark:hover:border-amber-500/45',
-    actionHoverClass:
-      'hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 dark:hover:border-amber-400/50 dark:hover:bg-amber-500/15 dark:hover:text-white',
     actions: [
-      { label: 'Convert to Word', cartoonIcon: 'word' },
-      { label: 'Excel Tables', cartoonIcon: 'excel' },
-      { label: 'PowerPoint', cartoonIcon: 'ppt' },
-      { label: 'High-Res Image (JPG, PNG, SVG)', cartoonIcon: 'image', onAction: 'pdf-to-image' },
+      { label: 'Word (DOCX)' },
+      { label: 'Excel (XLSX)' },
+      { label: 'PPT' },
+      { label: '600 DPI Image', onAction: 'pdf-to-image' },
     ],
   },
 ];
@@ -492,10 +485,10 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
           aria-label={`More options for ${docItem.title}`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          className={`${compactButton ? 'p-1' : 'p-1.5'} rounded-lg transition-colors ${
+          className={`${compactButton ? 'p-1' : 'p-1.5'} transition-colors ${
             menuOpen
-              ? 'bg-slate-200 text-slate-900 dark:bg-white/15 dark:text-white'
-              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10'
+              ? 'bg-[#0F172A] text-[#EDF2F7] dark:bg-[#EDF2F7] dark:text-[#0F172A]'
+              : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#0F172A]/6 dark:text-[#94A3B8] dark:hover:text-[#EDF2F7] dark:hover:bg-[#EDF2F7]/10'
           }`}
         >
           <MoreVertical className={compactButton ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
@@ -508,7 +501,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             onClick={(e) => e.stopPropagation()}
             className={`absolute right-0 ${
               direction === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-            } z-40 w-44 rounded-xl bg-white dark:bg-[#111c34] border border-slate-200 dark:border-white/12 shadow-xl dark:shadow-2xl py-1.5 text-xs`}
+            } z-40 w-44 bg-[#FFFFFF] dark:bg-[#111827] border border-[#0F172A]/30 dark:border-[#EDF2F7]/25 shadow-xl py-1 text-xs`}
           >
             <button
               type="button"
@@ -518,21 +511,21 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 setMoveNewFolderName('');
                 setMoveModalDoc(docItem);
               }}
-              className="w-full px-3 py-2 flex items-center gap-2.5 text-left font-medium text-slate-700 hover:bg-slate-100 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-white/[0.06] dark:hover:text-blue-300 transition-colors"
+              className="w-full px-3 py-2 flex items-center gap-2.5 text-left font-medium text-[#0F172A] hover:bg-[#EDF2F7] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:bg-[#0F172A] dark:hover:text-[#60A5FA] transition-colors"
             >
-              <FolderInput className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <FolderInput className="w-3.5 h-3.5 shrink-0" />
               <span>Move to...</span>
             </button>
             <button
               type="button"
               role="menuitem"
               onClick={() => void handleTriggerShare(docItem)}
-              className="w-full px-3 py-2 flex items-center gap-2.5 text-left font-medium text-slate-700 hover:bg-slate-100 hover:text-emerald-700 dark:text-slate-200 dark:hover:bg-white/[0.06] dark:hover:text-emerald-300 transition-colors"
+              className="w-full px-3 py-2 flex items-center gap-2.5 text-left font-medium text-[#0F172A] hover:bg-[#EDF2F7] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:bg-[#0F172A] dark:hover:text-[#60A5FA] transition-colors"
             >
-              <Share2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
               <span>Share</span>
             </button>
-            <div className="my-1 border-t border-slate-100 dark:border-white/[0.08]" />
+            <div className="my-1 border-t border-[var(--line-subtle)]" />
             <button
               type="button"
               role="menuitem"
@@ -540,7 +533,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 setOpenMenuDocId(null);
                 onDeleteDocument(docItem);
               }}
-              className="w-full px-3 py-2 flex items-center gap-2.5 text-left font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 transition-colors"
+              className="w-full px-3 py-2 flex items-center gap-2.5 text-left font-semibold text-[#1D4ED8] hover:bg-[#1D4ED8]/10 dark:text-[#60A5FA] dark:hover:bg-[#60A5FA]/15 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
               <span>Delete</span>
@@ -563,7 +556,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       }}
       onDrop={handleDrop}
     >
-      <div className="flex-1 flex flex-col px-3 sm:px-6 lg:px-8 pt-3 sm:pt-4 lg:pt-5 pb-8 lg:pb-9 gap-6 max-w-[1440px] w-full mx-auto">
+      <div className="flex-1 flex flex-col px-4 sm:px-7 lg:px-10 pt-5 sm:pt-6 pb-8 lg:pb-10 gap-5 sm:gap-6 max-w-[1360px] w-full mx-auto">
         <input
           ref={fileInputRef}
           type="file"
@@ -580,305 +573,321 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
 
         {/* Drag-and-Drop Banner when dragging */}
         {dragActive && (
-          <div className="rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/90 dark:bg-blue-500/15 p-8 text-center">
-            <Upload className="w-8 h-8 text-blue-600 dark:text-blue-400 mx-auto mb-2" />
-            <p className="font-display text-base font-bold text-slate-900 dark:text-white">
+          <div className="border-2 border-dashed border-[#1D4ED8] dark:border-[#60A5FA] bg-[#FFFFFF] dark:bg-[#111827] p-7 text-center">
+            <Upload className="w-7 h-7 text-[#1D4ED8] dark:text-[#60A5FA] mx-auto mb-2" />
+            <p className="font-display text-base font-medium text-[#0F172A] dark:text-[#EDF2F7]">
               Drop PDFs or photos here to add to {myPdfsName}
             </p>
           </div>
         )}
 
-        {/* Top Corner Brand Lockup (meeting point of Left Sidebar & Top Toolbar) + High-Impact Hero */}
+        {/* Variation 12 Hero Split: Editorial Masthead Copy + 3D Local Vector Engine Showcase */}
         <section
           aria-label="123PDFWORLD Overview"
-          className="w-full flex flex-col md:flex-row items-center md:items-start gap-5 md:gap-6 lg:gap-8"
+          className="grid grid-cols-1 lg:grid-cols-[1fr_285px] gap-6 lg:gap-8 items-start pb-5 border-b border-[var(--line)]"
         >
-          {/* Large Brand Logo & Title anchored at the exact top-left corner of the main page */}
-          <div className="shrink-0 self-start flex flex-col items-center gap-2 p-2 sm:p-2.5 rounded-3xl bg-white/85 dark:bg-[#111c34]/80 border border-slate-200/80 dark:border-white/[0.08] shadow-sm">
-            <DocFlowLogo size="xl" layout="stacked" tone="auto" />
-            <SiteRatingCompactBadge />
-          </div>
-
-          <div className="flex-1 min-w-0 flex flex-col items-center md:items-start text-center md:text-left gap-4 pt-0.5">
-            <span className="font-mono text-[11px] sm:text-xs font-semibold tracking-[0.06em] uppercase text-blue-600 dark:text-[#60a5fa]">
-              100% Free &amp; Private In-Browser &middot; No Sign-Up Required
+          <div className="min-w-0 flex flex-col gap-3.5">
+            <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.14em] uppercase text-[#1D4ED8] dark:text-[#60A5FA]">
+              Local Browser Suite &middot; 100% Free &amp; Private &middot; No Installation
             </span>
 
             <div className="space-y-2">
-              <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.9rem] xl:text-[3.2rem] font-extrabold tracking-[-0.04em] leading-[1.06] text-balance bg-gradient-to-b from-slate-950 via-slate-800 to-slate-600 dark:from-white dark:to-slate-300 bg-clip-text text-transparent">
+              <h1 className="font-display text-[2rem] sm:text-[2.55rem] lg:text-[2.85rem] font-normal tracking-[-0.025em] leading-[1.06] text-[#0F172A] dark:text-[#EDF2F7]">
                 Edit, Listen, Scan &amp; Convert Any PDF
               </h1>
-              <p className="text-sm sm:text-base text-slate-600 dark:text-[#94a3b8] max-w-2xl leading-relaxed">
-                Turn PDFs into audiobooks or songs, convert scanned tables to Word &amp; Excel, edit text &amp; e-sign — directly on your device with zero uploads.
+              <p className="text-[14.5px] sm:text-[15.5px] text-[#0F172A]/85 dark:text-[#EDF2F7]/80 max-w-2xl leading-[1.5]">
+                Turn PDFs into audiobooks or songs, convert scanned tables to Word &amp; Excel, edit text &amp; e-sign directly on your device with zero uploads.
               </p>
             </div>
 
-            {/* Primary Action Strip with Vibrant Animated 3D Cartoon Icons */}
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 sm:gap-3 pt-0.5">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="btn-3d-prominent inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl text-sm font-bold bg-gradient-to-br from-[#2563eb] to-[#1e40af] text-white border border-blue-400/40 dark:border-white/25 hover:from-[#3b82f6] hover:to-[#1d4ed8] shadow-[0_8px_22px_rgba(37,99,235,0.36)] transition-all whitespace-nowrap shrink-0"
-            >
-              <Cartoon3DIcon name="upload" size="sm" animate />
-              Drop or Pick PDF / Image
-            </button>
-            {supportsBrowserFileSystemAccess() && (
+            {/* Crisp Rectangular Editorial Action Strip */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <button
                 type="button"
-                onClick={async () => {
-                  const picked = await openPdfWithBrowserHandle();
-                  if (picked && picked.files.length > 0) {
-                    onUploadFiles(picked.files, undefined, picked.handles);
-                  }
-                }}
-                title="Open a PDF from your computer so Save writes directly back to the original file without extra download copies"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-100/70 dark:text-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:hover:bg-emerald-500/20 transition-all whitespace-nowrap shrink-0"
+                onClick={() => fileInputRef.current?.click()}
+                className="btn-3d-prominent inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-medium tracking-[0.02em] bg-[#0F172A] text-[#EDF2F7] border border-[#0F172A] hover:bg-[#1D4ED8] hover:border-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7] dark:hover:bg-[#60A5FA] dark:hover:border-[#60A5FA] dark:hover:text-white transition-all whitespace-nowrap shrink-0"
               >
-                <HardDrive className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                Open Direct (Save In-Place)
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                Drop or Pick PDF / Image
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenScanner}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-cyan-400 hover:bg-cyan-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-cyan-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
-            >
-              <Cartoon3DIcon name="scanner" size="sm" animate={false} />
-              Scan Photo
-            </button>
-            <button
-              type="button"
-              onClick={onCreateBlankPdf}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-400/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
-            >
-              <Cartoon3DIcon name="blank" size="sm" animate={false} />
-              Blank PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowUrlModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-blue-400 hover:bg-blue-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
-            >
-              <Cartoon3DIcon name="url" size="sm" animate={false} />
-              Import URL
-            </button>
-            {driveFolderUrl ? (
-              <a
-                href={driveFolderUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open your folder in Google Drive"
-                className="btn-3d inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-emerald-500/40 dark:hover:bg-[#182849] transition-all whitespace-nowrap shrink-0"
-              >
-                <Cartoon3DIcon name="drive" size="sm" animate={false} />
-                Open Drive
-                <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-              </a>
-            ) : (
+              {supportsBrowserFileSystemAccess() && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const picked = await openPdfWithBrowserHandle();
+                    if (picked && picked.files.length > 0) {
+                      onUploadFiles(picked.files, undefined, picked.handles);
+                    }
+                  }}
+                  title="Open a PDF from your computer so Save writes directly back to the original file without extra download copies"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/55 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/35 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                  Open Direct (Save In-Place)
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onConnectDrive}
-                disabled={!isOnline}
-                title="Connect Google Drive to sync across devices"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-800 bg-white border border-slate-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 dark:text-[#f8fafc] dark:bg-[#111c34] dark:border-white/[0.08] dark:hover:border-emerald-500/40 dark:hover:bg-[#182849] disabled:opacity-50 transition-all whitespace-nowrap shrink-0"
+                onClick={onOpenScanner}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/45 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/30 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
               >
-                <Cartoon3DIcon name="drive" size="sm" animate={false} />
-                Connect Drive
+                <Camera className="w-3.5 h-3.5 shrink-0" />
+                Scan Photo
               </button>
-            )}
-          </div>
+              <button
+                type="button"
+                onClick={onCreateBlankPdf}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/45 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/30 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
+              >
+                <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                Blank PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/45 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/30 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                Import URL
+              </button>
+              {driveFolderUrl ? (
+                <a
+                  href={driveFolderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open your folder in Google Drive"
+                  className="btn-3d inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/45 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/30 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  Open Drive
+                  <ExternalLink className="w-3 h-3 opacity-60" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onConnectDrive}
+                  disabled={!isOnline}
+                  title="Connect Google Drive to sync across devices"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#0F172A] border border-[#0F172A]/45 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7] dark:border-[#EDF2F7]/30 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  Connect Google Drive
+                </button>
+              )}
+            </div>
 
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed">
-            <strong className="font-semibold text-slate-700 dark:text-slate-200">
-              Non-server free PDF service:
-            </strong>{' '}
-            Your files stay 100% private on your device (never uploaded to a server). Because processing runs inside browser memory, uploads are limited to{' '}
-            <strong className="font-semibold text-slate-700 dark:text-slate-200">
-              {getUploadSizePolicy().maxMb} MB per file
-            </strong>{' '}
-            with limited support for very large high-memory files.
-          </p>
+            <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8] max-w-2xl leading-relaxed">
+              <strong className="font-semibold text-[#0F172A] dark:text-[#EDF2F7]">
+                Non-server free PDF service:
+              </strong>{' '}
+              Your files stay 100% private on your device (never uploaded to a server). Browser-memory processing supports up to{' '}
+              <strong className="font-semibold text-[#0F172A] dark:text-[#EDF2F7]">
+                {getUploadSizePolicy().maxMb} MB per file
+              </strong>
+              .
+            </p>
 
-          {/* Instant 1-Click Interactive Tryout Strip — eliminates empty-state bounce for first-time visitors */}
-          {onTrySamplePdf && (
-            <div className="w-full max-w-3xl rounded-2xl bg-white/95 dark:bg-[#111c34]/90 border border-blue-200/80 dark:border-blue-500/25 shadow-xs px-4 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-center sm:text-left shrink-0">
-                <p className="font-display text-xs font-extrabold uppercase tracking-[0.06em] text-blue-700 dark:text-sky-400">
-                  No PDF handy? Try live in 1 click
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Loads an instant interactive sample — zero upload needed.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={sampleBusy !== null}
-                  onClick={async () => {
-                    setSampleBusy('read-aloud');
-                    try {
-                      await onTrySamplePdf('read-aloud');
-                    } finally {
-                      setSampleBusy(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:border-emerald-400 hover:bg-emerald-100/80 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-400/30 dark:hover:bg-emerald-500/25 transition-colors disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Cartoon3DIcon name="audio" size="xs" animate={false} />
-                  {sampleBusy === 'read-aloud' ? 'Opening...' : 'Listen / Sing Aloud'}
-                </button>
-                <button
-                  type="button"
-                  disabled={sampleBusy !== null}
-                  onClick={async () => {
-                    setSampleBusy('convert');
-                    try {
-                      await onTrySamplePdf('convert');
-                    } finally {
-                      setSampleBusy(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:border-amber-400 hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:border-amber-400/30 dark:hover:bg-amber-500/25 transition-colors disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Cartoon3DIcon name="excel" size="xs" animate={false} />
-                  {sampleBusy === 'convert' ? 'Loading...' : 'Table → Word / Excel'}
-                </button>
-                <button
-                  type="button"
-                  disabled={sampleBusy !== null}
-                  onClick={async () => {
-                    setSampleBusy('edit');
-                    try {
-                      await onTrySamplePdf('edit');
-                    } finally {
-                      setSampleBusy(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:border-blue-400 hover:bg-blue-100/80 dark:bg-blue-500/15 dark:text-blue-200 dark:border-blue-400/30 dark:hover:bg-blue-500/25 transition-colors disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Cartoon3DIcon name="edit" size="xs" animate={false} />
-                  {sampleBusy === 'edit' ? 'Opening...' : 'Edit & E-Sign'}
-                </button>
-                {onOpenDemo && (
+            {/* Instant 1-Click Live Tryout Strip */}
+            {onTrySamplePdf && (
+              <div className="w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="shrink-0">
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8] dark:text-[#60A5FA]">
+                    No PDF handy? Try live in 1 click
+                  </p>
+                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                    Instant interactive sample &mdash; zero upload needed.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={onOpenDemo}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:border-indigo-400 hover:bg-indigo-100/80 dark:bg-indigo-500/15 dark:text-indigo-200 dark:border-indigo-400/30 dark:hover:bg-indigo-500/25 transition-colors whitespace-nowrap"
+                    disabled={sampleBusy !== null}
+                    onClick={async () => {
+                      setSampleBusy('read-aloud');
+                      try {
+                        await onTrySamplePdf('read-aloud');
+                      } finally {
+                        setSampleBusy(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium bg-[#EDF2F7] text-[#0F172A] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors disabled:opacity-60 whitespace-nowrap"
                   >
-                    <Cartoon3DIcon name="demo" size="xs" animate={false} />
-                    Live Walkthrough
+                    <Cartoon3DIcon name="audio" size="xs" animate={false} />
+                    {sampleBusy === 'read-aloud' ? 'Opening...' : 'Listen / Sing Aloud'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sampleBusy !== null}
+                    onClick={async () => {
+                      setSampleBusy('convert');
+                      try {
+                        await onTrySamplePdf('convert');
+                      } finally {
+                        setSampleBusy(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium bg-[#EDF2F7] text-[#0F172A] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Cartoon3DIcon name="excel" size="xs" animate={false} />
+                    {sampleBusy === 'convert' ? 'Loading...' : 'Table → Word / Excel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sampleBusy !== null}
+                    onClick={async () => {
+                      setSampleBusy('edit');
+                      try {
+                        await onTrySamplePdf('edit');
+                      } finally {
+                        setSampleBusy(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium bg-[#EDF2F7] text-[#0F172A] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Cartoon3DIcon name="edit" size="xs" animate={false} />
+                    {sampleBusy === 'edit' ? 'Opening...' : 'Edit & E-Sign'}
+                  </button>
+                  {onOpenDemo && (
+                    <button
+                      type="button"
+                      onClick={onOpenDemo}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium bg-[#EDF2F7] text-[#1D4ED8] border border-[#1D4ED8]/40 hover:bg-[#1D4ED8] hover:text-white dark:bg-[#0F172A] dark:text-[#60A5FA] dark:border-[#60A5FA]/40 dark:hover:bg-[#60A5FA] dark:hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      <Cartoon3DIcon name="demo" size="xs" animate={false} />
+                      Live Walkthrough
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Archival Search Bar + Sync Info */}
+            <div className="max-w-[640px] w-full space-y-1.5 pt-0.5">
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8] absolute left-3.5 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder={`Search ${myPdfsName}, OCR text, or summaries (Ctrl+F)...`}
+                  aria-label="Search PDF library"
+                  className="w-full pl-10 pr-9 py-2.5 bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] text-sm text-[#0F172A] dark:text-[#EDF2F7] placeholder:text-[#64748B] dark:placeholder:text-[#94A3B8] focus:outline-none focus:border-[#1D4ED8] dark:focus:border-[#60A5FA] transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    data-no-3d
+                    onClick={() => onSearchChange('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 p-1 text-[#64748B] hover:text-[#0F172A] dark:hover:text-[#EDF2F7]"
+                  >
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
-            </div>
-          )}
 
-          {/* Tech Search Bar + Unboxed Sync Info */}
-          <div className="max-w-[640px] mx-auto md:mx-0 w-full space-y-2 pt-0.5">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 dark:text-[#64748b] absolute left-4 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={`Search ${myPdfsName}, OCR text, or summaries (Ctrl+F)...`}
-                aria-label="Search PDF library"
-                className="w-full pl-11 pr-10 py-3 rounded-[14px] bg-white dark:bg-[#111c34]/75 border border-slate-200 dark:border-white/[0.08] shadow-xs text-sm text-slate-900 dark:text-[#f8fafc] placeholder:text-slate-400 dark:placeholder:text-[#64748b] focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  data-no-3d
-                  onClick={() => onSearchChange('')}
-                  aria-label="Clear search"
-                  className="absolute right-3 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-slate-500 dark:text-[#94a3b8]">
-              {isOnline ? (
-                <Cloud
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    driveConnected ? 'text-emerald-600 dark:text-[#34d399]' : 'text-blue-600 dark:text-[#60a5fa]'
-                  }`}
-                />
-              ) : (
-                <CloudOff className="w-3.5 h-3.5 text-amber-500 dark:text-[#fbbf24] shrink-0" />
-              )}
-              <span>
-                {!isOnline
-                  ? 'Offline mode · Local device cache active'
-                  : driveConnected
-                    ? 'Synced with Google Drive'
-                    : isSignedIn
-                      ? 'Reconnect Google Drive to sync across devices'
-                      : 'Local browser processing · Background tabs supported'}
-              </span>
-              {driveConnected && isOnline && (
-                <>
-                  <span aria-hidden="true">&middot;</span>
-                  <button
-                    type="button"
-                    onClick={onSyncNow}
-                    disabled={syncing}
-                    className="inline-flex items-center gap-1 text-blue-600 dark:text-[#60a5fa] hover:text-blue-700 dark:hover:text-blue-300 hover:underline font-semibold"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
-                    {hasPendingMetadataSync ? 'Save to Drive' : 'Sync now'}
-                  </button>
-                </>
-              )}
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                {isOnline ? (
+                  <Cloud
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      driveConnected ? 'text-[#1D4ED8] dark:text-[#60A5FA]' : 'text-[#64748B] dark:text-[#94A3B8]'
+                    }`}
+                  />
+                ) : (
+                  <CloudOff className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA] shrink-0" />
+                )}
+                <span>
+                  {!isOnline
+                    ? 'Offline mode · Local device cache active'
+                    : driveConnected
+                      ? 'Synced with Google Drive'
+                      : isSignedIn
+                        ? 'Reconnect Google Drive to sync across devices'
+                        : 'Local browser processing · Background tabs supported'}
+                </span>
+                {driveConnected && isOnline && (
+                  <>
+                    <span aria-hidden="true">&middot;</span>
+                    <button
+                      type="button"
+                      onClick={onSyncNow}
+                      disabled={syncing}
+                      className="inline-flex items-center gap-1 text-[#1D4ED8] dark:text-[#60A5FA] hover:underline font-semibold"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
+                      {hasPendingMetadataSync ? 'Save to Drive' : 'Sync now'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
+
+          {/* Right Column: Framed 3D Local Vector Engine Showcase + Compact Rating */}
+          <div className="w-full lg:w-[285px] shrink-0 flex flex-col gap-2.5">
+            <div className="w-full h-[185px] lg:h-[215px] relative border border-[var(--line)] bg-[#FFFFFF] dark:bg-[#111827] overflow-hidden">
+              <EditorialWireframeCanvas variant="hero" />
+              <span className="pointer-events-none absolute top-2 right-2.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[#1D4ED8] dark:text-[#60A5FA]">
+                [Local · 0 Uploads]
+              </span>
+              <span className="pointer-events-none absolute bottom-2 left-2.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#64748B] dark:text-[#94A3B8]">
+                3D Local Vector Engine
+              </span>
+            </div>
+            <SiteRatingCompactBadge />
           </div>
         </section>
 
-        {/* 4 Vibrant Feature Suite Panes with Large Animated 3D Pixar-Style Cartoon Icons */}
+        {/* 4-Column Editorial Feature Cards Row (Variation 12: [01]..[04] with 3D Wireframes) */}
         <section aria-labelledby="docflow-tools-heading" className="space-y-3">
           <h2 id="docflow-tools-heading" className="sr-only">
             PDF Tools
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
             {PDF_TOOL_GROUPS.map((group) => (
               <div
                 key={group.section}
-                className={`card-3d rounded-[22px] bg-white dark:bg-[#111c34] border border-slate-200/90 dark:border-white/[0.08] shadow-xs dark:shadow-none ${group.hoverBorderClass} p-5 sm:p-6 flex flex-col gap-4`}
+                className="card-3d bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] hover:border-[#0F172A] dark:hover:border-[#EDF2F7]/65 p-4 flex flex-col justify-between gap-3"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2 pb-2 border-b border-[var(--line-subtle)]">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8] dark:text-[#60A5FA]">
+                      {group.indexTag}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="w-[46px] h-[46px]">
+                        <EditorialWireframeCanvas variant={group.wireframeVariant} />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onNavigateSection(group.section)}
+                        aria-label={`Open ${group.title}`}
+                        className="p-1 text-[#64748B] hover:text-[#1D4ED8] dark:text-[#94A3B8] dark:hover:text-[#60A5FA] transition-colors"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
                   <a
                     href={group.href}
                     onClick={(e) => {
                       e.preventDefault();
                       onNavigateSection(group.section);
                     }}
-                    className="flex items-center gap-4 group min-w-0"
+                    className="block group"
                   >
-                    <Cartoon3DIcon name={group.cartoonIcon} size="xl" animate />
-                    <div className="min-w-0">
-                      <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] transition-colors leading-snug">
-                        {group.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        {group.subtitle}
-                      </p>
-                    </div>
+                    <h3 className="font-display text-[17px] font-medium text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] transition-colors leading-[1.2]">
+                      {group.title}
+                    </h3>
+                    <p className="text-[12.5px] text-[#334155] dark:text-[#CBD5E1] mt-1 leading-[1.4]">
+                      {group.subtitle}
+                    </p>
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateSection(group.section)}
-                    aria-label={`Open ${group.title}`}
-                    className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-100 dark:text-[#64748b] dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors shrink-0"
-                  >
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {group.actions.map((action) => (
                     <button
                       key={action.label}
@@ -888,11 +897,8 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                           ? onOpenPdfToImage()
                           : onNavigateSection(group.section)
                       }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200/90 dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] ${group.actionHoverClass} transition-colors whitespace-nowrap`}
+                      className="font-mono text-[10px] px-2 py-0.5 border border-[var(--line)] bg-[#EDF2F7] text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap"
                     >
-                      {action.cartoonIcon && (
-                        <Cartoon3DIcon name={action.cartoonIcon} size="xs" animate={false} />
-                      )}
                       {action.label}
                     </button>
                   ))}
@@ -902,25 +908,84 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
           </div>
         </section>
 
+        {/* Complete On-Device Utility Index (Variation 12 Framed 4-Column Directory) */}
+        <nav
+          aria-label="Complete On-Device PDF Utility Index"
+          className="bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 mb-3.5 border-b border-[var(--line-subtle)]">
+            <h2 className="font-display text-[13.5px] sm:text-[14.5px] font-medium uppercase tracking-[0.06em] text-[#0F172A] dark:text-[#EDF2F7]">
+              Complete {FEATURE_PAGES.length} On-Device Utility Index
+            </h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#1D4ED8] dark:text-[#60A5FA]">
+                Zero Server Uploads &middot; Offline Ready
+              </span>
+              <a
+                href="/tools"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onNavigateSection('tools');
+                }}
+                className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#0F172A] dark:text-[#EDF2F7] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] underline underline-offset-2"
+              >
+                Open Full Suite &rarr;
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {EDITORIAL_INDEX_COLUMNS.map((col) => {
+              const items = FEATURE_PAGES.filter((f) => col.categories.includes(f.category));
+              if (items.length === 0) return null;
+              return (
+                <div key={col.heading} className="space-y-1.5">
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#64748B] dark:text-[#94A3B8] pb-1 border-b border-[var(--line-subtle)]">
+                    {col.heading}
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+                    {items.map((feat) => (
+                      <a
+                        key={feat.slug}
+                        href={feat.path}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                          if (!onNavigateFeature) return;
+                          e.preventDefault();
+                          onNavigateFeature(feat.slug);
+                        }}
+                        className="text-[12.5px] text-[#0F172A] dark:text-[#EDF2F7] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:underline underline-offset-2 transition-colors leading-[1.45]"
+                      >
+                        {feat.shortLabel}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </nav>
+
         {/* Side-by-Side Workspace Library Hub + FAQ Accordion Row (expands full width when opened) */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {/* Customizable MyPDFs Library Hub */}
           <div
             aria-labelledby="mypdfs-folder-heading"
-            className={`rounded-2xl bg-white dark:bg-[#111c34]/70 border border-slate-200/90 dark:border-white/[0.08] shadow-xs dark:shadow-none overflow-visible transition-all ${
+            className={`bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] overflow-visible transition-all ${
               myPdfsOpen ? 'lg:col-span-2' : ''
             }`}
           >
-            <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0">
+            <div className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMyPdfsOpen((v) => !v)}
                   aria-expanded={myPdfsOpen}
                   aria-label={myPdfsOpen ? `Collapse ${myPdfsName} folder` : `Open ${myPdfsName} folder`}
-                  className="w-10 h-10 rounded-[10px] bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-600/15 dark:text-[#60a5fa] dark:hover:bg-blue-600/25 flex items-center justify-center transition-colors shrink-0"
+                  className="w-9 h-9 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] text-[#0F172A] dark:text-[#EDF2F7] hover:border-[#1D4ED8] hover:text-[#1D4ED8] flex items-center justify-center transition-colors shrink-0"
                 >
-                  {myPdfsOpen ? <FolderOpen className="w-5 h-5" /> : <Folder className="w-5 h-5" />}
+                  {myPdfsOpen ? <FolderOpen className="w-4 h-4" /> : <Folder className="w-4 h-4" />}
                 </button>
 
                 <div className="min-w-0">
@@ -939,12 +1004,12 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         maxLength={40}
                         autoFocus
                         aria-label="Custom library folder name"
-                        className="px-2.5 py-1 rounded-lg text-sm font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-[#0b1120] border border-blue-500/60 focus:outline-none focus:ring-2 focus:ring-blue-500/30 w-44 sm:w-56"
+                        className="px-2.5 py-1 text-sm font-medium text-[#0F172A] dark:text-[#EDF2F7] bg-[#EDF2F7] dark:bg-[#0F172A] border border-[#1D4ED8] focus:outline-none w-44 sm:w-56"
                       />
                       <button
                         type="submit"
                         title="Save folder name"
-                        className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-500"
+                        className="p-1.5 bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A]"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -955,7 +1020,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                           setEditingMyPdfsName(false);
                         }}
                         title="Cancel rename"
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10"
+                        className="p-1.5 text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#EDF2F7]"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -966,7 +1031,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         type="button"
                         id="mypdfs-folder-heading"
                         onClick={() => setMyPdfsOpen((v) => !v)}
-                        className="font-display text-base font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-[#60a5fa] transition-colors truncate"
+                        className="font-display text-base font-medium text-[#0F172A] dark:text-[#EDF2F7] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors truncate"
                       >
                         {myPdfsName} Workspace
                       </button>
@@ -978,14 +1043,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         }}
                         title="Rename folder"
                         aria-label="Rename library folder"
-                        className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:text-[#64748b] dark:hover:text-[#60a5fa] dark:hover:bg-white/[0.06] transition-colors"
+                        className="p-1 text-[#64748B] hover:text-[#1D4ED8] dark:text-[#94A3B8] dark:hover:text-[#60A5FA] transition-colors"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-[#64748b] font-mono tabular-nums mt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#64748B] dark:text-[#94A3B8] font-mono tabular-nums mt-0.5">
                     <span>
                       {documents.length} {documents.length === 1 ? 'file' : 'files'}
                     </span>
@@ -1023,18 +1088,18 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       placeholder="Subfolder name..."
                       aria-label="New subfolder name"
                       autoFocus
-                      className="px-3 py-1.5 rounded-lg text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#0b1120] border border-slate-300 dark:border-white/15 focus:outline-none focus:border-blue-500 w-36 sm:w-44 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                      className="px-2.5 py-1.5 text-xs text-[#0F172A] dark:text-[#EDF2F7] bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] focus:outline-none focus:border-[#1D4ED8] w-36 sm:w-44 placeholder:text-[#64748B]"
                     />
                     <button
                       type="submit"
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500"
+                      className="px-3 py-1.5 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A]"
                     >
                       Add
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowNewFolder(false)}
-                      className="px-2 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                      className="px-2 py-1.5 text-xs font-medium text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#EDF2F7]"
                     >
                       Cancel
                     </button>
@@ -1046,9 +1111,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       setMyPdfsOpen(true);
                       setShowNewFolder(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-blue-400 hover:bg-white dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-blue-500/40 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F172A] bg-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:bg-[#0F172A] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap"
                   >
-                    <FolderPlus className="w-3.5 h-3.5 text-blue-600 dark:text-[#60a5fa]" />
+                    <FolderPlus className="w-3.5 h-3.5" />
                     New Subfolder
                   </button>
                 )}
@@ -1057,7 +1122,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   type="button"
                   onClick={() => setMyPdfsOpen((v) => !v)}
                   aria-expanded={myPdfsOpen}
-                  className="btn-3d-prominent inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-bold text-white bg-gradient-to-br from-blue-600 to-blue-700 border border-white/20 shadow-[0_4px_14px_rgba(37,99,235,0.3)] hover:from-blue-500 hover:to-blue-700 transition-all whitespace-nowrap"
+                  className="btn-3d-prominent inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#EDF2F7] bg-[#0F172A] border border-[#0F172A] hover:bg-[#1D4ED8] hover:border-[#1D4ED8] dark:text-[#0F172A] dark:bg-[#EDF2F7] dark:border-[#EDF2F7] dark:hover:bg-[#60A5FA] dark:hover:border-[#60A5FA] dark:hover:text-white transition-all whitespace-nowrap"
                 >
                   <span>{myPdfsOpen ? 'Hide Files' : 'Open Folder'}</span>
                   <ChevronDown
@@ -1068,7 +1133,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             </div>
 
             {myPdfsOpen && (
-              <div className="border-t border-slate-200/80 dark:border-white/[0.08] px-5 py-5 bg-slate-50/75 dark:bg-[#0b1120]/55 space-y-5 rounded-b-2xl">
+              <div className="border-t border-[var(--line)] px-4 sm:px-5 py-4 bg-[#EDF2F7]/70 dark:bg-[#0F172A]/60 space-y-4">
                 {/* Filter Tabs & View Mode Switcher */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1077,10 +1142,10 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => setFilterMode('all')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`px-3 py-1 text-xs font-mono transition-colors whitespace-nowrap border ${
                             filterMode === 'all'
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 dark:bg-white/[0.04] dark:text-slate-300 dark:border-white/[0.08] dark:hover:bg-white/[0.08]'
+                              ? 'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]'
+                              : 'bg-[#FFFFFF] text-[#0F172A] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7]'
                           }`}
                         >
                           All ({documents.length})
@@ -1088,25 +1153,25 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => setFilterMode('starred')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-mono transition-colors whitespace-nowrap border ${
                             filterMode === 'starred'
-                              ? 'bg-amber-500 text-slate-950'
-                              : 'bg-white text-slate-700 border border-slate-200 hover:border-amber-300 dark:bg-white/[0.04] dark:text-slate-300 dark:border-white/[0.08] dark:hover:border-amber-400/40'
+                              ? 'bg-[#1D4ED8] text-white border-[#1D4ED8] dark:bg-[#60A5FA] dark:border-[#60A5FA]'
+                              : 'bg-[#FFFFFF] text-[#0F172A] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7]'
                           }`}
                         >
-                          <Star className={`w-3.5 h-3.5 ${filterMode === 'starred' ? 'fill-slate-950' : 'text-amber-500 dark:text-amber-400'}`} />
+                          <Star className={`w-3 h-3 ${filterMode === 'starred' ? 'fill-white' : 'text-[#1D4ED8] dark:text-[#60A5FA]'}`} />
                           Starred ({starredCount})
                         </button>
                         <button
                           type="button"
                           onClick={() => setFilterMode('offline')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-mono transition-colors whitespace-nowrap border ${
                             filterMode === 'offline'
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-white text-slate-700 border border-slate-200 hover:border-emerald-300 dark:bg-white/[0.04] dark:text-slate-300 dark:border-white/[0.08] dark:hover:border-emerald-400/40'
+                              ? 'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]'
+                              : 'bg-[#FFFFFF] text-[#0F172A] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7]'
                           }`}
                         >
-                          <HardDrive className={`w-3.5 h-3.5 ${filterMode === 'offline' ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                          <HardDrive className="w-3 h-3" />
                           Offline ({offlineCount})
                         </button>
                         {folders.map((folder) => (
@@ -1114,13 +1179,13 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => setFilterMode(folder.id)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-mono transition-colors whitespace-nowrap border ${
                                 filterMode === folder.id
-                                  ? 'bg-blue-600 text-white'
-                                  : 'bg-white text-slate-700 border border-slate-200 hover:border-blue-300 dark:bg-white/[0.04] dark:text-slate-300 dark:border-white/[0.08] dark:hover:border-blue-400/40'
+                                  ? 'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A]'
+                                  : 'bg-[#FFFFFF] text-[#0F172A] border-[var(--line)] hover:border-[#1D4ED8] dark:bg-[#111827] dark:text-[#EDF2F7]'
                               }`}
                             >
-                              <Folder className={`w-3.5 h-3.5 ${filterMode === folder.id ? 'text-white' : 'text-blue-600 dark:text-blue-400'}`} />
+                              <Folder className="w-3 h-3" />
                               {folder.name}
                             </button>
                             {filterMode === folder.id && (
@@ -1132,7 +1197,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 }}
                                 title="Delete subfolder"
                                 aria-label={`Delete subfolder ${folder.name}`}
-                                className="ml-1 p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-500/15"
+                                className="ml-1 p-1 text-[#64748B] hover:text-[#1D4ED8] dark:text-[#94A3B8] dark:hover:text-[#60A5FA]"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1147,7 +1212,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   <div
                     role="group"
                     aria-label="Folder view layout"
-                    className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08]"
+                    className="inline-flex items-center gap-0.5 p-0.5 bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)]"
                   >
                     {FOLDER_VIEW_OPTIONS.map((opt) => {
                       const active = viewMode === opt.id;
@@ -1158,14 +1223,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                           onClick={() => handleSelectViewMode(opt.id)}
                           title={opt.title}
                           aria-pressed={active}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono transition-colors whitespace-nowrap ${
                             active
-                              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200 dark:bg-[#182849] dark:text-white dark:border-white/15'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06]'
+                              ? 'bg-[#0F172A] text-[#EDF2F7] dark:bg-[#EDF2F7] dark:text-[#0F172A]'
+                              : 'text-[#334155] hover:text-[#0F172A] dark:text-[#CBD5E1] dark:hover:text-[#EDF2F7]'
                           }`}
                         >
-                          {opt.id === 'list' && <List className="w-3.5 h-3.5" />}
-                          {opt.id === 'grid' && <LayoutGrid className="w-3.5 h-3.5" />}
+                          {opt.id === 'list' && <List className="w-3 h-3" />}
+                          {opt.id === 'grid' && <LayoutGrid className="w-3 h-3" />}
                           <span className="hidden sm:inline">{opt.label}</span>
                           <span className="sm:hidden">{opt.shortLabel}</span>
                         </button>
@@ -1177,8 +1242,8 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 {/* Folder Contents */}
                 {filteredDocs.length === 0 ? (
                   <div className="py-8 text-center space-y-3">
-                    <FolderOpen className="w-8 h-8 text-slate-400 dark:text-slate-600 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    <FolderOpen className="w-7 h-7 text-[#64748B] dark:text-[#94A3B8] mx-auto" />
+                    <p className="text-sm font-medium text-[#334155] dark:text-[#CBD5E1]">
                       {searchQuery
                         ? 'No matching PDFs found'
                         : `${myPdfsName} is empty`}
@@ -1187,7 +1252,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={() => onSearchChange('')}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500"
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A]"
                       >
                         Clear search
                       </button>
@@ -1195,7 +1260,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500"
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A]"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         Upload PDF to {myPdfsName}
@@ -1204,13 +1269,13 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   </div>
                 ) : viewMode === 'list' ? (
                   /* List View */
-                  <div className="rounded-xl bg-white dark:bg-[#111c34] border border-slate-200 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/[0.06] overflow-visible">
+                  <div className="bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] divide-y divide-[var(--line-subtle)] overflow-visible">
                     {filteredDocs.map((docItem) => {
                       const folderName = folders.find((f) => f.id === docItem.folderId)?.name;
                       return (
                         <div
                           key={docItem.id}
-                          className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors first:rounded-t-xl last:rounded-b-xl"
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[#EDF2F7]/70 dark:hover:bg-[#0F172A]/60 transition-colors"
                         >
                           <button
                             type="button"
@@ -1218,7 +1283,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                             onClick={() => onOpenDocument(docItem)}
                             className="flex items-center gap-3 min-w-0 flex-1 text-left group"
                           >
-                            <div className="w-9 h-11 rounded-lg bg-slate-100 dark:bg-[#0b1120] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                            <div className="w-9 h-11 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] flex items-center justify-center shrink-0 overflow-hidden">
                               {docItem.thumbnailDataUrl ? (
                                 <img
                                   src={docItem.thumbnailDataUrl}
@@ -1226,14 +1291,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                   className="w-full h-full object-contain p-0.5"
                                 />
                               ) : (
-                                <FileText className="w-4 h-4 text-rose-500 dark:text-rose-400" />
+                                <FileText className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA]" />
                               )}
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] truncate">
+                              <div className="font-display text-sm font-medium text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] truncate">
                                 {docItem.title}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-[#64748B] dark:text-[#94A3B8] tabular-nums mt-0.5">
                                 <span>
                                   {docItem.pageCount} {docItem.pageCount === 1 ? 'pg' : 'pgs'}
                                 </span>
@@ -1244,7 +1309,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 {docItem.driveFileId && docItem.syncState === 'synced' && (
                                   <>
                                     <span aria-hidden="true">&middot;</span>
-                                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                    <span className="text-[#1D4ED8] dark:text-[#60A5FA] font-semibold">
                                       {docItem.lastPlatform === 'android' ? 'Drive (Android)' : 'Drive'}
                                     </span>
                                   </>
@@ -1252,7 +1317,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 {folderName && (
                                   <>
                                     <span aria-hidden="true">&middot;</span>
-                                    <span className="text-blue-600 dark:text-blue-400 font-medium">{folderName}</span>
+                                    <span className="text-[#0F172A] dark:text-[#EDF2F7] font-medium">{folderName}</span>
                                   </>
                                 )}
                               </div>
@@ -1265,14 +1330,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               onClick={() => onToggleStar(docItem)}
                               title={docItem.starred ? 'Unstar' : 'Star favorite'}
                               aria-label={docItem.starred ? `Remove star from ${docItem.title}` : `Star ${docItem.title}`}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:text-amber-400 dark:hover:bg-amber-500/15 transition-colors"
+                              className="p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
-                              <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                              <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]' : ''}`} />
                             </button>
                             <button
                               type="button"
                               onClick={() => onOpenDocument(docItem)}
-                              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white hover:bg-blue-500 transition-colors whitespace-nowrap"
+                              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:hover:bg-[#60A5FA] dark:hover:text-white transition-colors whitespace-nowrap"
                             >
                               <FileText className="w-3 h-3" />
                               View / Edit
@@ -1281,7 +1346,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               type="button"
                               onClick={() => onOpenInTool(docItem, 'organizer')}
                               title="Organise & Compress"
-                              className="hidden md:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-500/15 transition-colors"
+                              className="hidden md:inline-flex p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
                               <Wrench className="w-3.5 h-3.5" />
                             </button>
@@ -1289,7 +1354,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               type="button"
                               onClick={() => onOpenInTool(docItem, 'ai-studio')}
                               title="Offline OCR & Converter"
-                              className="hidden md:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:text-amber-400 dark:hover:bg-amber-500/15 transition-colors"
+                              className="hidden md:inline-flex p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
                               <Sparkles className="w-3.5 h-3.5" />
                             </button>
@@ -1297,7 +1362,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               type="button"
                               onClick={() => onDownloadDocument(docItem)}
                               title="Download PDF"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:text-blue-400 dark:hover:bg-blue-500/15 transition-colors"
+                              className="p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
                               <Download className="w-3.5 h-3.5" />
                             </button>
@@ -1315,7 +1380,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       return (
                         <div
                           key={docItem.id}
-                          className="card-3d rounded-xl bg-white dark:bg-[#111c34] border border-slate-200 dark:border-white/[0.08] hover:border-blue-400 dark:hover:border-blue-400/40 p-2.5 flex flex-col items-center text-center relative overflow-visible transition-all"
+                          className="card-3d bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] hover:border-[#0F172A] dark:hover:border-[#EDF2F7]/60 p-2.5 flex flex-col items-center text-center relative overflow-visible transition-all"
                         >
                           <div className="absolute top-1.5 left-1.5">
                             <button
@@ -1323,9 +1388,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               onClick={() => onToggleStar(docItem)}
                               title={docItem.starred ? 'Unstar' : 'Star favorite'}
                               aria-label={docItem.starred ? `Remove star from ${docItem.title}` : `Star ${docItem.title}`}
-                              className="p-1 rounded-md text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
+                              className="p-1 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
-                              <Star className={`w-3 h-3 ${docItem.starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                              <Star className={`w-3 h-3 ${docItem.starred ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]' : ''}`} />
                             </button>
                           </div>
                           <div className="absolute top-1.5 right-1.5">
@@ -1338,7 +1403,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                             onClick={() => onOpenDocument(docItem)}
                             className="w-full pt-4 pb-1 flex flex-col items-center gap-2 group"
                           >
-                            <div className="w-11 h-14 rounded-lg bg-slate-100 dark:bg-[#0b1120] border border-slate-200 dark:border-white/10 flex items-center justify-center overflow-hidden">
+                            <div className="w-11 h-14 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] flex items-center justify-center overflow-hidden">
                               {docItem.thumbnailDataUrl ? (
                                 <img
                                   src={docItem.thumbnailDataUrl}
@@ -1346,14 +1411,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                   className="w-full h-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-105"
                                 />
                               ) : (
-                                <FileText className="w-5 h-5 text-rose-500 dark:text-rose-400" />
+                                <FileText className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" />
                               )}
                             </div>
-                            <span className="font-display text-xs font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] line-clamp-2 w-full leading-snug">
+                            <span className="font-display text-xs font-medium text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] line-clamp-2 w-full leading-snug">
                               {docItem.title}
                             </span>
                           </button>
-                          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate max-w-full">
+                          <div className="font-mono text-[10px] text-[#64748B] dark:text-[#94A3B8] tabular-nums truncate max-w-full">
                             {docItem.pageCount}p &middot; {formatBytes(docItem.fileSize)}
                             {folderName ? ` · ${folderName}` : ''}
                           </div>
@@ -1369,7 +1434,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       return (
                         <div
                           key={docItem.id}
-                          className="card-3d rounded-xl bg-white dark:bg-[#111c34] border border-slate-200 dark:border-white/[0.08] hover:border-blue-400 dark:hover:border-blue-400/40 p-3 flex flex-col items-center text-center relative overflow-visible transition-all"
+                          className="card-3d bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] hover:border-[#0F172A] dark:hover:border-[#EDF2F7]/60 p-3 flex flex-col items-center text-center relative overflow-visible transition-all"
                         >
                           <div className="absolute top-2 left-2">
                             <button
@@ -1377,9 +1442,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               onClick={() => onToggleStar(docItem)}
                               title={docItem.starred ? 'Unstar' : 'Star favorite'}
                               aria-label={docItem.starred ? `Remove star from ${docItem.title}` : `Star ${docItem.title}`}
-                              className="p-1 rounded-lg bg-slate-100/90 dark:bg-[#0b1120]/80 text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
+                              className="p-1 bg-[#EDF2F7]/90 dark:bg-[#0F172A]/80 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
-                              <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                              <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]' : ''}`} />
                             </button>
                           </div>
                           <div className="absolute top-2 right-2">
@@ -1392,7 +1457,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                             onClick={() => onOpenDocument(docItem)}
                             className="w-full pt-5 pb-1.5 flex flex-col items-center gap-2.5 group"
                           >
-                            <div className="w-20 h-24 rounded-xl bg-slate-100 dark:bg-[#0b1120] border border-slate-200 dark:border-white/10 flex items-center justify-center overflow-hidden">
+                            <div className="w-20 h-24 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] flex items-center justify-center overflow-hidden">
                               {docItem.thumbnailDataUrl ? (
                                 <img
                                   src={docItem.thumbnailDataUrl}
@@ -1400,15 +1465,15 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                   className="w-full h-full object-contain p-1 transition-transform duration-200 group-hover:scale-[1.03]"
                                 />
                               ) : (
-                                <FileText className="w-7 h-7 text-rose-500 dark:text-rose-400" />
+                                <FileText className="w-7 h-7 text-[#1D4ED8] dark:text-[#60A5FA]" />
                               )}
                             </div>
-                            <span className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] line-clamp-2 w-full leading-snug">
+                            <span className="font-display text-xs sm:text-sm font-medium text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] line-clamp-2 w-full leading-snug">
                               {docItem.title}
                             </span>
                           </button>
 
-                          <div className="flex flex-wrap items-center justify-center gap-1 font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                          <div className="flex flex-wrap items-center justify-center gap-1 font-mono text-[10px] text-[#64748B] dark:text-[#94A3B8] tabular-nums mt-0.5">
                             <span>
                               {docItem.pageCount} {docItem.pageCount === 1 ? 'pg' : 'pgs'}
                             </span>
@@ -1417,7 +1482,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                             {folderName && (
                               <>
                                 <span aria-hidden="true">&middot;</span>
-                                <span className="text-blue-600 dark:text-blue-400 font-medium truncate max-w-[90px]">
+                                <span className="text-[#1D4ED8] dark:text-[#60A5FA] font-medium truncate max-w-[90px]">
                                   {folderName}
                                 </span>
                               </>
@@ -1432,8 +1497,8 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   <div
                     className={
                       viewMode === 'large'
-                        ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'
-                        : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4'
+                        ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+                        : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5'
                     }
                   >
                     {filteredDocs.map((docItem) => {
@@ -1442,12 +1507,12 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       return (
                         <div
                           key={docItem.id}
-                          className="card-3d rounded-xl bg-white dark:bg-[#111c34] border border-slate-200 dark:border-white/[0.08] overflow-visible flex flex-col hover:border-blue-400 dark:hover:border-blue-400/40 transition-all relative"
+                          className="card-3d bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] overflow-visible flex flex-col hover:border-[#0F172A] dark:hover:border-[#EDF2F7]/60 transition-all relative"
                         >
                           <div
                             className={`${
                               isLarge ? 'h-64' : 'h-40'
-                            } bg-slate-100/80 dark:bg-[#0b1120]/80 border-b border-slate-100 dark:border-white/[0.06] relative overflow-hidden rounded-t-xl`}
+                            } bg-[#EDF2F7]/80 dark:bg-[#0F172A]/80 border-b border-[var(--line-subtle)] relative overflow-hidden`}
                           >
                             <button
                               type="button"
@@ -1468,10 +1533,10 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 <div
                                   className={`${
                                     isLarge ? 'w-16 h-16' : 'w-12 h-12'
-                                  } rounded-xl bg-rose-50 border border-rose-200 dark:bg-rose-500/15 dark:border-rose-500/30 flex items-center justify-center`}
+                                  } bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] flex items-center justify-center`}
                                 >
                                   <FileText
-                                    className={`${isLarge ? 'w-8 h-8' : 'w-6 h-6'} text-rose-500 dark:text-rose-400`}
+                                    className={`${isLarge ? 'w-8 h-8' : 'w-6 h-6'} text-[#1D4ED8] dark:text-[#60A5FA]`}
                                   />
                                 </div>
                               )}
@@ -1481,9 +1546,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                               onClick={() => onToggleStar(docItem)}
                               title={docItem.starred ? 'Unstar' : 'Star favorite'}
                               aria-label={docItem.starred ? `Remove star from ${docItem.title}` : `Star ${docItem.title}`}
-                              className="absolute top-2 right-2 p-1.5 rounded-lg bg-white/90 border border-slate-200 dark:bg-[#111c34]/90 dark:border-white/10 text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
+                              className="absolute top-2 right-2 p-1.5 bg-[#FFFFFF]/95 border border-[var(--line)] dark:bg-[#111827]/95 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                             >
-                              <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                              <Star className={`w-3.5 h-3.5 ${docItem.starred ? 'fill-[#1D4ED8] text-[#1D4ED8] dark:fill-[#60A5FA] dark:text-[#60A5FA]' : ''}`} />
                             </button>
                           </div>
 
@@ -1499,11 +1564,11 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 onClick={() => onOpenDocument(docItem)}
                                 className={`text-left font-display ${
                                   isLarge ? 'text-base' : 'text-sm'
-                                } font-bold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-[#60a5fa] line-clamp-1 block w-full`}
+                                } font-medium text-[#0F172A] dark:text-[#EDF2F7] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] line-clamp-1 block w-full`}
                               >
                                 {docItem.title}
                               </button>
-                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-[#64748B] dark:text-[#94A3B8] tabular-nums">
                                 <span>
                                   {docItem.pageCount} {docItem.pageCount === 1 ? 'pg' : 'pgs'}
                                 </span>
@@ -1514,7 +1579,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 {docItem.driveFileId && docItem.syncState === 'synced' && (
                                   <>
                                     <span aria-hidden="true">&middot;</span>
-                                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                    <span className="text-[#1D4ED8] dark:text-[#60A5FA] font-semibold">
                                       {docItem.lastPlatform === 'android' ? 'Drive (Android)' : 'Drive'}
                                     </span>
                                   </>
@@ -1522,29 +1587,29 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                 {docItem.syncState === 'syncing' && (
                                   <>
                                     <span aria-hidden="true">&middot;</span>
-                                    <span className="text-blue-600 dark:text-blue-400 font-semibold">Uploading...</span>
+                                    <span className="font-semibold">Uploading...</span>
                                   </>
                                 )}
                                 {docItem.syncState === 'pending' && (
                                   <>
                                     <span aria-hidden="true">&middot;</span>
-                                    <span className="text-amber-600 dark:text-amber-400 font-semibold">Pending</span>
+                                    <span className="font-semibold">Pending</span>
                                   </>
                                 )}
                                 {folderName && (
                                   <>
                                     <span aria-hidden="true">&middot;</span>
-                                    <span className="text-blue-600 dark:text-blue-400 font-medium">{folderName}</span>
+                                    <span className="text-[#0F172A] dark:text-[#EDF2F7] font-medium">{folderName}</span>
                                   </>
                                 )}
                               </div>
                             </div>
 
-                            <div className="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between gap-2">
+                            <div className="pt-2 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2">
                               <button
                                 type="button"
                                 onClick={() => onOpenDocument(docItem)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:hover:bg-[#60A5FA] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
                               >
                                 <FileText className="w-3 h-3" />
                                 View / Edit
@@ -1557,7 +1622,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     title="Open in Google Drive"
-                                    className="btn-3d p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:text-emerald-400 dark:hover:bg-emerald-500/15 transition-colors"
+                                    className="btn-3d p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </a>
@@ -1566,7 +1631,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                   type="button"
                                   onClick={() => onOpenInTool(docItem, 'organizer')}
                                   title="Organise & Compress"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-500/15 transition-colors"
+                                  className="p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                                 >
                                   <Wrench className="w-3.5 h-3.5" />
                                 </button>
@@ -1574,7 +1639,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                   type="button"
                                   onClick={() => onOpenInTool(docItem, 'ai-studio')}
                                   title="Offline OCR & Converter"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:text-amber-400 dark:hover:bg-amber-500/15 transition-colors"
+                                  className="p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                                 >
                                   <Sparkles className="w-3.5 h-3.5" />
                                 </button>
@@ -1582,7 +1647,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                                   type="button"
                                   onClick={() => onDownloadDocument(docItem)}
                                   title="Download PDF"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:text-blue-400 dark:hover:bg-blue-500/15 transition-colors"
+                                  className="p-1.5 text-[#64748B] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors"
                                 >
                                   <Download className="w-3.5 h-3.5" />
                                 </button>
@@ -1602,31 +1667,31 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
           {/* Collapsible FAQs Drawer */}
           <div
             aria-labelledby="docflow-faq-heading"
-            className={`rounded-2xl bg-white dark:bg-[#111c34]/70 border border-slate-200/90 dark:border-white/[0.08] shadow-xs dark:shadow-none overflow-hidden transition-all ${
+            className={`bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] overflow-hidden transition-all ${
               faqsOpen ? 'lg:col-span-2' : ''
             }`}
           >
-            <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0">
+            <div className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setFaqsOpen((v) => !v)}
                   aria-expanded={faqsOpen}
                   aria-label="Toggle Frequently Asked Questions"
-                  className="w-10 h-10 rounded-[10px] bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-[#818cf8] dark:hover:bg-indigo-500/25 flex items-center justify-center transition-colors shrink-0"
+                  className="w-9 h-9 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] text-[#1D4ED8] dark:text-[#60A5FA] hover:border-[#1D4ED8] flex items-center justify-center transition-colors shrink-0"
                 >
-                  <HelpCircle className="w-5 h-5" />
+                  <HelpCircle className="w-4 h-4" />
                 </button>
                 <div className="min-w-0">
                   <button
                     type="button"
                     id="docflow-faq-heading"
                     onClick={() => setFaqsOpen((v) => !v)}
-                    className="font-display text-base font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-[#818cf8] transition-colors text-left"
+                    className="font-display text-base font-medium text-[#0F172A] dark:text-[#EDF2F7] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] transition-colors text-left"
                   >
                     Frequently Asked Questions
                   </button>
-                  <div className="font-mono text-[11px] text-slate-500 dark:text-[#64748b] tabular-nums mt-0.5">
+                  <div className="font-mono text-[10.5px] text-[#64748B] dark:text-[#94A3B8] tabular-nums mt-0.5">
                     {DOCFLOW_FAQS.length} questions documented &amp; updated
                   </div>
                 </div>
@@ -1636,7 +1701,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 type="button"
                 onClick={() => setFaqsOpen((v) => !v)}
                 aria-expanded={faqsOpen}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:border-indigo-400 hover:bg-white dark:text-slate-200 dark:bg-white/[0.04] dark:border-white/[0.08] dark:hover:border-indigo-400/40 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#0F172A] bg-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:bg-[#0F172A] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0"
               >
                 <span>{faqsOpen ? 'Hide FAQ' : 'Explore FAQ'}</span>
                 <ChevronDown
@@ -1646,7 +1711,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             </div>
 
             {faqsOpen && (
-              <div className="border-t border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/[0.06] px-5 bg-slate-50/70 dark:bg-[#0b1120]/45">
+              <div className="border-t border-[var(--line)] divide-y divide-[var(--line-subtle)] px-4 sm:px-5 bg-[#EDF2F7]/60 dark:bg-[#0F172A]/50">
                 {DOCFLOW_FAQS.map((item, idx) => {
                   const isItemOpen = openFaqIndex === idx;
                   return (
@@ -1656,19 +1721,19 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         data-no-3d
                         onClick={() => setOpenFaqIndex(isItemOpen ? null : idx)}
                         aria-expanded={isItemOpen}
-                        className="w-full py-3.5 flex items-center justify-between gap-4 text-left"
+                        className="w-full py-3 flex items-center justify-between gap-4 text-left"
                       >
-                        <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        <span className="font-display text-sm font-medium text-[#0F172A] dark:text-[#EDF2F7]">
                           {item.question}
                         </span>
                         <ChevronDown
-                          className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ${
+                          className={`w-4 h-4 text-[#64748B] transition-transform duration-200 shrink-0 ${
                             isItemOpen ? 'rotate-180' : ''
                           }`}
                         />
                       </button>
                       {isItemOpen && (
-                        <p className="pb-4 text-sm text-slate-600 dark:text-[#94a3b8] leading-relaxed max-w-3xl">
+                        <p className="pb-3.5 text-sm text-[#334155] dark:text-[#CBD5E1] leading-relaxed max-w-3xl">
                           {item.answer}
                         </p>
                       )}
@@ -1686,68 +1751,11 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
         {/* Policy-compliant Google AdSense Unit */}
         <GoogleAdSlot placement="library" isOnline={isOnline} isOwner={isOwner} />
 
-        {/* Crawlable All-Features Directory (direct SEO links to every /tools/* feature page) */}
-        <nav
-          aria-label="All Free PDF Tools & Features"
-          className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0f172a] p-5 sm:p-6 space-y-4"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                Explore All {FEATURE_PAGES.length} Free On-Device PDF Tools
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Every tool runs 100% locally in your browser with its own direct link and zero server uploads.
-              </p>
-            </div>
-            <a
-              href="/tools"
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                e.preventDefault();
-                onNavigateSection('tools');
-              }}
-              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-            >
-              Open Full Tools Suite →
-            </a>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-            {DIRECTORY_CATEGORIES.map((category) => {
-              const items = FEATURE_PAGES.filter((f) => f.category === category);
-              if (items.length === 0) return null;
-              return (
-                <div key={category} className="space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    {category}
-                  </div>
-                  <ul className="space-y-1">
-                    {items.map((feat) => (
-                      <li key={feat.slug}>
-                        <a
-                          href={feat.path}
-                          onClick={(e) => {
-                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                            if (!onNavigateFeature) return;
-                            e.preventDefault();
-                            onNavigateFeature(feat.slug);
-                          }}
-                          className="text-xs text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400 hover:underline transition-colors"
-                        >
-                          {feat.shortLabel}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-        </nav>
-
-        {/* Software Company Style Footer Bar */}
-        <footer className="mt-auto pt-5 border-t border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-[#64748b]">
-          <span>123PDFWORLD &copy; 2026 &middot; All processing stays local in your browser</span>
+        {/* Variation 12 Editorial Broadsheet Footer */}
+        <footer className="mt-auto pt-4 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
+          <span>
+            123PDFWORLD &copy; 2026 &middot; Local Client-Side PDF Architecture &middot; No Tracking
+          </span>
           <div className="flex flex-wrap items-center gap-5">
             <a
               href="/downloads"
@@ -1755,19 +1763,20 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 e.preventDefault();
                 onNavigateSection('downloads');
               }}
-              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 text-[#0F172A] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:text-[#60A5FA] transition-colors"
             >
-              <Laptop className="w-3.5 h-3.5 text-blue-600 dark:text-[#60a5fa]" />
-              Downloads
+              <Laptop className="w-3.5 h-3.5" />
+              Offline App
             </a>
             {onOpenDonate && (
               <button
                 type="button"
+                data-no-3d
                 onClick={onOpenDonate}
-                className="inline-flex items-center gap-1.5 text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 text-[#1D4ED8] hover:underline dark:text-[#60A5FA] transition-colors"
               >
                 <Heart className="w-3.5 h-3.5" />
-                Support / Donate
+                Donate &amp; Support
               </button>
             )}
             <a
@@ -1776,7 +1785,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 e.preventDefault();
                 onNavigateLegal('support');
               }}
-              className="text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
+              className="text-[#0F172A] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:text-[#60A5FA] transition-colors"
             >
               Support
             </a>
@@ -1786,9 +1795,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 e.preventDefault();
                 onNavigateLegal('about');
               }}
-              className="text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
+              className="text-[#0F172A] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:text-[#60A5FA] transition-colors"
             >
-              About &amp; Team
+              About
             </a>
             <a
               href="/privacy"
@@ -1796,9 +1805,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 e.preventDefault();
                 onNavigateLegal('privacy-policy');
               }}
-              className="text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
+              className="text-[#0F172A] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:text-[#60A5FA] transition-colors"
             >
-              Privacy Policy
+              Privacy Notice
             </a>
             <a
               href="/terms"
@@ -1806,9 +1815,9 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 e.preventDefault();
                 onNavigateLegal('terms-and-conditions');
               }}
-              className="text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white font-semibold transition-colors"
+              className="text-[#0F172A] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:hover:text-[#60A5FA] transition-colors"
             >
-              Terms &amp; Conditions
+              Terms
             </a>
           </div>
         </footer>
@@ -1816,23 +1825,23 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
 
       {/* Public URL Import Modal */}
       {showUrlModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#111c34] rounded-2xl border border-slate-200 dark:border-white/12 shadow-2xl w-full max-w-md overflow-hidden text-slate-900 dark:text-slate-100">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/55 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#FFFFFF] dark:bg-[#111827] border border-[#0F172A]/35 dark:border-[#EDF2F7]/25 shadow-2xl w-full max-w-md overflow-hidden text-[#0F172A] dark:text-[#EDF2F7]">
+            <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between">
+              <h3 className="font-display text-base font-medium">
                 Import PDF from Public URL
               </h3>
               <button
                 type="button"
                 onClick={() => setShowUrlModal(false)}
-                className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                className="font-mono text-[11px] uppercase tracking-wider text-[#64748B] hover:text-[#1D4ED8] dark:text-[#94A3B8] dark:hover:text-[#60A5FA]"
               >
                 Close
               </button>
             </div>
             <form onSubmit={handleUrlSubmit} className="p-5 space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-1.5">
                   Google Drive, Dropbox, or Direct PDF URL
                 </label>
                 <input
@@ -1841,14 +1850,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                   placeholder="https://drive.google.com/file/d/.../view"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-white/12 focus:outline-none focus:border-blue-500 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                  className="w-full px-3.5 py-2.5 text-sm text-[#0F172A] dark:text-[#EDF2F7] bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] focus:outline-none focus:border-[#1D4ED8] placeholder:text-[#64748B]"
                 />
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1.5">
                   Ensure Google Drive or Dropbox sharing is set to &ldquo;Anyone with the link&rdquo;.
                 </p>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-1.5">
                   Document Title (optional)
                 </label>
                 <input
@@ -1856,11 +1865,11 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   value={urlTitle}
                   onChange={(e) => setUrlTitle(e.target.value)}
                   placeholder="e.g., Q4 Financial Report"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-white/12 focus:outline-none focus:border-blue-500 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                  className="w-full px-3.5 py-2.5 text-sm text-[#0F172A] dark:text-[#EDF2F7] bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] focus:outline-none focus:border-[#1D4ED8] placeholder:text-[#64748B]"
                 />
               </div>
               {urlError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300">
+                <div className="p-3 bg-[#1D4ED8]/10 border border-[#1D4ED8]/40 text-xs text-[#1D4ED8] dark:text-[#60A5FA]">
                   {urlError}
                 </div>
               )}
@@ -1868,14 +1877,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowUrlModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/12 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                  className="px-4 py-2 text-xs font-medium text-[#0F172A] dark:text-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={importingUrl}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50"
+                  className="px-4 py-2 text-xs font-medium text-[#EDF2F7] bg-[#0F172A] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:hover:bg-[#60A5FA] dark:hover:text-white disabled:opacity-50"
                 >
                   {importingUrl ? 'Importing...' : 'Import PDF'}
                 </button>
@@ -1888,22 +1897,22 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       {/* Move to Folder Modal */}
       {moveModalDoc && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0F172A]/55 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Move document to folder"
           onClick={() => setMoveModalDoc(null)}
         >
           <div
-            className="bg-white dark:bg-[#111c34] rounded-2xl border border-slate-200 dark:border-white/12 shadow-2xl w-full max-w-md overflow-hidden text-slate-900 dark:text-slate-100"
+            className="bg-[#FFFFFF] dark:bg-[#111827] border border-[#0F172A]/35 dark:border-[#EDF2F7]/25 shadow-2xl w-full max-w-md overflow-hidden text-[#0F172A] dark:text-[#EDF2F7]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-3">
+            <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="font-display text-base font-medium">
                   Move to Folder
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
                   {moveModalDoc.title}
                 </p>
               </div>
@@ -1911,7 +1920,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 type="button"
                 onClick={() => setMoveModalDoc(null)}
                 aria-label="Close move modal"
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10"
+                className="p-1.5 text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#EDF2F7]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1925,17 +1934,17 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                     onMoveToFolder(moveModalDoc, '');
                     setMoveModalDoc(null);
                   }}
-                  className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left text-sm font-semibold transition-colors ${
+                  className={`w-full px-3.5 py-2.5 border flex items-center justify-between gap-2 text-left text-sm font-medium transition-colors ${
                     !moveModalDoc.folderId
-                      ? 'bg-blue-50 border-blue-300 text-blue-700 dark:bg-blue-500/15 dark:border-blue-400/40 dark:text-blue-300'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-white dark:bg-white/[0.03] dark:border-white/[0.08] dark:text-slate-200 dark:hover:border-blue-400/40 dark:hover:bg-white/[0.07]'
+                      ? 'bg-[#0F172A] border-[#0F172A] text-[#EDF2F7] dark:bg-[#EDF2F7] dark:border-[#EDF2F7] dark:text-[#0F172A]'
+                      : 'bg-[#EDF2F7] border-[var(--line)] text-[#0F172A] hover:border-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-2.5 truncate">
-                    <FolderOpen className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <FolderOpen className="w-4 h-4 shrink-0" />
                     <span className="truncate">{myPdfsName} (Main Folder)</span>
                   </span>
-                  {!moveModalDoc.folderId && <Check className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />}
+                  {!moveModalDoc.folderId && <Check className="w-4 h-4 shrink-0" />}
                 </button>
 
                 {folders.map((folder) => {
@@ -1948,17 +1957,17 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                         onMoveToFolder(moveModalDoc, folder.id);
                         setMoveModalDoc(null);
                       }}
-                      className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left text-sm font-semibold transition-colors ${
+                      className={`w-full px-3.5 py-2.5 border flex items-center justify-between gap-2 text-left text-sm font-medium transition-colors ${
                         isCurrent
-                          ? 'bg-blue-50 border-blue-300 text-blue-700 dark:bg-blue-500/15 dark:border-blue-400/40 dark:text-blue-300'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-white dark:bg-white/[0.03] dark:border-white/[0.08] dark:text-slate-200 dark:hover:border-blue-400/40 dark:hover:bg-white/[0.07]'
+                          ? 'bg-[#0F172A] border-[#0F172A] text-[#EDF2F7] dark:bg-[#EDF2F7] dark:border-[#EDF2F7] dark:text-[#0F172A]'
+                          : 'bg-[#EDF2F7] border-[var(--line)] text-[#0F172A] hover:border-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7]'
                       }`}
                     >
                       <span className="inline-flex items-center gap-2.5 truncate">
-                        <Folder className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <Folder className="w-4 h-4 shrink-0" />
                         <span className="truncate">{folder.name}</span>
                       </span>
-                      {isCurrent && <Check className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />}
+                      {isCurrent && <Check className="w-4 h-4 shrink-0" />}
                     </button>
                   );
                 })}
@@ -1969,12 +1978,12 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   e.preventDefault();
                   const trimmed = moveNewFolderName.trim();
                   if (!trimmed) return;
-                  onCreateFolder(trimmed, '#2563EB');
+                  onCreateFolder(trimmed, '#1D4ED8');
                   setMoveNewFolderName('');
                 }}
-                className="pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-2"
+                className="pt-3 border-t border-[var(--line)] space-y-2"
               >
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                   Or create a new subfolder
                 </label>
                 <div className="flex items-center gap-2">
@@ -1984,12 +1993,12 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                     onChange={(e) => setMoveNewFolderName(e.target.value)}
                     placeholder="e.g., Invoices, Receipts..."
                     maxLength={80}
-                    className="flex-1 px-3 py-2 rounded-xl text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-white/12 focus:outline-none focus:border-blue-500 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                    className="flex-1 px-3 py-2 text-xs text-[#0F172A] dark:text-[#EDF2F7] bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] focus:outline-none focus:border-[#1D4ED8] placeholder:text-[#64748B]"
                   />
                   <button
                     type="submit"
                     disabled={!moveNewFolderName.trim()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] disabled:opacity-50"
                   >
                     <FolderPlus className="w-3.5 h-3.5" />
                     Add
@@ -2004,22 +2013,22 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
       {/* Share Document Modal (Desktop Fallback) */}
       {shareModalDoc && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0F172A]/55 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Share document"
           onClick={() => setShareModalDoc(null)}
         >
           <div
-            className="bg-white dark:bg-[#111c34] rounded-2xl border border-slate-200 dark:border-white/12 shadow-2xl w-full max-w-md overflow-hidden text-slate-900 dark:text-slate-100"
+            className="bg-[#FFFFFF] dark:bg-[#111827] border border-[#0F172A]/35 dark:border-[#EDF2F7]/25 shadow-2xl w-full max-w-md overflow-hidden text-[#0F172A] dark:text-[#EDF2F7]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-3">
+            <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="font-display text-base font-medium">
                   Share PDF
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <p className="font-mono text-[10.5px] text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
                   {shareModalDoc.title} &middot; {shareModalDoc.pageCount}{' '}
                   {shareModalDoc.pageCount === 1 ? 'page' : 'pages'} &middot;{' '}
                   {formatBytes(shareModalDoc.fileSize)}
@@ -2029,7 +2038,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                 type="button"
                 onClick={() => setShareModalDoc(null)}
                 aria-label="Close share modal"
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10"
+                className="p-1.5 text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#EDF2F7]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2038,7 +2047,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             <div className="p-5 space-y-4">
               {shareModalDoc.driveWebViewLink ? (
                 <div className="space-y-2.5">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                     Google Drive Link
                   </label>
                   <div className="flex items-center gap-2">
@@ -2046,12 +2055,12 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       type="text"
                       readOnly
                       value={shareModalDoc.driveWebViewLink}
-                      className="flex-1 px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-white/12 text-slate-700 dark:text-slate-200 truncate"
+                      className="flex-1 px-3 py-2 text-xs font-mono bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] text-[#0F172A] dark:text-[#EDF2F7] truncate"
                     />
                     <button
                       type="button"
                       onClick={() => void handleCopyShareLink(shareModalDoc.driveWebViewLink!)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] whitespace-nowrap"
                     >
                       {copiedShareLink ? (
                         <>
@@ -2071,14 +2080,14 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       href={shareModalDoc.driveWebViewLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-3d inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:hover:bg-emerald-500/25"
+                      className="btn-3d inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F172A] bg-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:bg-[#0F172A]"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       Manage Access in Drive
                     </a>
                     <a
                       href={`mailto:?subject=${encodeURIComponent(shareModalDoc.title)}&body=${encodeURIComponent(`View "${shareModalDoc.title}" here: ${shareModalDoc.driveWebViewLink}`)}`}
-                      className="btn-3d inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 dark:text-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12]"
+                      className="btn-3d inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F172A] bg-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:text-[#EDF2F7] dark:bg-[#0F172A]"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       Share via Email
@@ -2086,12 +2095,12 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                <div className="p-3.5 bg-[#EDF2F7] dark:bg-[#0F172A] border border-[var(--line)] text-xs text-[#334155] dark:text-[#CBD5E1] leading-relaxed">
                   This PDF is stored privately on your device with no public URL. Download the PDF file to attach it to email, WhatsApp, or chat, or connect Google Drive to create a shareable link.
                 </div>
               )}
 
-              <div className="pt-2 border-t border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-end gap-2">
+              <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-end gap-2">
                 {!driveConnected && isOnline && (
                   <button
                     type="button"
@@ -2099,7 +2108,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                       setShareModalDoc(null);
                       onConnectDrive();
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 hover:border-blue-400 hover:text-slate-900 dark:text-slate-200 dark:bg-white/[0.05] dark:border-white/12 dark:hover:border-blue-400/50 dark:hover:text-white"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-[#EDF2F7] border border-[var(--line)] hover:border-[#1D4ED8] dark:text-[#EDF2F7] dark:bg-[#0F172A]"
                   >
                     <HardDrive className="w-3.5 h-3.5" />
                     Connect Drive
@@ -2111,7 +2120,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                     onDownloadDocument(shareModalDoc);
                     setShareModalDoc(null);
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#0F172A] text-[#EDF2F7] hover:bg-[#1D4ED8] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:hover:bg-[#60A5FA] dark:hover:text-white"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download PDF to Share

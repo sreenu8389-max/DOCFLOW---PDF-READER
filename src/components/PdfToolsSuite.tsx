@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   Archive,
+  Award,
   Calendar,
   Check,
   CheckSquare,
@@ -22,6 +23,7 @@ import {
   Grid2x2,
   Hash,
   Layers,
+  Link2,
   ListChecks,
   Loader2,
   Lock,
@@ -37,6 +39,7 @@ import {
   Presentation,
   Printer,
   ShieldAlert,
+  ShieldCheck,
   TextCursorInput,
   Trash2,
   Type,
@@ -94,9 +97,11 @@ import {
 } from '../lib/officeToPdfEngine';
 import {
   buildComparisonReportPdf,
+  buildOmrOptionLabels,
   comparePdfDocuments,
   computeOmrBoundingBox,
   fillAndCreatePdfForm,
+  generateStandaloneOmrSheetPdf,
   getOmrBubbleCode,
   inspectPdfFormFields,
   isLikelyNonCoreFieldName,
@@ -105,11 +110,29 @@ import {
   type DirectTextEditSpec,
   type InspectedFormField,
   type NewAcroFormFieldSpec,
+  type OmrOptionMode,
   type PdfComparisonReport,
   type TimedFormSessionConfig,
 } from '../lib/pdfFormsAndCompare';
 import { UI_LANGUAGES, useI18n, type TranslationKey } from '../lib/i18n';
 import { getFeaturePathForToolId } from '../lib/featurePages';
+import { encryptPdfOffline } from '../lib/pdfSecurity';
+import {
+  sealPdfWithBlockchain,
+  verifyLocalBlockchainLedger,
+  verifyPdfBlockchainSeal,
+  type BlockchainVerificationResult,
+  type PdfBlockchainBlock,
+} from '../lib/pdfBlockchain';
+import {
+  evaluateSubmittedOmrPdfBytes,
+  exportOmrReportsToCsv,
+  parseQuickAnswerKeyText,
+  type OmrAnswerKeyConfig,
+  type OmrEvaluationMode,
+  type OmrEvaluationReport,
+} from '../lib/omrAnswerKey';
+import { OmrScorecardModal } from './OmrScorecardModal';
 import PdfToolLivePreview, { type FormDesignerToolMode } from './PdfToolLivePreview';
 import { OfficeFormDraftEditor, type OfficeFormDraftState } from './OfficeFormDraftEditor';
 
@@ -117,6 +140,7 @@ export type PdfToolId =
   | 'page-numbers'
   | 'watermark'
   | 'crop'
+  | 'protect'
   | 'unlock'
   | 'repair'
   | 'pdfa'
@@ -126,6 +150,7 @@ export type PdfToolId =
   | 'ppt-to-pdf'
   | 'html-to-pdf'
   | 'forms'
+  | 'omr-generator'
   | 'compare'
   | 'redact'
   | 'print-ready'
@@ -174,6 +199,15 @@ const TOOL_ITEMS: ToolMeta[] = [
     shortDesc: 'Trim outer page margins cleanly across all or selected pages.',
     needsPdfInput: true,
     icon: Crop,
+  },
+  {
+    id: 'protect',
+    category: 'Pro & Security',
+    label: 'Protect & Blockchain Seal',
+    labelKey: 'tools.protect',
+    shortDesc: 'Protect PDFs with 128-bit password encryption and tamper-evident SHA-256 Merkle Blockchain Integrity Seals & verification.',
+    needsPdfInput: true,
+    icon: ShieldCheck,
   },
   {
     id: 'unlock',
@@ -258,6 +292,16 @@ const TOOL_ITEMS: ToolMeta[] = [
     icon: CheckSquare,
   },
   {
+    id: 'omr-generator',
+    category: 'Pro & Security',
+    label: 'OMR Answer Sheet',
+    labelKey: 'tools.omrGenerator',
+    shortDesc:
+      'Generate a ready-to-fill interactive OMR Answer Sheet PDF directly—no document upload needed. Customize questions (1–500) and options (A–Z, 1–99, 0–99, True/False, or Custom).',
+    needsPdfInput: false,
+    icon: Grid2x2,
+  },
+  {
     id: 'compare',
     category: 'Pro & Security',
     label: 'Compare PDF',
@@ -305,6 +349,7 @@ interface PdfToolsSuiteProps {
   onSelectedToolChange?: (toolId: PdfToolId) => void;
   onSelectDoc: (doc: DocFlowDocument) => Promise<void> | void;
   onSaveNewPdf: (bytes: Uint8Array, title: string, sourceType: SourceType) => Promise<void>;
+  onUploadFiles?: (files: FileList | File[]) => void;
   onFormsFocusModeChange?: (focused: boolean) => void;
 }
 
@@ -324,6 +369,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   onSelectedToolChange,
   onSelectDoc,
   onSaveNewPdf,
+  onUploadFiles,
   onFormsFocusModeChange,
 }) => {
   const { t, meta: uiLangMeta } = useI18n();
@@ -500,9 +546,86 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
     null,
   );
 
+  // Standalone OMR Answer Sheet Generator state (no document upload required)
+  const [omrTitle, setOmrTitle] = useState('OMR Answer Sheet');
+  const [omrSubtitle, setOmrSubtitle] = useState('');
+  const [omrQuestionCount, setOmrQuestionCount] = useState(50);
+  const [omrStartNumber, setOmrStartNumber] = useState(1);
+  const [omrOptionMode, setOmrOptionMode] = useState<OmrOptionMode>('letters');
+  const [omrOptionCount, setOmrOptionCount] = useState(4);
+  const [omrCustomOptions, setOmrCustomOptions] = useState('A, B, C, D, E');
+  const [omrMultiSelect, setOmrMultiSelect] = useState(false);
+  const [omrColumns, setOmrColumns] = useState(0); // 0 = Auto
+  const [omrBubbleSize, setOmrBubbleSize] = useState(15);
+  const [omrInkColor, setOmrInkColor] = useState('#0f172a');
+  const [omrPageSize, setOmrPageSize] = useState<'A4' | 'Letter'>('A4');
+  const [omrIncludeStudentHeader, setOmrIncludeStudentHeader] = useState(true);
+  const [omrShowRegMarks, setOmrShowRegMarks] = useState(true);
+
+  // Hidden Prefilled OMR Answer Key state (Standalone OMR Generator + 1-Click Evaluator)
+  const [omrSubTab, setOmrSubTab] = useState<'create' | 'evaluate'>('create');
+  const [omrEnableKey, setOmrEnableKey] = useState(false);
+  const [omrKeyText, setOmrKeyText] = useState('');
+  const [omrKeyMode, setOmrKeyMode] = useState<OmrEvaluationMode>('evaluator-password');
+  const [omrKeyPassword, setOmrKeyPassword] = useState('');
+  const [omrMarksCorrect, setOmrMarksCorrect] = useState(1);
+  const [omrNegativeMarks, setOmrNegativeMarks] = useState(0);
+
+  // Hidden Prefilled OMR Answer Key state for Fillable PDF Forms tool
+  const [formOmrEnableKey, setFormOmrEnableKey] = useState(false);
+  const [formOmrKeyText, setFormOmrKeyText] = useState('');
+  const [formOmrKeyMode, setFormOmrKeyMode] = useState<OmrEvaluationMode>('evaluator-password');
+  const [formOmrKeyPassword, setFormOmrKeyPassword] = useState('');
+  const [formOmrMarksCorrect, setFormOmrMarksCorrect] = useState(1);
+  const [formOmrNegativeMarks, setFormOmrNegativeMarks] = useState(0);
+
+  // 1-Click OMR Evaluator state
+  const [evalFiles, setEvalFiles] = useState<Array<{ name: string; bytes: Uint8Array }>>([]);
+  const [evalPassword, setEvalPassword] = useState('');
+  const [evalBusy, setEvalBusy] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
+  const [evalReports, setEvalReports] = useState<
+    Array<{ fileName: string; report?: OmrEvaluationReport; error?: string }>
+  >([]);
+  const [activeEvalModalReport, setActiveEvalModalReport] = useState<OmrEvaluationReport | null>(null);
+
+  // Protect & Blockchain Seal tool state
+  const [protectTab, setProtectTab] = useState<'seal' | 'verify'>('seal');
+  const [protectEnablePassword, setProtectEnablePassword] = useState(false);
+  const [protectUserPassword, setProtectUserPassword] = useState('');
+  const [protectOwnerPassword, setProtectOwnerPassword] = useState('');
+  const [protectAllowPrint, setProtectAllowPrint] = useState(true);
+  const [protectAllowCopy, setProtectAllowCopy] = useState(false);
+  const [protectEnableBlockchain, setProtectEnableBlockchain] = useState(true);
+  const [protectBcIssuer, setProtectBcIssuer] = useState('');
+  const [protectBcNote, setProtectBcNote] = useState('');
+  const [protectLastProof, setProtectLastProof] = useState<PdfBlockchainBlock | null>(null);
+  const [protectVerifyResult, setProtectVerifyResult] = useState<BlockchainVerificationResult | null>(null);
+  const [protectVerifyBusy, setProtectVerifyBusy] = useState(false);
+  const [protectExternalProofJson, setProtectExternalProofJson] = useState<string | null>(null);
+  const [protectLedgerAudit, setProtectLedgerAudit] = useState<{
+    valid: boolean;
+    blockCount: number;
+    brokenAtIndex?: number;
+  } | null>(null);
+
+  const omrPreviewOptions = useMemo(
+    () => buildOmrOptionLabels(omrOptionMode, omrOptionCount, omrCustomOptions),
+    [omrOptionMode, omrOptionCount, omrCustomOptions],
+  );
+  const omrParsedKeyCount = useMemo(
+    () => Object.keys(parseQuickAnswerKeyText(omrKeyText, omrStartNumber)).length,
+    [omrKeyText, omrStartNumber],
+  );
+  const formOmrParsedKeyCount = useMemo(
+    () => Object.keys(parseQuickAnswerKeyText(formOmrKeyText, 1)).length,
+    [formOmrKeyText],
+  );
+
   const activeAbortRef = useRef<AbortController | null>(null);
   const batchUploadRef = useRef<HTMLInputElement | null>(null);
   const pdfUploadRef = useRef<HTMLInputElement | null>(null);
+  const libraryUploadRef = useRef<HTMLInputElement | null>(null);
   const officeUploadRef = useRef<HTMLInputElement | null>(null);
 
   const effectivePdfBytes = localPdfBytes || activeBytes;
@@ -1065,6 +1188,59 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           pdfBytes: out,
           suggestedFilename: `${baseName}_cropped.pdf`,
         });
+      } else if (selectedTool === 'protect') {
+        if (!effectivePdfBytes) throw new Error('Select or upload a PDF document first.');
+        if (!protectEnablePassword && !protectEnableBlockchain) {
+          throw new Error('Enable at least one protection mode: Blockchain Integrity Seal or 128-bit Password Lock.');
+        }
+        let workingBytes = effectivePdfBytes;
+        const detailsList: string[] = [];
+        if (protectEnablePassword) {
+          if (!protectUserPassword.trim() && !protectOwnerPassword.trim()) {
+            throw new Error('Enter an Open Password or Owner Permission Password.');
+          }
+          workingBytes = await encryptPdfOffline(workingBytes, {
+            userPassword: protectUserPassword.trim(),
+            ownerPassword: protectOwnerPassword.trim() || undefined,
+            existingPassword: pdfPassword || undefined,
+            permissions: {
+              allowPrint: protectAllowPrint,
+              allowCopy: protectAllowCopy,
+              allowModify: false,
+              allowAnnotate: false,
+            },
+          });
+          detailsList.push('Encrypted with 128-bit RC4 PDF security handler.');
+        }
+        if (protectEnableBlockchain) {
+          const sealed = await sealPdfWithBlockchain(workingBytes, {
+            fileName: effectivePdfTitle,
+            issuer: protectBcIssuer.trim() || '123PDFWORLD User',
+            note: protectBcNote.trim() || undefined,
+          });
+          workingBytes = sealed.sealedBytes;
+          setProtectLastProof(sealed.block);
+          detailsList.push(
+            `Blockchain Block #${sealed.block.blockIndex} sealed · Merkle Root: ${sealed.block.merkleRoot.slice(0, 20)}… (${sealed.block.chunkCount} chunks).`,
+          );
+          detailsList.push(
+            `Block Hash: ${sealed.block.blockHash.slice(0, 28)}… (PoW Nonce ${sealed.block.nonce}). Any 1-byte modification is immediately detected.`,
+          );
+        } else {
+          setProtectLastProof(null);
+        }
+        setResultInfo({
+          summary: protectEnableBlockchain && protectEnablePassword
+            ? `PDF encrypted (128-bit) & Blockchain-Sealed (${formatBytes(workingBytes.byteLength)})`
+            : protectEnableBlockchain
+              ? `PDF sealed with SHA-256 Merkle Blockchain Proof (${formatBytes(workingBytes.byteLength)})`
+              : `PDF protected with 128-bit password (${formatBytes(workingBytes.byteLength)})`,
+          details: detailsList,
+          pdfBytes: workingBytes,
+          suggestedFilename: protectEnableBlockchain
+            ? `${baseName}_blockchain_sealed.pdf`
+            : `${baseName}_protected.pdf`,
+        });
       } else if (selectedTool === 'unlock') {
         if (!effectivePdfBytes) throw new Error('Select or upload a PDF document first.');
         const res = await unlockPdfOffline(effectivePdfBytes, pdfPassword);
@@ -1195,6 +1371,26 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           sessionConfigArg = null;
         }
 
+        let formAnswerKeyArg: OmrAnswerKeyConfig | undefined = undefined;
+        if (formOmrEnableKey) {
+          const parsedAnswers = parseQuickAnswerKeyText(formOmrKeyText, 1);
+          if (Object.keys(parsedAnswers).length === 0) {
+            throw new Error('Hidden OMR Answer Key is enabled, but no valid answers were parsed (example: 1:A, 2:B, 3:C).');
+          }
+          if (formOmrKeyMode === 'evaluator-password' && !formOmrKeyPassword.trim()) {
+            throw new Error('Enter an Evaluator Password for password-protected OMR evaluation.');
+          }
+          formAnswerKeyArg = {
+            enabled: true,
+            answers: parsedAnswers,
+            marksPerCorrect: Math.max(0.25, Number(formOmrMarksCorrect) || 1),
+            negativeMarks: Math.max(0, Number(formOmrNegativeMarks) || 0),
+            evaluationMode: formOmrKeyMode,
+            evaluatorPassword:
+              formOmrKeyMode === 'evaluator-password' ? formOmrKeyPassword.trim() : undefined,
+          };
+        }
+
         // Fillable PDF Designer ALWAYS outputs a live editable AcroForm PDF (flatten: false)
         // so users can never accidentally lock/flatten fillable fields while preparing a form!
         const res = await fillAndCreatePdfForm(effectivePdfBytes, {
@@ -1209,6 +1405,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           addGeneratorFooter: true,
           indicFontChoice: formIndicFont,
           password: pdfPassword,
+          answerKey: formAnswerKeyArg,
         });
         const editPart = res.textEditCount > 0 ? ` and ${res.textEditCount} direct text edit(s)` : '';
         const modPart =
@@ -1224,10 +1421,79 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                 ? ` · Start gate + open timer (${sessionConfigArg.nonCoreFieldNames.length} non-core)`
                 : ` · Start gate enabled (${sessionConfigArg.nonCoreFieldNames.length} non-core)`
             : '';
+        const keyPart = formAnswerKeyArg
+          ? ` · Hidden OMR Key (${Object.keys(formAnswerKeyArg.answers).length} Qs, ${
+              formAnswerKeyArg.evaluationMode === 'immediate' ? 'Immediate Score' : 'Password-Protected Evaluate'
+            })`
+          : '';
         setResultInfo({
-          summary: `Ready! Editable Fillable PDF with ${res.fieldCount} fillable field(s)${modPart}${editPart}${pastePart}${startPart} (${formatBytes(res.bytes.byteLength)})`,
+          summary: `Ready! Editable Fillable PDF with ${res.fieldCount} fillable field(s)${modPart}${editPart}${pastePart}${startPart}${keyPart} (${formatBytes(res.bytes.byteLength)})`,
           pdfBytes: res.bytes,
           suggestedFilename: `${baseName}_fillable_form.pdf`,
+        });
+      } else if (selectedTool === 'omr-generator') {
+        let omrAnswerKeyArg: OmrAnswerKeyConfig | undefined = undefined;
+        if (omrEnableKey) {
+          const parsedAnswers = parseQuickAnswerKeyText(omrKeyText, omrStartNumber);
+          if (Object.keys(parsedAnswers).length === 0) {
+            throw new Error('Hidden Answer Key is enabled, but no answers were parsed. Enter e.g. "1:A, 2:B, 3:C" or "ABCD...".');
+          }
+          if (omrKeyMode === 'evaluator-password' && !omrKeyPassword.trim()) {
+            throw new Error('Enter an Evaluator Password to encrypt the hidden OMR answer key.');
+          }
+          omrAnswerKeyArg = {
+            enabled: true,
+            answers: parsedAnswers,
+            marksPerCorrect: Math.max(0.25, Number(omrMarksCorrect) || 1),
+            negativeMarks: Math.max(0, Number(omrNegativeMarks) || 0),
+            evaluationMode: omrKeyMode,
+            evaluatorPassword:
+              omrKeyMode === 'evaluator-password' ? omrKeyPassword.trim() : undefined,
+          };
+        }
+        updateBackgroundTask(taskId, {
+          detail: `Building ${omrQuestionCount}-question fillable OMR sheet (${omrPreviewOptions.length} options)...`,
+          progress: 35,
+        });
+        const res = await generateStandaloneOmrSheetPdf({
+          title: omrTitle.trim() || 'OMR Answer Sheet',
+          subtitle: omrSubtitle.trim() || undefined,
+          questionCount: omrQuestionCount,
+          startQuestionNumber: omrStartNumber,
+          optionMode: omrOptionMode,
+          optionCount: omrOptionCount,
+          customOptions: omrCustomOptions,
+          multiSelect: omrMultiSelect,
+          columns: omrColumns,
+          bubbleSize: omrBubbleSize,
+          inkColorHex: omrInkColor,
+          pageSize: omrPageSize,
+          includeStudentHeader: omrIncludeStudentHeader,
+          showRegistrationMarks: omrShowRegMarks,
+          answerKey: omrAnswerKeyArg,
+        });
+        const safeSlug = (omrTitle.trim() || 'OMR_Answer_Sheet')
+          .replace(/[^a-zA-Z0-9_-]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 48) || 'OMR_Answer_Sheet';
+        setResultInfo({
+          summary: `Generated fillable OMR Answer Sheet (${res.questionCount} questions × ${res.optionCount} options, ${res.pageCount} page${res.pageCount === 1 ? '' : 's'}, ${formatBytes(res.bytes.byteLength)}).`,
+          details: [
+            `Options per question: ${res.options.length <= 12 ? res.options.join(', ') : `${res.options.slice(0, 6).join(', ')} … ${res.options.slice(-3).join(', ')} (${res.options.length} total)`}.`,
+            `Layout: ${res.columnsUsed} column${res.columnsUsed === 1 ? '' : 's'} on ${omrPageSize} · ${omrMultiSelect ? 'Multi-select checkboxes' : 'Single-choice radio bubbles'}.`,
+            ...(omrAnswerKeyArg
+              ? [
+                  `Hidden Answer Key embedded (${Object.keys(omrAnswerKeyArg.answers).length} keyed Qs · +${omrAnswerKeyArg.marksPerCorrect} / -${omrAnswerKeyArg.negativeMarks}) — ${
+                    omrAnswerKeyArg.evaluationMode === 'immediate'
+                      ? 'Generates score immediately after candidate Save/Submit.'
+                      : 'AES-256-GCM encrypted; password-protected Evaluate button appears only after candidate Save/Submit (or evaluate in 1-Click Evaluator).'
+                  }`,
+                ]
+              : []),
+            'Interactive AcroForm bubbles work directly in browsers, Adobe Acrobat, Desktop Reader, and Android Reader.',
+          ],
+          pdfBytes: res.bytes,
+          suggestedFilename: `${safeSlug}_${res.questionCount}Q_${res.optionCount}opt.pdf`,
         });
       } else if (selectedTool === 'compare') {
         if (!cmpFileA || !cmpFileB) {
@@ -1540,6 +1806,32 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {onUploadFiles && (
+              <>
+                <input
+                  ref={libraryUploadRef}
+                  type="file"
+                  accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,.xlsx,.xls,.csv,.pptx,.html,.htm"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      onUploadFiles(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => libraryUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/50 whitespace-nowrap"
+                  title="Upload a PDF, Office document, or image to your workspace"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload</span>
+                </button>
+              </>
+            )}
             {selectedTool === 'forms' && (
               <button
                 type="button"
@@ -1662,7 +1954,18 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                   <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     {selectedTool === 'forms' ? 'Source Document (PDF, Word .docx, or Excel .xlsx/.csv — Word/Excel opens in Docs/Sheets Editor first!)' : t('tools.sourcePdf')}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedTool === 'forms' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSelectTool('omr-generator')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 disabled:opacity-50"
+                      >
+                        <Grid2x2 className="w-3.5 h-3.5" />
+                        Generate Blank OMR Sheet (No Upload)
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}
@@ -2034,6 +2337,299 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
               </div>
             )}
 
+            {selectedTool === 'protect' && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      Protect PDF &amp; Blockchain Integrity Seal
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Seal PDFs on an immutable SHA-256 Merkle Proof-of-Work hash chain (detects any 1-byte tampering) and optionally encrypt with a 128-bit password.
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => setProtectTab('seal')}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                        protectTab === 'seal'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Protect &amp; Seal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProtectTab('verify');
+                        void verifyLocalBlockchainLedger().then(setProtectLedgerAudit).catch(() => {});
+                      }}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                        protectTab === 'verify'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Verify Seal &amp; Ledger
+                    </button>
+                  </div>
+                </div>
+
+                {protectTab === 'seal' ? (
+                  <div className="space-y-4">
+                    {/* Blockchain SHA-256 Merkle Seal Section */}
+                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-3">
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={protectEnableBlockchain}
+                          onChange={(e) => setProtectEnableBlockchain(e.target.checked)}
+                          className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                        />
+                        <div className="text-xs">
+                          <div className="font-bold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
+                            <Link2 className="w-3.5 h-3.5 text-emerald-600" />
+                            Enable SHA-256 Merkle Blockchain Integrity Seal (Tamper-Proof)
+                          </div>
+                          <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 mt-0.5">
+                            Splits PDF into 64 KB blocks, computes a SHA-256 Merkle Root, mines a Proof-of-Work hash-chained block into your local ledger, and embeds a PDF-safe integrity trailer.
+                          </p>
+                        </div>
+                      </label>
+
+                      {protectEnableBlockchain && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Issuer / Organization Name
+                            </label>
+                            <input
+                              type="text"
+                              value={protectBcIssuer}
+                              onChange={(e) => setProtectBcIssuer(e.target.value)}
+                              placeholder="e.g. Legal Compliance / Author Name"
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Audit Note / Reference ID (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={protectBcNote}
+                              onChange={(e) => setProtectBcNote(e.target.value)}
+                              placeholder="e.g. Contract v2 Final Approved"
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Optional 128-bit Password Lock Section */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-3">
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={protectEnablePassword}
+                          onChange={(e) => setProtectEnablePassword(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-400 text-blue-600"
+                        />
+                        <div className="text-xs">
+                          <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 text-blue-600" />
+                            Also Encrypt PDF with 128-Bit Password &amp; Permissions
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Require a password to open and restrict copying or printing. Works together with the Blockchain Seal.
+                          </p>
+                        </div>
+                      </label>
+
+                      {protectEnablePassword && (
+                        <div className="space-y-3 pt-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                                Open Password (User)
+                              </label>
+                              <input
+                                type="password"
+                                value={protectUserPassword}
+                                onChange={(e) => setProtectUserPassword(e.target.value)}
+                                placeholder="Required to open PDF"
+                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                                Owner Password (Optional)
+                              </label>
+                              <input
+                                type="password"
+                                value={protectOwnerPassword}
+                                onChange={(e) => setProtectOwnerPassword(e.target.value)}
+                                placeholder="Controls edit/print permissions"
+                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-4 text-xs text-slate-700 dark:text-slate-300">
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={protectAllowPrint}
+                                onChange={(e) => setProtectAllowPrint(e.target.checked)}
+                              />
+                              Allow Printing
+                            </label>
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={protectAllowCopy}
+                                onChange={(e) => setProtectAllowCopy(e.target.checked)}
+                              />
+                              Allow Text Copy
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {protectLastProof && (
+                      <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-bold text-emerald-900 dark:text-emerald-200">
+                            Blockchain Proof Certificate Ready (Block #{protectLastProof.blockIndex})
+                          </div>
+                          <div className="font-mono text-[10px] text-emerald-800 dark:text-emerald-300 truncate">
+                            Merkle Root: {protectLastProof.merkleRoot}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const json = JSON.stringify(protectLastProof, null, 2);
+                            const blob = new Blob([json], { type: 'application/json' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `${effectivePdfTitle.replace(/\.pdf$/i, '')}.bcproof.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download .bcproof.json
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-3">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        Verify Any PDF Against Embedded Blockchain Proof or External .bcproof.json Receipt
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={!effectivePdfBytes || protectVerifyBusy}
+                          onClick={async () => {
+                            if (!effectivePdfBytes) return;
+                            setProtectVerifyBusy(true);
+                            try {
+                              const res = await verifyPdfBlockchainSeal(
+                                effectivePdfBytes,
+                                protectExternalProofJson || undefined,
+                              );
+                              setProtectVerifyResult(res);
+                              const audit = await verifyLocalBlockchainLedger();
+                              setProtectLedgerAudit(audit);
+                            } finally {
+                              setProtectVerifyBusy(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold"
+                        >
+                          {protectVerifyBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                          Verify Current PDF Now
+                        </button>
+                        <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-100">
+                          <Upload className="w-3.5 h-3.5" />
+                          {protectExternalProofJson ? 'Receipt Loaded ✓' : 'Optional .bcproof.json Receipt'}
+                          <input
+                            type="file"
+                            accept=".json,.bcproof.json"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              const txt = await f.text();
+                              setProtectExternalProofJson(txt);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      {protectVerifyResult && (
+                        <div
+                          className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                            protectVerifyResult.status === 'verified'
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100'
+                              : protectVerifyResult.status === 'tampered'
+                                ? 'border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-100'
+                                : 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100'
+                          }`}
+                        >
+                          <div className="font-bold">
+                            {protectVerifyResult.status === 'verified'
+                              ? 'VERIFIED AUTHENTIC & UNTAMPERED'
+                              : protectVerifyResult.status === 'tampered'
+                                ? 'TAMPERING DETECTED — HASH MISMATCH'
+                                : 'UNSEALED PDF DOCUMENT'}
+                          </div>
+                          <div>{protectVerifyResult.summary}</div>
+                          <div className="font-mono text-[10px] opacity-85 break-all">
+                            Computed SHA-256: {protectVerifyResult.computedDocumentHash}
+                          </div>
+                          {protectVerifyResult.block && (
+                            <div className="font-mono text-[10px] opacity-85 break-all">
+                              Merkle Root: {protectVerifyResult.block.merkleRoot} · Block #{protectVerifyResult.block.blockIndex} · Issuer: {protectVerifyResult.block.issuer}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {protectLedgerAudit && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1">
+                        <div className="font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between">
+                          <span>Local Hash-Chained Ledger Audit</span>
+                          <span
+                            className={`font-mono text-[11px] font-bold ${
+                              protectLedgerAudit.valid ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'
+                            }`}
+                          >
+                            {protectLedgerAudit.valid ? 'CHAIN INTACT' : 'BROKEN LINK'} · {protectLedgerAudit.blockCount} block(s)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Every sealed PDF appends a cryptographically linked block referencing the previous block hash in browser IndexedDB.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {selectedTool === 'pdfa' && (
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -2286,6 +2882,16 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                       >
                         <Upload className="w-3.5 h-3.5" />
                         Upload PDF / Word / Excel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSelectTool('omr-generator')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200"
+                        title="Generate a blank fillable OMR Answer Sheet directly without uploading any document"
+                      >
+                        <Grid2x2 className="w-3.5 h-3.5" />
+                        Blank OMR Sheet
                       </button>
                       {officeFormDraft && !showOfficeDraftEditor && (
                         <button
@@ -4076,6 +4682,81 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                             </span>
                           </span>
                         </label>
+                        {/* Optional Hidden Prefilled OMR Answer Key for Fillable Forms with OMR Questions */}
+                        <div className="rounded-lg border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 p-2.5 space-y-2">
+                          <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formOmrEnableKey}
+                              onChange={(e) => setFormOmrEnableKey(e.target.checked)}
+                              className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                            />
+                            <span>
+                              <span className="font-semibold text-emerald-900 dark:text-emerald-200">
+                                Embed Hidden Prefilled OMR Answer Key
+                              </span>
+                              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                Auto-grade OMR questions immediately on candidate submit or unlock with a password-protected Evaluate button after submission.
+                              </span>
+                            </span>
+                          </label>
+                          {formOmrEnableKey && (
+                            <div className="space-y-2 pt-1">
+                              <textarea
+                                rows={2}
+                                value={formOmrKeyText}
+                                onChange={(e) => setFormOmrKeyText(e.target.value)}
+                                placeholder="e.g. 1:A, 2:B, 3:C, 4:A+D or Q1=B, Q2=C"
+                                className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900"
+                              />
+                              <div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                Parsed answer key: {formOmrParsedKeyCount} question(s)
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] text-slate-600 dark:text-slate-400">+Marks / Correct</label>
+                                  <input
+                                    type="number"
+                                    step="0.25"
+                                    min="0.25"
+                                    value={formOmrMarksCorrect}
+                                    onChange={(e) => setFormOmrMarksCorrect(parseFloat(e.target.value) || 1)}
+                                    className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-slate-600 dark:text-slate-400">-Negative / Wrong</label>
+                                  <input
+                                    type="number"
+                                    step="0.25"
+                                    min="0"
+                                    value={formOmrNegativeMarks}
+                                    onChange={(e) => setFormOmrNegativeMarks(Math.max(0, parseFloat(e.target.value) || 0))}
+                                    className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                </div>
+                              </div>
+                              <select
+                                value={formOmrKeyMode}
+                                onChange={(e) => setFormOmrKeyMode(e.target.value as OmrEvaluationMode)}
+                                className="w-full px-2 py-1.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                              >
+                                <option value="evaluator-password">Password-Protected Evaluate Button (Hidden until submit)</option>
+                                <option value="immediate">Immediate Score After Candidate Save / Submit</option>
+                              </select>
+                              {formOmrKeyMode === 'evaluator-password' && (
+                                <input
+                                  type="password"
+                                  value={formOmrKeyPassword}
+                                  onChange={(e) => setFormOmrKeyPassword(e.target.value)}
+                                  placeholder="Evaluator Password (AES-256-GCM)"
+                                  className="w-full px-2.5 py-1.5 text-xs rounded border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+
                         <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/20 px-2.5 py-1.5 text-[10px] text-blue-900 dark:text-blue-200 leading-relaxed">
                           All generated fields remain <strong>live &amp; fillable</strong> (never flattened) with full Indic Unicode support and an embedded 123PDFWorld footer.
                         </div>
@@ -4146,6 +4827,640 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                 </div>
                   </>
                 )}
+              </div>
+            )}
+
+            {selectedTool === 'omr-generator' && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 sm:p-5 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Grid2x2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        Fillable OMR Answer Sheet Generator &amp; 1-Click Evaluator
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Create fillable OMR sheets with optional hidden prefilled answer keys, or evaluate submitted sheets in 1 click.
+                      </p>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-900 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setOmrSubTab('create')}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                          omrSubTab === 'create'
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Create OMR Sheet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOmrSubTab('evaluate')}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                          omrSubTab === 'evaluate'
+                            ? 'bg-emerald-700 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        1-Click Evaluator
+                      </button>
+                    </div>
+                  </div>
+
+                  {omrSubTab === 'evaluate' ? (
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-3">
+                        <div className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
+                          Evaluate Candidate OMR Sheets Against Embedded Hidden Answer Keys
+                        </div>
+                        <p className="text-[11px] text-emerald-900/80 dark:text-emerald-300/80">
+                          Upload one or multiple submitted OMR PDFs (created with a hidden answer key). Enter the Evaluator Password if encrypted, then click Evaluate to generate instant scorecards and a consolidated CSV marklist.
+                        </p>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Submitted Candidate PDF(s)
+                            </label>
+                            <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border-2 border-dashed border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-xs font-semibold text-emerald-800 dark:text-emerald-300 cursor-pointer hover:bg-emerald-50/60">
+                              <Upload className="w-4 h-4" />
+                              {evalFiles.length > 0
+                                ? `${evalFiles.length} PDF(s) selected — click to add/replace`
+                                : 'Upload 1 or More Submitted OMR PDFs'}
+                              <input
+                                type="file"
+                                accept="application/pdf,.pdf"
+                                multiple
+                                className="hidden"
+                                onChange={async (e) => {
+                                  const files = Array.from(e.target.files || []);
+                                  if (files.length === 0) return;
+                                  const loaded = await Promise.all(
+                                    files.map(async (f) => ({
+                                      name: f.name,
+                                      bytes: new Uint8Array(await f.arrayBuffer()),
+                                    })),
+                                  );
+                                  setEvalFiles(loaded);
+                                  setEvalReports([]);
+                                  setEvalError(null);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Evaluator Password (Required for Encrypted Keys)
+                            </label>
+                            <input
+                              type="password"
+                              value={evalPassword}
+                              onChange={(e) => setEvalPassword(e.target.value)}
+                              placeholder="Leave blank if sheet uses immediate/unencrypted key"
+                              className="w-full px-3 py-2.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            disabled={evalBusy || evalFiles.length === 0}
+                            onClick={async () => {
+                              setEvalBusy(true);
+                              setEvalError(null);
+                              try {
+                                const results: Array<{
+                                  fileName: string;
+                                  report?: OmrEvaluationReport;
+                                  error?: string;
+                                }> = [];
+                                for (const ef of evalFiles) {
+                                  try {
+                                    const rep = await evaluateSubmittedOmrPdfBytes(
+                                      ef.bytes,
+                                      evalPassword.trim() || undefined,
+                                      ef.name,
+                                    );
+                                    results.push({ fileName: ef.name, report: rep });
+                                  } catch (err) {
+                                    results.push({
+                                      fileName: ef.name,
+                                      error: err instanceof Error ? err.message : 'Unable to evaluate PDF.',
+                                    });
+                                  }
+                                }
+                                setEvalReports(results);
+                              } catch (err) {
+                                setEvalError(err instanceof Error ? err.message : 'Evaluation failed.');
+                              } finally {
+                                setEvalBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold shadow-xs"
+                          >
+                            {evalBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
+                            Evaluate Selected Answers ({evalFiles.length})
+                          </button>
+                          {evalReports.some((r) => r.report) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const validReports = evalReports
+                                  .map((r) => r.report)
+                                  .filter((r): r is OmrEvaluationReport => Boolean(r));
+                                const csv = exportOmrReportsToCsv(validReports);
+                                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = 'omr_evaluation_scores.csv';
+                                a.click();
+                                URL.revokeObjectURL(url);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-semibold hover:bg-emerald-50"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Export All Scores (CSV)
+                            </button>
+                          )}
+                        </div>
+                        {evalError && (
+                          <div className="text-xs text-rose-700 dark:text-rose-300 font-medium">{evalError}</div>
+                        )}
+                      </div>
+
+                      {evalReports.length > 0 && (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+                              <tr>
+                                <th className="px-3 py-2 font-semibold">Candidate / File</th>
+                                <th className="px-3 py-2 font-semibold">Score</th>
+                                <th className="px-3 py-2 font-semibold">Accuracy</th>
+                                <th className="px-3 py-2 font-semibold">Correct / Wrong / Blank</th>
+                                <th className="px-3 py-2 font-semibold text-right">Details</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                              {evalReports.map((item, idx) => (
+                                <tr key={`${item.fileName}_${idx}`} className="bg-white dark:bg-[#111827]">
+                                  <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
+                                    <div>{item.report?.candidateName || item.fileName}</div>
+                                    {item.report?.rollNumber && (
+                                      <div className="text-[10px] text-slate-500">Roll/ID: {item.report.rollNumber}</div>
+                                    )}
+                                  </td>
+                                  {item.report ? (
+                                    <>
+                                      <td className="px-3 py-2 font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                        {item.report.finalScore} / {item.report.maxScore}
+                                      </td>
+                                      <td className="px-3 py-2 font-semibold tabular-nums">
+                                        {item.report.percentage.toFixed(1)}%
+                                      </td>
+                                      <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">
+                                        <span className="text-emerald-700 font-semibold">{item.report.correct}</span>
+                                        {' / '}
+                                        <span className="text-rose-600 font-semibold">{item.report.wrong}</span>
+                                        {' / '}
+                                        <span>{item.report.unattempted}</span>
+                                      </td>
+                                      <td className="px-3 py-2 text-right">
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveEvalModalReport(item.report || null)}
+                                          className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
+                                        >
+                                          View Scorecard
+                                        </button>
+                                      </td>
+                                    </>
+                                  ) : (
+                                    <td colSpan={4} className="px-3 py-2 text-rose-600 dark:text-rose-400 font-medium">
+                                      {item.error}
+                                    </td>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                  <>
+                  <div className="flex justify-end text-xs font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                    {omrQuestionCount} Qs × {omrPreviewOptions.length} options = {(omrQuestionCount * omrPreviewOptions.length).toLocaleString()} fillable bubbles
+                  </div>
+
+                  {/* Sheet Title & Subtitle */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Sheet / Exam Title
+                      </label>
+                      <input
+                        type="text"
+                        value={omrTitle}
+                        onChange={(e) => setOmrTitle(e.target.value)}
+                        placeholder="e.g. Semester Exam OMR Answer Sheet"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Subtitle / Instructions (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={omrSubtitle}
+                        onChange={(e) => setOmrSubtitle(e.target.value)}
+                        placeholder="Auto-filled if left blank (e.g. Select one bubble per question)"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Question Count & Start Number */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Number of Questions (1 – 500)
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={500}
+                          value={omrQuestionCount}
+                          onChange={(e) => {
+                            const v = parseInt(e.target.value, 10);
+                            setOmrQuestionCount(Number.isFinite(v) ? Math.max(1, Math.min(500, v)) : 1);
+                          }}
+                          className="w-28 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                        />
+                        {[20, 50, 100, 150, 200].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setOmrQuestionCount(preset)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                              omrQuestionCount === preset
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {preset} Qs
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Starting Question #
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={9999}
+                        value={omrStartNumber}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          setOmrStartNumber(Number.isFinite(v) ? Math.max(1, Math.min(9999, v)) : 1);
+                        }}
+                        className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Option Type & Number of Options */}
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                          Option Labels Format
+                        </label>
+                        <select
+                          value={omrOptionMode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as OmrOptionMode;
+                            setOmrOptionMode(nextMode);
+                            if (nextMode === 'letters' && omrOptionCount > 26) setOmrOptionCount(26);
+                            if (nextMode === 'numbers' && omrOptionCount > 99) setOmrOptionCount(99);
+                            if (nextMode === 'numbers-zero' && omrOptionCount < 2) setOmrOptionCount(10);
+                          }}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="letters">Letters (A – Z, up to 26 options)</option>
+                          <option value="numbers">Numbers (1 – 99, up to 99 options)</option>
+                          <option value="numbers-zero">Zero-Indexed Numbers (0 – 99, up to 100 options)</option>
+                          <option value="tf">True / False (T, F)</option>
+                          <option value="custom">Custom Labels (comma-separated)</option>
+                        </select>
+                      </div>
+
+                      {omrOptionMode === 'custom' ? (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Custom Option Labels (comma-separated, up to 99)
+                          </label>
+                          <input
+                            type="text"
+                            value={omrCustomOptions}
+                            onChange={(e) => setOmrCustomOptions(e.target.value)}
+                            placeholder="e.g. A, B, C, D, E or 1, 2, 3, 4, 5"
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      ) : omrOptionMode === 'tf' ? (
+                        <div className="flex items-end pb-1.5 text-xs text-slate-500 dark:text-slate-400">
+                          Fixed 2 options per question: <strong className="ml-1 text-slate-800 dark:text-slate-200">T, F</strong>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Number of Options per Question (
+                            {omrOptionMode === 'letters'
+                              ? '2 – 26'
+                              : omrOptionMode === 'numbers'
+                                ? '2 – 99'
+                                : '2 – 100'}
+                            )
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              min={2}
+                              max={omrOptionMode === 'letters' ? 26 : omrOptionMode === 'numbers' ? 99 : 100}
+                              value={omrOptionCount}
+                              onChange={(e) => {
+                                const maxOpt =
+                                  omrOptionMode === 'letters' ? 26 : omrOptionMode === 'numbers' ? 99 : 100;
+                                const v = parseInt(e.target.value, 10);
+                                setOmrOptionCount(Number.isFinite(v) ? Math.max(2, Math.min(maxOpt, v)) : 4);
+                              }}
+                              className="w-24 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                            />
+                            {(omrOptionMode === 'letters' ? [4, 5, 6, 10, 26] : [4, 5, 10, 25, 50, 99]).map(
+                              (preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setOmrOptionCount(preset)}
+                                  className={`px-2 py-1.5 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                                    omrOptionCount === preset
+                                      ? 'border-blue-600 bg-blue-600 text-white'
+                                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  {omrOptionMode === 'letters' && preset === 26
+                                    ? 'A–Z (26)'
+                                    : omrOptionMode === 'numbers' && preset === 99
+                                      ? '1–99'
+                                      : preset}
+                                </button>
+                              ),
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Live Bubble Sample Row */}
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 px-3 py-2.5 flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1 tabular-nums">
+                        Q{omrStartNumber}.
+                      </span>
+                      {omrPreviewOptions.slice(0, 26).map((opt, idx) => (
+                        <span
+                          key={`${opt}_${idx}`}
+                          style={{ borderColor: omrInkColor, color: omrInkColor }}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-full border-[1.5px] bg-white dark:bg-slate-950 text-[10px] font-bold tabular-nums"
+                        >
+                          {getOmrBubbleCode(opt, idx)}
+                        </span>
+                      ))}
+                      {omrPreviewOptions.length > 26 && (
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                          … +{omrPreviewOptions.length - 26} more bubbles (up to {omrPreviewOptions[omrPreviewOptions.length - 1]}) — auto-wrapped cleanly across rows
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Layout, Selection Mode & Appearance */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Answer Selection Mode
+                      </label>
+                      <select
+                        value={omrMultiSelect ? 'multi' : 'single'}
+                        onChange={(e) => setOmrMultiSelect(e.target.value === 'multi')}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      >
+                        <option value="single">Single Choice (Radio Bubbles)</option>
+                        <option value="multi">Multi-Select (Checkboxes)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Columns per Page
+                      </label>
+                      <select
+                        value={omrColumns}
+                        onChange={(e) => setOmrColumns(parseInt(e.target.value, 10) || 0)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      >
+                        <option value={0}>Auto-Fit (Recommended)</option>
+                        <option value={1}>1 Column</option>
+                        <option value={2}>2 Columns</option>
+                        <option value={3}>3 Columns</option>
+                        <option value={4}>4 Columns</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Page Size &amp; Bubble Size
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={omrPageSize}
+                          onChange={(e) => setOmrPageSize(e.target.value as 'A4' | 'Letter')}
+                          className="flex-1 px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="A4">A4</option>
+                          <option value="Letter">Letter</option>
+                        </select>
+                        <select
+                          value={omrBubbleSize}
+                          onChange={(e) => setOmrBubbleSize(parseInt(e.target.value, 10) || 15)}
+                          className="w-24 px-2 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                        >
+                          <option value={13}>13 pt</option>
+                          <option value={15}>15 pt</option>
+                          <option value={17}>17 pt</option>
+                          <option value={19}>19 pt</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Bubble Ink Color
+                      </label>
+                      <div className="flex items-center gap-2">
+                        {[
+                          { hex: '#0f172a', label: 'Ink Slate' },
+                          { hex: '#1d4ed8', label: 'Exam Blue' },
+                          { hex: '#be123c', label: 'OMR Crimson' },
+                          { hex: '#047857', label: 'Forest Green' },
+                        ].map((swatch) => (
+                          <button
+                            key={swatch.hex}
+                            type="button"
+                            title={swatch.label}
+                            onClick={() => setOmrInkColor(swatch.hex)}
+                            style={{ backgroundColor: swatch.hex }}
+                            className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                              omrInkColor === swatch.hex
+                                ? 'border-blue-500 scale-110 ring-2 ring-blue-300 dark:ring-blue-700'
+                                : 'border-white dark:border-slate-800'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Header & Registration Toggles */}
+                  <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-slate-700 dark:text-slate-200">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={omrIncludeStudentHeader}
+                        onChange={(e) => setOmrIncludeStudentHeader(e.target.checked)}
+                        className="rounded border-slate-300 text-blue-600"
+                      />
+                      <span>Include Fillable Candidate Info Header (Name, Roll/ID, Date, Set Code)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={omrShowRegMarks}
+                        onChange={(e) => setOmrShowRegMarks(e.target.checked)}
+                        className="rounded border-slate-300 text-blue-600"
+                      />
+                      <span>Corner OMR Alignment Marks</span>
+                    </label>
+                  </div>
+
+                  {/* Optional Hidden Prefilled Answer Key & Auto-Evaluation */}
+                  <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-3">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={omrEnableKey}
+                        onChange={(e) => setOmrEnableKey(e.target.checked)}
+                        className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                      />
+                      <div className="text-xs">
+                        <div className="font-bold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
+                          <Award className="w-3.5 h-3.5 text-emerald-600" />
+                          Enable Optional Hidden Prefilled Answer Key (Auto-Score / Password-Protected Evaluate)
+                        </div>
+                        <p className="text-[11px] text-emerald-900/80 dark:text-emerald-300/80 mt-0.5">
+                          Answers stay completely hidden from the candidate inside the PDF. Choose instant post-submission scoring or AES-256-GCM password-protected evaluation (Evaluate button appears ONLY after save/submit).
+                        </p>
+                      </div>
+                    </label>
+
+                    {omrEnableKey && (
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                              Prefilled Answer Key (formats: <code className="font-mono">1:A, 2:B, 3:A+C</code> or <code className="font-mono">ABCDABCD...</code>)
+                            </label>
+                            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {omrParsedKeyCount} / {omrQuestionCount} keyed
+                            </span>
+                          </div>
+                          <textarea
+                            rows={3}
+                            value={omrKeyText}
+                            onChange={(e) => setOmrKeyText(e.target.value)}
+                            placeholder="Example: 1:A, 2:C, 3:B, 4:D, 5:A  (or simply paste ABCDAB...)"
+                            className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Marks per Correct Answer
+                            </label>
+                            <input
+                              type="number"
+                              min="0.25"
+                              step="0.25"
+                              value={omrMarksCorrect}
+                              onChange={(e) => setOmrMarksCorrect(parseFloat(e.target.value) || 1)}
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Negative Marks per Wrong
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.25"
+                              value={omrNegativeMarks}
+                              onChange={(e) => setOmrNegativeMarks(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Evaluation Mode
+                            </label>
+                            <select
+                              value={omrKeyMode}
+                              onChange={(e) => setOmrKeyMode(e.target.value as OmrEvaluationMode)}
+                              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            >
+                              <option value="evaluator-password">Password-Protected Evaluate (After Submit)</option>
+                              <option value="immediate">Immediate Score on Candidate Save / Submit</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {omrKeyMode === 'evaluator-password' && (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                              Evaluator Password (Encrypts Hidden Key with AES-256-GCM)
+                            </label>
+                            <input
+                              type="password"
+                              value={omrKeyPassword}
+                              onChange={(e) => setOmrKeyPassword(e.target.value)}
+                              placeholder="Enter secret password for evaluator unlocking"
+                              className="w-full max-w-md px-3 py-1.5 text-xs rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  </>
+                  )}
+                </div>
               </div>
             )}
 
@@ -4696,8 +6011,10 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
               </div>
             )}
 
-            {/* Primary Action Button (hidden in PDF Forms fixed-viewport mode since Build button is frozen in top bar) */}
-            {!(selectedTool === 'forms' && (showOfficeDraftEditor || isFormsFixedViewport)) && (
+            {/* Primary Action Button (hidden in PDF Forms fixed-viewport mode, Protect Verify tab, or OMR Evaluate tab) */}
+            {!(selectedTool === 'forms' && (showOfficeDraftEditor || isFormsFixedViewport)) &&
+              !(selectedTool === 'protect' && protectTab === 'verify') &&
+              !(selectedTool === 'omr-generator' && omrSubTab === 'evaluate') && (
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -4710,9 +6027,17 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                   ? t('tools.processing')
                   : selectedTool === 'forms'
                     ? 'Generate Fillable PDF'
-                    : selectedTool === 'batch-process'
-                      ? `Process ${batchFiles.length || ''} PDFs & Download ZIP`
-                      : `${t('tools.run')} ${t(currentToolMeta.labelKey)}`}
+                    : selectedTool === 'omr-generator'
+                      ? 'Generate Fillable OMR Answer Sheet'
+                      : selectedTool === 'protect'
+                        ? protectEnableBlockchain && protectEnablePassword
+                          ? 'Encrypt & Seal on Blockchain'
+                          : protectEnableBlockchain
+                            ? 'Seal PDF on Blockchain'
+                            : 'Protect PDF with Password'
+                        : selectedTool === 'batch-process'
+                          ? `Process ${batchFiles.length || ''} PDFs & Download ZIP`
+                          : `${t('tools.run')} ${t(currentToolMeta.labelKey)}`}
               </button>
 
               {busy && (selectedTool === 'print-ready' || selectedTool === 'batch-process') && (
@@ -4860,6 +6185,14 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
           </div>
         </section>
       </div>
+
+      <OmrScorecardModal
+        open={Boolean(activeEvalModalReport)}
+        title={activeEvalModalReport?.fileName || 'OMR Scorecard'}
+        requiresPassword={false}
+        report={activeEvalModalReport}
+        onClose={() => setActiveEvalModalReport(null)}
+      />
     </div>
   );
 };

@@ -4,6 +4,7 @@ export type FeatureToolId =
   | 'page-numbers'
   | 'watermark'
   | 'crop'
+  | 'protect'
   | 'unlock'
   | 'repair'
   | 'pdfa'
@@ -13,6 +14,7 @@ export type FeatureToolId =
   | 'ppt-to-pdf'
   | 'html-to-pdf'
   | 'forms'
+  | 'omr-generator'
   | 'compare'
   | 'redact'
   | 'print-ready'
@@ -91,7 +93,47 @@ export const FEATURE_PAGES: FeaturePageDef[] = [
           'No. All form design, field embedding, and PDF generation run 100% locally in your browser memory—no files are sent to external servers.',
       },
     ],
-    relatedSlugs: ['sign-pdf', 'edit-pdf-text', 'word-to-pdf', 'excel-to-pdf'],
+    relatedSlugs: ['omr-sheet-generator', 'sign-pdf', 'edit-pdf-text', 'word-to-pdf', 'excel-to-pdf'],
+    priority: '0.9',
+  },
+  {
+    slug: 'omr-sheet-generator',
+    path: '/tools/omr-sheet-generator',
+    name: 'Fillable OMR Answer Sheet Generator',
+    shortLabel: 'OMR Answer Sheet',
+    category: 'PDF Tools & Forms',
+    section: 'tools',
+    toolId: 'omr-generator',
+    title: 'Free Fillable OMR Answer Sheet Generator (A-Z, 1-99) | 123PDFWORLD',
+    description:
+      'Generate custom interactive fillable OMR Answer Sheet PDFs directly without uploading any file. Pick 1–500 questions and custom options (A–Z, 1–99, 0–99, T/F).',
+    h1: 'Free Online Fillable OMR Answer Sheet Generator (No Upload Needed)',
+    intro:
+      'Create print-ready and interactively fillable OMR Answer Sheet PDFs from scratch in seconds with zero file upload. Choose any number of questions (1–500) and any option format—A–Z (up to 26 bubbles), 1–99 (up to 99 bubbles), 0–99, True/False, or custom labels—with automatic multi-column layout and multi-page pagination.',
+    highlights: [
+      'Zero document upload required—configure questions and option bubbles and generate an interactive PDF directly.',
+      'Flexible option sets: A–Z (2–26 options), Numbers 1–99, Zero-Indexed 0–99, True/False, or custom comma-separated labels.',
+      'Supports 1–500 questions with automatic column packing, multi-row bubble wrapping, and multi-page numbering.',
+      'Optional fillable Candidate Name, Roll/ID, Date, and Set Code header fields plus corner OMR registration marks.',
+    ],
+    howToSteps: [
+      'Enter your sheet title and choose the number of questions (1 to 500).',
+      'Select your option format (A–Z, 1–99, 0–99, True/False, or Custom) and number of options per question.',
+      'Click Generate Fillable OMR Answer Sheet to preview live, download, or save directly to Home.',
+    ],
+    faqs: [
+      {
+        question: 'Do I need to upload an existing PDF to create an OMR answer sheet?',
+        answer:
+          'No. The OMR Answer Sheet Generator creates a fresh multi-page fillable PDF directly in your browser with zero file upload.',
+      },
+      {
+        question: 'Can I create OMR sheets with more than 4 options, such as A–Z or 1–99?',
+        answer:
+          'Yes. You can select up to 26 letter options (A–Z) or up to 99 numeric options (1–99 / 0–99) per question, and bubbles wrap neatly across rows automatically.',
+      },
+    ],
+    relatedSlugs: ['pdf-form', 'print-ready-pdf', 'page-numbers', 'watermark'],
     priority: '0.9',
   },
   {
@@ -1352,6 +1394,9 @@ export function findFeaturePageByPath(pathname: string): FeaturePageDef | null {
   // Friendly aliases (e.g. /tools/forms -> /tools/pdf-form)
   if (normalized === '/tools/forms' || normalized === '/tools/pdf-forms') {
     return FEATURE_PAGES_BY_SLUG['pdf-form'] || null;
+  }
+  if (normalized === '/tools/omr-generator' || normalized === '/tools/omr') {
+    return FEATURE_PAGES_BY_SLUG['omr-sheet-generator'] || null;
   }
   if (normalized === '/tools/crop') return FEATURE_PAGES_BY_SLUG['crop-pdf'] || null;
   if (normalized === '/tools/unlock') return FEATURE_PAGES_BY_SLUG['unlock-pdf'] || null;

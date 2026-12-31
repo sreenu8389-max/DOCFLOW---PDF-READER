@@ -31,6 +31,7 @@ import {
   type DonationSubmitResult,
   type DonorRegion,
 } from '../lib/donations';
+import { getDocFlowNative } from '../types/docflowNative';
 
 interface SupportDonateModalProps {
   open: boolean;
@@ -58,9 +59,15 @@ export function SupportDonateModal({
   const [mobile, setMobile] = useState('');
   const [reference, setReference] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [qrImgFailed, setQrImgFailed] = useState(false);
+  const [upiNotice, setUpiNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<DonationSubmitResult | null>(null);
+
+  const nativeBridge = getDocFlowNative();
+  const isNativeAndroid = nativeBridge?.platform === 'android';
+  const isNativeDesktop = Boolean(nativeBridge?.isNativeDesktop && !isNativeAndroid);
 
   useEffect(() => {
     if (!open) return;
@@ -100,6 +107,20 @@ export function SupportDonateModal({
       input.remove();
       setCopiedUpi(true);
       setTimeout(() => setCopiedUpi(false), 2200);
+    }
+  };
+
+  const handleOpenExternalUrl = (e: React.MouseEvent<HTMLAnchorElement>, url: string, nextMethod: DonationMethod) => {
+    setMethod(nextMethod);
+    setUpiNotice(null);
+    if (nativeBridge?.openExternal) {
+      e.preventDefault();
+      void Promise.resolve(nativeBridge.openExternal(url)).then((opened) => {
+        if (opened === false && url.startsWith('upi://')) {
+          void handleCopyUpi();
+          setUpiNotice('No UPI app detected on this device. UPI ID copied — paste it into GPay, PhonePe, or Paytm.');
+        }
+      });
     }
   };
 
@@ -280,12 +301,23 @@ export function SupportDonateModal({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
                   {/* UPI QR Card */}
                   <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0b1120]/60 p-4 flex flex-col items-center text-center space-y-3">
-                    <div className="w-full max-w-[230px] rounded-xl bg-white p-2 shadow-xs border border-slate-200">
-                      <img
-                        src={DONATION_QR_IMAGE_PATH}
-                        alt={`${DONATION_UPI_PAYEE_NAME} UPI QR Code (${DONATION_UPI_ID})`}
-                        className="w-full h-auto rounded-lg block"
-                      />
+                    <div className="w-[208px] h-[208px] rounded-xl bg-white p-2 shadow-xs border border-slate-200 flex items-center justify-center overflow-hidden">
+                      {!qrImgFailed ? (
+                        <img
+                          src={DONATION_QR_IMAGE_PATH}
+                          alt={`UPI QR Code (${DONATION_UPI_ID})`}
+                          referrerPolicy="no-referrer"
+                          onError={() => setQrImgFailed(true)}
+                          className="w-full h-full object-contain rounded-md block"
+                          draggable={false}
+                        />
+                      ) : (
+                        <div className="p-3 text-center space-y-1.5">
+                          <Smartphone className="w-7 h-7 text-blue-600 mx-auto" />
+                          <div className="text-xs font-semibold text-slate-800">Pay via UPI ID</div>
+                          <div className="text-[11px] font-mono text-blue-700 break-all">{DONATION_UPI_ID}</div>
+                        </div>
+                      )}
                     </div>
                     <div className="w-full space-y-2">
                       <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -316,14 +348,25 @@ export function SupportDonateModal({
                           )}
                         </button>
                       </div>
-                      <a
-                        href={buildDonationUpiDeepLink()}
-                        onClick={() => setMethod('upi')}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors"
-                      >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        Open in UPI App (GPay / PhonePe / Paytm)
-                      </a>
+                      {isNativeDesktop ? (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Scan this QR code with GPay, PhonePe, Paytm, or any UPI app on your phone.
+                        </p>
+                      ) : (
+                        <a
+                          href={buildDonationUpiDeepLink()}
+                          onClick={(e) => handleOpenExternalUrl(e, buildDonationUpiDeepLink(), 'upi')}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          Open in UPI App (GPay / PhonePe / Paytm)
+                        </a>
+                      )}
+                      {upiNotice && (
+                        <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                          {upiNotice}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -353,7 +396,7 @@ export function SupportDonateModal({
                       href={BUY_ME_A_COFFEE_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() => setMethod('buymeacoffee')}
+                      onClick={(e) => handleOpenExternalUrl(e, BUY_ME_A_COFFEE_URL, 'buymeacoffee')}
                       className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-xs"
                     >
                       <Coffee className="w-4 h-4" />
@@ -378,7 +421,7 @@ export function SupportDonateModal({
                     href={BUY_ME_A_COFFEE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => setMethod('buymeacoffee')}
+                    onClick={(e) => handleOpenExternalUrl(e, BUY_ME_A_COFFEE_URL, 'buymeacoffee')}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-xs whitespace-nowrap shrink-0"
                   >
                     <Coffee className="w-4 h-4" />
