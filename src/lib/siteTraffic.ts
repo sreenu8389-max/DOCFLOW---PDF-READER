@@ -1,7 +1,6 @@
 import {
   collection,
   doc,
-  getDoc,
   getDocs,
   increment,
   limit,
@@ -108,21 +107,6 @@ function isTrackableWebRuntime(): boolean {
   return true;
 }
 
-let connectionTested = false;
-
-async function testFirestoreConnectionOnce(): Promise<void> {
-  if (connectionTested || !isTrackableWebRuntime()) return;
-  connectionTested = true;
-  try {
-    // In firebase/firestore/lite, getDoc always fetches directly from the Firestore server over HTTPS REST.
-    await getDoc(doc(db, 'site_rating_summary', 'global'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
 export function getUtcDateKey(date = new Date()): string {
   const y = date.getUTCFullYear();
   const m = String(date.getUTCMonth() + 1).padStart(2, '0');
@@ -191,8 +175,6 @@ export function recordSiteTrafficHit(pagePath: string): void {
     return;
   }
 
-  void testFirestoreConnectionOnce();
-
   const dateKey = getUtcDateKey();
   const routeKey = mapPathToRouteKey(normalized);
   const state = readSessionState(dateKey);
@@ -211,7 +193,6 @@ export function recordSiteTrafficHit(pagePath: string): void {
     routes: { ...state.routes, [routeKey]: true },
   });
 
-  const docPath = `${TRAFFIC_COLLECTION}/${dateKey}`;
   void setDoc(
     doc(db, TRAFFIC_COLLECTION, dateKey),
     {
@@ -226,10 +207,9 @@ export function recordSiteTrafficHit(pagePath: string): void {
     },
     { merge: true },
   )
-    .catch((err) => {
+    .catch(() => {
       // Restore session flag on transient failure so next navigation retries cleanly
       writeSessionState(dateKey, state);
-      console.warn(`Traffic hit skipped for ${docPath}:`, err instanceof Error ? err.message : err);
     })
     .finally(() => {
       inFlightHits.delete(flightKey);

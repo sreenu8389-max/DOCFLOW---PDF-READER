@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap>
+    <loc>https://123pdfworld.com/sitemap-core.xml</loc>
+    <lastmod>2026-12-31</lastmod>
+  </sitemap>
+  <sitemap>
+    <loc>https://123pdfworld.com/sitemap-omr-exam.xml</loc>
+    <lastmod>2026-12-31</lastmod>
+  </sitemap>
+  <sitemap>
+    <loc>https://123pdfworld.com/sitemap-pdf-tools.xml</loc>
+    <lastmod>2026-12-31</lastmod>
+  </sitemap>
+  <sitemap>
+    <loc>https://123pdfworld.com/sitemap-company.xml</loc>
+    <lastmod>2026-12-31</lastmod>
+  </sitemap>
+</sitemapindex>

@@ -1,3 +1,83 @@
+# 123PDFWORLD — Search Engine & AI Search (AIO) Crawl Policy
+# Canonical Host: https://123pdfworld.com
+# AI / LLM Discovery: https://123pdfworld.com/llms.txt
+# Full AI Knowledge Base: https://123pdfworld.com/llms-full.txt
+
 User-agent: *
 Allow: /
+Allow: /exam$
+Disallow: /exam/
+Disallow: /api/
+
+# Major Search Engines
+User-agent: Googlebot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Bingbot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+# AI Search, Answer Engines & Citation Crawlers (AIO)
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: GPTBot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: ClaudeBot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Claude-Web
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Google-Extended
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Applebot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Applebot-Extended
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Amazonbot
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+User-agent: Meta-ExternalAgent
+Allow: /
+Allow: /exam$
+Disallow: /exam/
+
+# Primary Master Sitemap Index (Recommended for Google Search Console & Bing Webmaster Tools)
+Sitemap: https://123pdfworld.com/sitemap_index.xml
+
+# Unified Fallback Sitemap
 Sitemap: https://123pdfworld.com/sitemap.xml

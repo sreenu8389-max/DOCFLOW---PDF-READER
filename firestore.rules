@@ -420,6 +420,108 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProctoredExam(data, examId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'title', 'setCode', 'instructions',
+          'durationMinutes', 'questionCount', 'startQuestionNumber', 'options',
+          'multiSelect', 'resultMode', 'marksPerCorrect', 'negativeMarks',
+          'requireCamera', 'lockScreenSwitch', 'maxViolations', 'isActive',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'title', 'setCode', 'instructions',
+          'durationMinutes', 'questionCount', 'startQuestionNumber', 'options',
+          'multiSelect', 'resultMode', 'marksPerCorrect', 'negativeMarks',
+          'weightedScoring', 'requireCamera', 'lockScreenSwitch', 'maxViolations',
+          'isActive', 'questionPrompts', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == examId
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.setCode is string && data.setCode.size() >= 1 && data.setCode.size() <= 16
+        && data.instructions is string && data.instructions.size() <= 2000
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 600
+        && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 200
+        && data.startQuestionNumber is int && data.startQuestionNumber >= 1 && data.startQuestionNumber <= 1000
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 26 && data.options[0] is string
+        && data.multiSelect is bool
+        && data.resultMode in ['direct', 'examiner']
+        && data.marksPerCorrect is number && data.marksPerCorrect >= 0 && data.marksPerCorrect <= 100
+        && data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 100
+        && (!('weightedScoring' in data) || data.weightedScoring is bool)
+        && data.requireCamera is bool
+        && data.lockScreenSwitch is bool
+        && data.maxViolations is int && data.maxViolations >= 0 && data.maxViolations <= 20
+        && data.isActive is bool
+        && (!('questionPrompts' in data) || (data.questionPrompts is map && data.questionPrompts.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProctoredExamKey(data, examId) {
+      return data.keys().hasAll(['examId', 'ownerId', 'answers', 'updatedAt'])
+        && data.keys().hasOnly(['examId', 'ownerId', 'answers', 'optionMarks', 'updatedAt'])
+        && isValidId(data.examId)
+        && data.examId == examId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.answers is map && data.answers.size() <= 200
+        && (!('optionMarks' in data) || (data.optionMarks is map && data.optionMarks.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProctoredExamSubmission(data, examId, submissionId) {
+      return data.keys().hasAll([
+          'id', 'examId', 'examOwnerId', 'candidateUid', 'candidateName',
+          'candidateEmail', 'rollNumber', 'answers', 'startedAtIso',
+          'submittedAtIso', 'durationSeconds', 'cameraEnabled',
+          'tabSwitchCount', 'fullscreenExitCount', 'violationLog',
+          'status', 'resultPublished', 'correctCount', 'wrongCount',
+          'unattemptedCount', 'finalScore', 'maxScore', 'percentage',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'examId', 'examOwnerId', 'candidateUid', 'candidateName',
+          'candidateEmail', 'rollNumber', 'answers', 'startedAtIso',
+          'submittedAtIso', 'durationSeconds', 'cameraEnabled',
+          'tabSwitchCount', 'fullscreenExitCount', 'violationLog',
+          'status', 'resultPublished', 'correctCount', 'wrongCount',
+          'unattemptedCount', 'finalScore', 'maxScore', 'percentage',
+          'evaluatedAtIso', 'autoSubmittedReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == submissionId
+        && isValidId(data.examId)
+        && data.examId == examId
+        && isValidId(data.examOwnerId)
+        && isValidId(data.candidateUid)
+        && data.candidateName is string && data.candidateName.size() >= 1 && data.candidateName.size() <= 120
+        && data.candidateEmail is string && data.candidateEmail.size() >= 3 && data.candidateEmail.size() <= 256
+        && data.rollNumber is string && data.rollNumber.size() <= 64
+        && data.answers is map && data.answers.size() <= 200
+        && data.startedAtIso is string && data.startedAtIso.size() >= 10 && data.startedAtIso.size() <= 40
+        && data.submittedAtIso is string && data.submittedAtIso.size() >= 10 && data.submittedAtIso.size() <= 40
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && data.cameraEnabled is bool
+        && data.tabSwitchCount is int && data.tabSwitchCount >= 0 && data.tabSwitchCount <= 500
+        && data.fullscreenExitCount is int && data.fullscreenExitCount >= 0 && data.fullscreenExitCount <= 500
+        && data.violationLog is list && data.violationLog.size() <= 50 && (data.violationLog.size() == 0 || data.violationLog[0] is string)
+        && data.status in ['submitted', 'evaluated']
+        && data.resultPublished is bool
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 200
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 200
+        && data.unattemptedCount is int && data.unattemptedCount >= 0 && data.unattemptedCount <= 200
+        && data.finalScore is number && data.finalScore >= -20000 && data.finalScore <= 20000
+        && data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 20000
+        && data.percentage is number && data.percentage >= -100 && data.percentage <= 100
+        && (!('evaluatedAtIso' in data) || (data.evaluatedAtIso is string && data.evaluatedAtIso.size() <= 40))
+        && (!('autoSubmittedReason' in data) || (data.autoSubmittedReason is string && data.autoSubmittedReason.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules (123PDFWORLD) ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -889,6 +991,147 @@ service cloud.firestore {
           )
         );
       allow delete: if false;
+    }
+
+    // --- Proctored Online Examinations (Shared Link + Camera + Anti-Tab-Switch) ---
+    match /proctored_exams/{examId} {
+      // Single exam fetch by shared link ID requires verified Google login (no anonymous scraping)
+      allow get: if isVerified() && isValidId(examId);
+      // Listing is strictly restricted to the examiner's own exams (or admin)
+      allow list: if isVerified()
+        && request.query.limit <= 100
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(examId)
+        && isValidProctoredExam(incoming(), examId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(examId)
+        && isValidProctoredExam(incoming(), examId)
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'setCode', 'instructions', 'durationMinutes', 'resultMode',
+          'marksPerCorrect', 'negativeMarks', 'weightedScoring', 'requireCamera',
+          'lockScreenSwitch', 'maxViolations', 'isActive', 'questionPrompts', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(examId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Protected Answer Key (examiner-only when resultMode == 'examiner'; readable on submit when 'direct')
+      match /private/{keyId} {
+        allow get: if isVerified()
+          && isValidId(examId)
+          && keyId == 'answerKey'
+          && (
+            (resource == null && get(/databases/$(database)/documents/proctored_exams/$(examId)).data.ownerId == request.auth.uid)
+            || (
+              resource != null
+              && (
+                existing().ownerId == request.auth.uid
+                || isAdmin()
+                || get(/databases/$(database)/documents/proctored_exams/$(examId)).data.resultMode == 'direct'
+              )
+            )
+          );
+        allow list: if false;
+        allow create: if isVerified()
+          && isValidId(examId)
+          && keyId == 'answerKey'
+          && isValidProctoredExamKey(incoming(), examId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/proctored_exams/$(examId))
+          && get(/databases/$(database)/documents/proctored_exams/$(examId)).data.ownerId == request.auth.uid;
+        allow update: if isVerified()
+          && isValidId(examId)
+          && keyId == 'answerKey'
+          && isValidProctoredExamKey(incoming(), examId)
+          && (existing().ownerId == request.auth.uid || isAdmin())
+          && incoming().examId == existing().examId
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'optionMarks', 'updatedAt']);
+        allow delete: if isVerified()
+          && isValidId(examId)
+          && keyId == 'answerKey'
+          && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // Candidate Submissions (keyed by candidateUid to enforce 1 submission per candidate per exam)
+      match /submissions/{submissionId} {
+        allow get: if isVerified()
+          && isValidId(examId)
+          && isValidId(submissionId)
+          && (
+            resource == null
+            || existing().candidateUid == request.auth.uid
+            || existing().examOwnerId == request.auth.uid
+            || isAdmin()
+          );
+        allow list: if isVerified()
+          && isValidId(examId)
+          && request.query.limit <= 200
+          && (
+            existing().examOwnerId == request.auth.uid
+            || existing().candidateUid == request.auth.uid
+            || isAdmin()
+          );
+        allow create: if isVerified()
+          && isValidId(examId)
+          && isValidId(submissionId)
+          && submissionId == request.auth.uid
+          && isValidProctoredExamSubmission(incoming(), examId, submissionId)
+          && incoming().candidateUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/proctored_exams/$(examId))
+          && get(/databases/$(database)/documents/proctored_exams/$(examId)).data.isActive == true
+          && incoming().examOwnerId == get(/databases/$(database)/documents/proctored_exams/$(examId)).data.ownerId
+          && (
+            (
+              get(/databases/$(database)/documents/proctored_exams/$(examId)).data.resultMode == 'examiner'
+              && incoming().status == 'submitted'
+              && incoming().resultPublished == false
+            )
+            || (
+              get(/databases/$(database)/documents/proctored_exams/$(examId)).data.resultMode == 'direct'
+              && incoming().status == 'evaluated'
+              && incoming().resultPublished == true
+            )
+          );
+        allow update: if isVerified()
+          && isValidId(examId)
+          && isValidId(submissionId)
+          && isValidProctoredExamSubmission(incoming(), examId, submissionId)
+          && (existing().examOwnerId == request.auth.uid || isAdmin())
+          && incoming().id == existing().id
+          && incoming().examId == existing().examId
+          && incoming().examOwnerId == existing().examOwnerId
+          && incoming().candidateUid == existing().candidateUid
+          && incoming().candidateName == existing().candidateName
+          && incoming().candidateEmail == existing().candidateEmail
+          && incoming().rollNumber == existing().rollNumber
+          && incoming().answers == existing().answers
+          && incoming().startedAtIso == existing().startedAtIso
+          && incoming().submittedAtIso == existing().submittedAtIso
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'resultPublished', 'correctCount', 'wrongCount',
+            'unattemptedCount', 'finalScore', 'maxScore', 'percentage',
+            'evaluatedAtIso', 'updatedAt'
+          ]);
+        allow delete: if isVerified()
+          && isValidId(examId)
+          && isValidId(submissionId)
+          && (existing().examOwnerId == request.auth.uid || isAdmin());
+      }
     }
   }
 }

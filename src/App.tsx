@@ -17,12 +17,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PlayCircle,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Upload,
   Wrench,
   X,
 } from 'lucide-react';
+import type { ProctoredExamStudioPrefill } from './components/ProctoredExamStudio';
 import {
   ensureFreshDriveTokenIfKeptLoggedIn,
   getDriveAccessToken,
@@ -154,6 +156,12 @@ const SupportDonateModal = lazy(() =>
 const DemoVideoModal = lazy(() =>
   import('./components/DemoVideoModal').then((m) => ({ default: m.DemoVideoModal })),
 );
+const ProctoredExamRoom = lazy(() =>
+  import('./components/ProctoredExamRoom').then((m) => ({ default: m.ProctoredExamRoom })),
+);
+const ProctoredExamStudio = lazy(() =>
+  import('./components/ProctoredExamStudio').then((m) => ({ default: m.ProctoredExamStudio })),
+);
 
 const ToolFallback = () => (
   <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 bg-slate-50 dark:bg-[#0b1120]">
@@ -181,6 +189,17 @@ function parseLegalRoute(pathname: string): LegalPageKind | null {
   if (p === '/terms-and-conditions' || p === '/terms') return 'terms-and-conditions';
   if (p === '/support' || p === '/help') return 'support';
   if (p === '/about' || p === '/developer' || p === '/team' || p === '/founders') return 'about';
+  return null;
+}
+
+type ProctoredRouteState = { mode: 'room'; examId: string } | null;
+
+function parseProctoredExamRoute(pathname: string): ProctoredRouteState {
+  const trimmed = pathname.replace(/\/+$/, '');
+  const roomMatch = trimmed.match(/^\/exam\/([a-zA-Z0-9_-]+)$/i);
+  if (roomMatch && roomMatch[1]) {
+    return { mode: 'room', examId: roomMatch[1] };
+  }
   return null;
 }
 
@@ -231,6 +250,10 @@ function DocFlowShell() {
     if (typeof window === 'undefined') return null;
     return parseLegalRoute(window.location.pathname);
   });
+  const [proctoredRoute, setProctoredRoute] = useState<ProctoredRouteState>(() => {
+    if (typeof window === 'undefined') return null;
+    return parseProctoredExamRoute(window.location.pathname);
+  });
   const [readerMode, setReaderMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     if (getDocFlowNative()?.isNativeDesktop) return true;
@@ -258,6 +281,9 @@ function DocFlowShell() {
     return findFeaturePageByPath(window.location.pathname)?.toolId;
   });
   const activeFeaturePage = activeFeatureSlug ? FEATURE_PAGES_BY_SLUG[activeFeatureSlug] || null : null;
+  const [examStudioPrefill, setExamStudioPrefill] = useState<ProctoredExamStudioPrefill | undefined>(
+    undefined,
+  );
   // Keep visited tool tabs mounted so OCR, conversions, compression & scans continue running in background when switching tabs
   const [visitedSections, setVisitedSections] = useState<Record<WorkspaceSection, boolean>>(() => {
     const initial: WorkspaceSection =
@@ -268,6 +294,7 @@ function DocFlowShell() {
       scanner: initial === 'scanner',
       organizer: initial === 'organizer',
       tools: initial === 'tools',
+      exam: initial === 'exam',
       'ai-studio': initial === 'ai-studio',
       downloads: initial === 'downloads',
     };
@@ -365,6 +392,7 @@ function DocFlowShell() {
 
   const navigateSection = useCallback((nextSection: WorkspaceSection) => {
     setLegalPage(null);
+    setProctoredRoute(null);
     setReaderMode(false);
     setActiveFeatureSlug(null);
     setSection(nextSection);
@@ -381,6 +409,7 @@ function DocFlowShell() {
     const feat = FEATURE_PAGES_BY_SLUG[slug.toLowerCase()];
     if (!feat) return;
     setLegalPage(null);
+    setProctoredRoute(null);
     setReaderMode(false);
     setActiveFeatureSlug(feat.slug);
     if (feat.toolId) {
@@ -395,6 +424,29 @@ function DocFlowShell() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
+
+  const openProctoredExamRoom = useCallback((examId: string) => {
+    const cleanId = examId.trim();
+    if (!cleanId) return;
+    setLegalPage(null);
+    setReaderMode(false);
+    setProctoredRoute({ mode: 'room', examId: cleanId });
+    if (typeof window !== 'undefined') {
+      const nextPath = `/exam/${encodeURIComponent(cleanId)}`;
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const openExamWorldWithPrefill = useCallback(
+    (prefill: ProctoredExamStudioPrefill) => {
+      setExamStudioPrefill({ ...prefill, importNonce: Date.now() });
+      navigateSection('exam');
+    },
+    [navigateSection],
+  );
 
   const handleSelectedToolChange = useCallback((toolId: FeatureToolId) => {
     setActiveToolId(toolId);
@@ -573,9 +625,11 @@ function DocFlowShell() {
   useEffect(() => {
     const onPopState = () => {
       const nextLegal = parseLegalRoute(window.location.pathname);
+      const nextProctored = parseProctoredExamRoute(window.location.pathname);
       setLegalPage(nextLegal);
+      setProctoredRoute(nextProctored);
       setReaderMode(isReaderUrl(window.location));
-      if (!nextLegal) {
+      if (!nextLegal && !nextProctored) {
         const feat = findFeaturePageByPath(window.location.pathname);
         setActiveFeatureSlug(feat?.slug || null);
         if (feat?.toolId) {
@@ -584,9 +638,27 @@ function DocFlowShell() {
         setSection(parseSectionRoute(window.location.pathname));
       }
     };
+    const onOpenExamEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ examId?: string }>).detail;
+      if (detail?.examId) {
+        openProctoredExamRoom(detail.examId);
+      }
+    };
+    const onConvertToExamEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<ProctoredExamStudioPrefill>).detail;
+      if (detail) {
+        openExamWorldWithPrefill(detail);
+      }
+    };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+    window.addEventListener('docflow:open-proctored-exam', onOpenExamEvent);
+    window.addEventListener('docflow:convert-to-exam', onConvertToExamEvent);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('docflow:open-proctored-exam', onOpenExamEvent);
+      window.removeEventListener('docflow:convert-to-exam', onConvertToExamEvent);
+    };
+  }, [openProctoredExamRoom, openExamWorldWithPrefill]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -2372,6 +2444,16 @@ function DocFlowShell() {
         'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
     {
+      id: 'exam',
+      label: 'Exam World',
+      icon: ShieldCheck,
+      cartoonIcon: 'demo',
+      iconBg: 'bg-[#EEF2FF] text-[#4338CA] dark:bg-[#1E1B4B] dark:text-[#A5B4FC]',
+      iconColor: 'text-[#4338CA] dark:text-[#A5B4FC]',
+      activeClass:
+        'bg-[#312E81] text-white border-[#312E81] dark:bg-[#818CF8] dark:text-[#0F172A] dark:border-[#818CF8]',
+    },
+    {
       id: 'ai-studio',
       label: t('nav.ocrConvert'),
       icon: Sparkles,
@@ -2382,6 +2464,20 @@ function DocFlowShell() {
         'bg-[#0F172A] text-[#EDF2F7] border-[#0F172A] dark:bg-[#EDF2F7] dark:text-[#0F172A] dark:border-[#EDF2F7]',
     },
   ];
+
+  if (!readerMode && proctoredRoute?.mode === 'room') {
+    return (
+      <Suspense fallback={<ToolFallback />}>
+        <ProctoredExamRoom
+          examId={proctoredRoute.examId}
+          onExitToHome={() => {
+            setProctoredRoute(null);
+            navigateSection('exam');
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   if (legalPage) {
     return (
@@ -3508,6 +3604,50 @@ function DocFlowShell() {
             </div>
           )}
 
+          {visitedSections.exam && (
+            <div className={section === 'exam' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-y-auto bg-[#EFF3F8] dark:bg-[#0B1120]' : 'hidden'}>
+              <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--line)]">
+                  <div>
+                    <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-indigo-700 dark:text-indigo-400">
+                      EXAM WORLD · Core Proctored Examination Suite
+                    </p>
+                    <h1 className="font-display text-xl sm:text-2xl font-medium text-[#0F172A] dark:text-[#EDF2F7] mt-0.5">
+                      Online Proctored Examinations &amp; Evaluation Portal
+                    </h1>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Create shared-link exams from scratch or convert any Fillable PDF, Word (.docx), Excel (.xlsx), or OMR sheet directly into a webcam-proctored online test with print-ready highlighted score PDFs.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => navigateFeature('omr-sheet-generator')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 transition-colors whitespace-nowrap"
+                    >
+                      Open OMR World →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateFeature('pdf-form')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 transition-colors whitespace-nowrap"
+                    >
+                      Build Fillable PDF →
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 sm:p-6 shadow-xs">
+                  <Suspense fallback={<ToolFallback />}>
+                    <ProctoredExamStudio
+                      prefill={examStudioPrefill}
+                      onOpenExamRoute={openProctoredExamRoom}
+                    />
+                  </Suspense>
+                </div>
+              </div>
+            </div>
+          )}
+
           {visitedSections['ai-studio'] && (
             <div className={section === 'ai-studio' ? 'flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full' : 'hidden'}>
               <Suspense fallback={<ToolFallback />}>
@@ -3560,7 +3700,7 @@ function DocFlowShell() {
         aria-label="Mobile Navigation"
         className={`${
           section === 'tools' && formsFocusMode ? 'hidden' : 'lg:hidden grid'
-        } h-16 bg-[#FFFFFF] dark:bg-[#111827] border-t border-[var(--line)] grid-cols-6 shrink-0`}
+        } h-16 bg-[#FFFFFF] dark:bg-[#111827] border-t border-[var(--line)] grid-cols-7 shrink-0`}
       >
         {navItems.map((item) => {
           const active = section === item.id;

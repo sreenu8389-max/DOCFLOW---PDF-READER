@@ -17,28 +17,34 @@ export const DocFlowLogo: React.FC<DocFlowLogoProps> = ({
   redWordmarkClassName,
 }) => {
   if (layout === 'editorial') {
-    const markSize =
+    const thumbSize =
       size === 'sm'
-        ? 'text-base px-1.5 py-0'
+        ? 'w-6 h-6 p-0.5'
         : size === 'lg'
-          ? 'text-2xl px-2.5 py-0.5'
-          : 'text-[1.15rem] sm:text-[1.3rem] px-2 py-0.5';
+          ? 'w-9 h-9 p-0.5'
+          : 'w-7 h-7 sm:w-8 sm:h-8 p-0.5';
     const titleSize =
       size === 'sm'
         ? 'text-xs'
         : size === 'lg'
           ? 'text-base'
-          : 'text-[0.82rem] sm:text-[0.94rem]';
+          : 'text-[0.84rem] sm:text-[0.96rem]';
     return (
-      <span className="inline-flex items-baseline gap-2.5 shrink-0 select-none text-[#0F172A] dark:text-[#EDF2F7]">
+      <span className="inline-flex items-center gap-2 shrink-0 select-none text-[#0F172A] dark:text-[#EDF2F7]">
         <span
-          className={`font-display font-bold border border-[#0F172A] dark:border-[#EDF2F7]/70 bg-[#FFFFFF] dark:bg-[#111827] tracking-[-0.02em] leading-tight ${markSize}`}
+          className={`${thumbSize} rounded-md bg-[#FFFFFF] border border-[#0F172A]/20 dark:border-[#EDF2F7]/25 shadow-xs overflow-hidden flex items-center justify-center shrink-0`}
         >
-          123
+          <img
+            src={logo123PdfWorld}
+            alt="123PDFWORLD"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-contain scale-105"
+            draggable={false}
+          />
         </span>
         {showWordmark && (
           <span
-            className={`font-display font-normal tracking-[0.14em] uppercase leading-none whitespace-nowrap ${titleSize}`}
+            className={`font-display font-semibold tracking-[0.11em] uppercase leading-none whitespace-nowrap ${titleSize}`}
           >
             123PDF
             <span

@@ -1,273 +1,477 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://123pdfworld.com/</loc>
     <lastmod>2026-12-31</lastmod>
-    <changefreq>weekly</changefreq>
+    <changefreq>daily</changefreq>
     <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/og-card.jpg</image:loc>
+      <image:title>123PDFWORLD — PDF WORLD, OMR WORLD &amp; EXAM WORLD</image:title>
+      <image:caption>Free offline browser PDF editor, Universal OMR Engine, Proctored Online Exam Studio, Blockchain PDF protection, MCA V3 multi-DSC signing, and 22 Indian languages OCR.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/editor</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://123pdfworld.com/scanner</loc>
-    <lastmod>2026-12-31</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://123pdfworld.com/organize</loc>
-    <lastmod>2026-12-31</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/editor" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/editor" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/editor" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>123PDFWORLD PDF Viewer, In-Place Editor &amp; Digital Signer</image:title>
+      <image:caption>Edit PDF text directly on the page, sign with USB DSC tokens, read in 3D Flipbook mode, and listen with Read Aloud.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/tools</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools" />
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/scanner</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/scanner" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/scanner" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/scanner" />
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/organize</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/organize" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/organize" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/organize" />
   </url>
   <url>
     <loc>https://123pdfworld.com/convert</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/convert" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/convert" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/convert" />
   </url>
   <url>
     <loc>https://123pdfworld.com/downloads</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/downloads" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/downloads" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/downloads" />
   </url>
   <url>
     <loc>https://123pdfworld.com/astachamma/</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.85</priority>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/astachamma/" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/astachamma/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/astachamma/" />
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/exam</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/exam" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/exam" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/exam" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/og-card.jpg</image:loc>
+      <image:title>EXAM WORLD — Proctored Online Exam &amp; Weighted Scoring Studio</image:title>
+      <image:caption>Run camera-proctored online exams with anti-tab-switch lock, differentiated weighted option marks (A=5, B=4, C=3, D=2, E=1), PDF/Word/Excel preview &amp; edit workbench, and print-ready scored PDFs.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-form</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-form" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-form" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-form" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Fillable PDF Form Creator</image:title>
+      <image:caption>Create interactive fillable PDF forms with text boxes, dropdowns, OMR grids, Indic scripts, and countdown timers free in your browser with zero uploads.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/omr-sheet-generator</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/omr-sheet-generator" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/omr-sheet-generator" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/omr-sheet-generator" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Universal OMR Engine: Digital PDF, Paper Scan &amp; Online Exam</image:title>
+      <image:caption>Generate fillable OMR PDFs (1–500 Qs), optically scan printed paper OMR photos/PDFs, conduct timed online exams, grade Set A–D keys, and export rank lists &amp; Excel analytics offline.</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/tools/blockchain-pdf-protect</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/blockchain-pdf-protect" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/blockchain-pdf-protect" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/blockchain-pdf-protect" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Blockchain PDF Protection &amp; Tamper Verifier</image:title>
+      <image:caption>Industry-first offline Blockchain PDF Protection: embed a SHA-256 Merkle Tree + PoW hash-chained ledger seal, verify 1-byte tampering, and password-encrypt locally.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/page-numbers</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/page-numbers" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/page-numbers" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/page-numbers" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/watermark</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/watermark" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/watermark" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/watermark" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/crop-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/crop-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/crop-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/crop-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/unlock-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/unlock-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/unlock-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/unlock-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/repair-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/repair-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/repair-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/repair-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-to-pdfa</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-to-pdfa" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-to-pdfa" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-to-pdfa" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-to-markdown</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-to-markdown" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-to-markdown" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-to-markdown" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/word-to-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/word-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/word-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/word-to-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/excel-to-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/excel-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/excel-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/excel-to-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/ppt-to-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/ppt-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/ppt-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/ppt-to-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/html-to-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.75</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/html-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/html-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/html-to-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/compare-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/compare-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/compare-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/compare-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/redact-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/redact-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/redact-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/redact-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/print-ready-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/print-ready-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/print-ready-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/print-ready-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/batch-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/batch-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/batch-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/batch-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/merge-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/merge-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/merge-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/merge-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/split-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/split-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/split-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/split-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/compress-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/compress-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/compress-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/compress-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/reorder-rotate-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/reorder-rotate-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/reorder-rotate-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/reorder-rotate-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/edit-pdf-text</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/edit-pdf-text" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/edit-pdf-text" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/edit-pdf-text" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/sign-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/sign-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/sign-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/sign-pdf" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Sign PDF, Multi-DSC &amp; MCA V3 Forms</image:title>
+      <image:caption>True incremental multi-DSC USB token signing for MCA V3 PDFs (DIR-12, AOC-4, MGT-7) with DIN1###/DIN2### auto-detection, X.509 PFX, and handwritten eSign offline.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/flipbook-reader</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/flipbook-reader" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/flipbook-reader" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/flipbook-reader" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-read-aloud</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-read-aloud" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-read-aloud" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-read-aloud" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/translate-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/translate-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/translate-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/translate-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-ocr</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-ocr" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-ocr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-ocr" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Offline Telugu, Hindi, Tamil &amp; 22 Indian Languages PDF OCR</image:title>
+      <image:caption>Extract searchable Unicode text offline from scanned PDFs in Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Urdu &amp; English.</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-to-word</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-to-word" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-to-word" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-to-word" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-to-excel</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-to-excel" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-to-excel" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-to-excel" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-to-ppt</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-to-ppt" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-to-ppt" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-to-ppt" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/pdf-to-images</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-to-images" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-to-images" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-to-images" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/camera-pdf-scanner</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/camera-pdf-scanner" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/camera-pdf-scanner" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/camera-pdf-scanner" />
   </url>
   <url>
     <loc>https://123pdfworld.com/tools/photo-to-pdf</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/photo-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/photo-to-pdf" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/photo-to-pdf" />
   </url>
   <url>
     <loc>https://123pdfworld.com/about</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/about" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/about" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/about" />
   </url>
   <url>
     <loc>https://123pdfworld.com/support</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/support" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/support" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/support" />
   </url>
   <url>
     <loc>https://123pdfworld.com/privacy</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/privacy" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/privacy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/privacy" />
   </url>
   <url>
     <loc>https://123pdfworld.com/terms</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/terms" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/terms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/terms" />
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/astachamma/privacy-policy</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/astachamma/privacy-policy" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/astachamma/privacy-policy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/astachamma/privacy-policy" />
   </url>
 </urlset>

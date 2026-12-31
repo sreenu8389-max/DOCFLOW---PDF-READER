@@ -93,9 +93,9 @@
     platform: 'android',
     appVersion: (function () {
       try {
-        return String(bridge.getAppVersion() || '1.2.6');
+        return String(bridge.getAppVersion() || '1.2.7');
       } catch (_) {
-        return '1.2.6';
+        return '1.2.7';
       }
     })(),
 

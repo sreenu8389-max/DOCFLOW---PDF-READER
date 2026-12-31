@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.6). Leave empty for artifacts only.'
+        description: 'Optional version to publish as a GitHub Release & push OTA updates (e.g. 1.2.7). Leave empty for artifacts only.'
         required: false
-        default: '1.2.6'
+        default: '1.2.7'
         type: string
       msix_identity_name:
         description: 'Microsoft Store Package/Identity/Name'
@@ -338,10 +338,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Gradle 8.9
+      - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.9
+          gradle-version: 8.11.1
 
       - name: Resolve Android version metadata
         id: ver

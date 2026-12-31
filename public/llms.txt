@@ -1,22 +1,51 @@
-# 123PDFWORLD
+# 123PDFWORLD — One Platform. Every PDF. Every Examination.
 
-> 123PDFWORLD (https://123pdfworld.com) is a free, non-server, privacy-first browser PDF suite for viewing, editing, designing fillable forms, signing, scanning, organizing, compressing, batch processing, running multilingual OCR, and converting PDF files directly on the user's device.
+> 123PDFWORLD (https://123pdfworld.com) is a free, zero-upload, privacy-first integrated PDF, Digital Examination, and Universal OMR platform (**PDF WORLD · OMR WORLD · EXAM WORLD**) built by VIKSHIT BHARAT TECHNOLOGIES. Every core PDF workflow—in-place editing, fillable forms, Digital/Paper-Scan/Online OMR examinations with merit rank lists & Excel analytics, offline Blockchain PDF sealing, true incremental multi-DSC & MCA V3 signing, 22-Indian-language OCR, scanning, organizing, and Office conversion—runs 100% locally on the user's device.
+
+## AI & Search Discovery Endpoints
+
+- [Master XML Sitemap Index](https://123pdfworld.com/sitemap_index.xml): Segmented Google & Bing Sitemap Index covering Core Hubs, OMR & Exam World, all 34 PDF Tools, and Company/Policy pages.
+- [Full AI Knowledge Base (llms-full.txt)](https://123pdfworld.com/llms-full.txt): Complete structured reference with product specs, EXAM WORLD proctoring & weighted scoring rules, 22 Indic language details, and FAQs for accurate AI citations.
+- [Unified XML Sitemap](https://123pdfworld.com/sitemap.xml): Single-file XML sitemap listing all 48 canonical URLs.
+
+## Three Integrated Pillars
+
+- **PDF WORLD** (https://123pdfworld.com/editor, https://123pdfworld.com/tools): Full in-place PDF editor, 3D Flipbook, Read Aloud audiobook, merge/split/compress, live camera & flatbed scanner, 22-Indian-language OCR, Office converters, Blockchain PDF seal, and true incremental multi-DSC MCA V3 signing.
+- **OMR WORLD** (https://123pdfworld.com/tools/omr-sheet-generator): Universal OMR Engine supporting Mode 1 Digital Fillable OMR PDFs (1–500 Qs, Set A/B/C/D, hidden AES-256-GCM keys) and Mode 2 Paper OMR Optical Recognition (scanned PDFs or camera JPG/PNG/WebP photos aligned via 4 corner registration marks with visual overlays, confidence scoring, and human review overrides + audit trail).
+- **EXAM WORLD** (https://123pdfworld.com/exam): Proctored Online Examination Studio with shared candidate links, live webcam proctoring, anti-tab-switch fullscreen lock, differentiated weighted option marks (e.g. Option A=5, B=4, C=3, D=2, E=1), PDF/Word/Excel fillable form preview & edit workbench to direct online exam conversion, examiner-controlled Instant vs Manual/Bulk Evaluation (no live mid-exam score leaks), print-ready evaluated answer sheet PDFs, Multi-Set Answer Keys (Set A/B/C/D), unified Merit Rank Lists, question-wise difficulty item analysis, and 3-sheet Excel (.xlsx) exports.
+
+## Industry-First & Niche Innovations
+
+- **EXAM WORLD Proctored Online Exams & Weighted Scoring** (https://123pdfworld.com/exam): Convert any PDF, Word, Excel, or fillable OMR form—with full pre-publish visual preview & editing—into a camera-proctored online exam supporting custom per-option weighted marks (A=5, B=4, C=3, D=2, E=1), blind candidate exam mode, examiner Evaluate/Bulk Evaluate controls, and print-ready highlighted answer sheet PDFs.
+- **Universal OMR & Examination Engine** (https://123pdfworld.com/tools/omr-sheet-generator): One evaluation and analytics engine for Digital Fillable OMR PDFs, Optical Paper OMR Scans/Photos, and Timed Online Exams—with Set A/B/C/D keys, negative/partial marking, visual overlay overrides, rank lists, difficulty analysis, and Excel (.xlsx) reports.
+- **Blockchain PDF Protection & 1-Byte Tamper Verifier** (https://123pdfworld.com/tools/blockchain-pdf-protect): Offline SHA-256 Merkle Tree + proof-of-work hash-chained ledger embedded directly inside the PDF trailer with exportable .bcproof.json receipts and optional 128-bit password encryption.
+- **True Incremental Multi-DSC & MCA V3 PDF Signing** (https://123pdfworld.com/tools/sign-pdf): ISO 32000 incremental PDF updates so sequential Director and Practicing CA/CS USB DSC hardware token signatures never invalidate earlier signatures on Indian MCA V3 forms (DIR-12, AOC-4, MGT-7), with automatic DIN1### and DIN2### signature box detection.
+- **Fillable PDF Form Creator & Timed Exam Mode** (https://123pdfworld.com/tools/pdf-form): Visual AcroForm builder with countdown timer, Start/Continue gate, copy-paste blocking, word limits, native Indic Unicode font embedding, and 1-click conversion into EXAM WORLD.
+
+## Native Indic Language Support (All 22 Scheduled Indian Languages)
+
+123PDFWORLD provides native offline OCR, in-place PDF text editing, form typing, translation, and Read Aloud voice synthesis for:
+- **Telugu (తెలుగు)**, **Hindi (हिन्दी)**, **Tamil (தமிழ்)**, **Kannada (ಕನ್ನಡ)**, **Malayalam (മലയാളം)**, **Bengali (বাংলা)**, **Marathi (मराठी)**, **Gujarati (ગુજરાતી)**, **Punjabi (ਪੰਜਾਬੀ)**, **Odia (ଓଡ଼ିଆ)**, **Assamese (অসমীয়া)**, **Urdu (اردو)**, **Sanskrit (संस्कृतम्)**, Konkani, Maithili, Manipuri, Nepali, Bodo, Dogri, Kashmiri, Santali, and Sindhi—plus English and 40+ global languages.
 
 ## Core Hub Pages
 
-- [Home & Document Library](https://123pdfworld.com/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.
-- [PDF Viewer, Editor & Digital Signer](https://123pdfworld.com/editor): Direct in-place text editing, annotations, eSign, X.509 & USB DSC signing, 3D Flipbook mode, and Read Aloud.
-- [All PDF Tools Suite](https://123pdfworld.com/tools): Complete collection of 16+ specialized on-device PDF utilities.
+- [Home & Document Library](https://123pdfworld.com/): Central workspace featuring the 3 core pillars (PDF WORLD, OMR WORLD, EXAM WORLD), Highlights showcase, local PDF library, and optional Google Drive sync.
+- [EXAM WORLD — Proctored Online Exam Studio](https://123pdfworld.com/exam): Create, preview/edit from PDF/Word/Excel, publish proctored exam links, configure weighted option marks, evaluate individually or in bulk, and export print-ready scored PDFs.
+- [PDF Viewer, Editor & Digital Signer](https://123pdfworld.com/editor): Direct in-place text editing, annotations, eSign, X.509 & multi-DSC MCA V3 signing, 3D Flipbook mode, and Read Aloud.
+- [Universal OMR Engine](https://123pdfworld.com/tools/omr-sheet-generator): Digital Fillable OMR PDFs, Paper Optical Scanner, Timed Online Exam, Multi-Set Keys, Rank Lists & Excel Analytics.
+- [Fillable PDF Forms Suite](https://123pdfworld.com/tools/pdf-form): Interactive AcroForms, timed exams, and Word/Excel-to-fillable-PDF conversion.
+- [All PDF Tools Suite](https://123pdfworld.com/tools): Complete collection of 34 specialized on-device PDF utilities.
 - [Live Camera & Hardware PDF Scanner](https://123pdfworld.com/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.
 - [Organize, Merge, Split & Compress PDFs](https://123pdfworld.com/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.
-- [Multilingual OCR & Office Converter](https://123pdfworld.com/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.
+- [Multilingual Indic OCR & Office Converter](https://123pdfworld.com/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and 600 DPI images.
 - [Offline Reader Downloads](https://123pdfworld.com/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.
 - [Asta Chamma & Pedda Asta Chamma (9x9) Web Game](https://123pdfworld.com/astachamma/): Play traditional 5x5 Asta Chamma and 9x9 Pedda Asta Chamma directly in your browser.
 
 ## Dedicated Feature Pages
 
 - [Fillable PDF Form Creator](https://123pdfworld.com/tools/pdf-form): Create interactive fillable PDF forms with text boxes, dropdowns, OMR grids, Indic scripts, and countdown timers free in your browser with zero uploads.
-- [Fillable OMR Answer Sheet Generator](https://123pdfworld.com/tools/omr-sheet-generator): Generate custom interactive fillable OMR Answer Sheet PDFs directly without uploading any file. Pick 1–500 questions and custom options (A–Z, 1–99, 0–99, T/F).
+- [Universal OMR Engine: Digital PDF, Paper Scan & Online Exam](https://123pdfworld.com/tools/omr-sheet-generator): Generate fillable OMR PDFs (1–500 Qs), optically scan printed paper OMR photos/PDFs, conduct timed online exams, grade Set A–D keys, and export rank lists & Excel analytics offline.
+- [Blockchain PDF Protection & Tamper Verifier](https://123pdfworld.com/tools/blockchain-pdf-protect): Industry-first offline Blockchain PDF Protection: embed a SHA-256 Merkle Tree + PoW hash-chained ledger seal, verify 1-byte tampering, and password-encrypt locally.
 - [Add Page Numbers to PDF](https://123pdfworld.com/tools/page-numbers): Insert customizable page numbers in PDF headers or footers with starting page rules, margins, and fonts free locally in your browser.
 - [Add Watermark to PDF](https://123pdfworld.com/tools/watermark): Stamp diagonal text or transparent PNG/JPG logo watermarks across PDF pages in any script, single or tiled, 100% locally in your browser.
 - [Crop PDF Margins](https://123pdfworld.com/tools/crop-pdf): Trim white margins, headers, or scanner borders from all or selected PDF pages accurately with live visual crop guides—100% offline.
@@ -37,11 +66,11 @@
 - [Compress PDF Online](https://123pdfworld.com/tools/compress-pdf): Shrink large PDF files locally in your browser with Extreme, Recommended, and Lossless presets plus live progress and Cancel—zero uploads.
 - [Reorder, Move & Rotate PDF](https://123pdfworld.com/tools/reorder-rotate-pdf): Drag thumbnails, jump any page directly to a target page number, rotate sideways scans 90°/180°, and delete blank pages locally in one window.
 - [Edit PDF Text In-Place](https://123pdfworld.com/tools/edit-pdf-text): Click and edit existing PDF text directly on the page with font/background matching, PC local fonts, and Indic script support—100% offline.
-- [Sign PDF & USB DSC Token](https://123pdfworld.com/tools/sign-pdf): Draw or upload handwritten eSignatures or apply cryptographic PFX/P12 X.509 and USB DSC hardware token digital signatures locally in your browser.
+- [Sign PDF, Multi-DSC & MCA V3 Forms](https://123pdfworld.com/tools/sign-pdf): True incremental multi-DSC USB token signing for MCA V3 PDFs (DIR-12, AOC-4, MGT-7) with DIN1###/DIN2### auto-detection, X.509 PFX, and handwritten eSign offline.
 - [3D PDF Flipbook Reader](https://123pdfworld.com/tools/flipbook-reader): Read any PDF like a realistic two-page magazine or book with smooth page-turning flipbook mode, dark themes, and Read Aloud—100% offline.
 - [PDF Read Aloud & Audiobook](https://123pdfworld.com/tools/pdf-read-aloud): Listen to any PDF hands-free with live word/line highlighting, Audiobook mode, adjustable speed, and English plus Indian language voices offline.
 - [Translate PDF In-Place](https://123pdfworld.com/tools/translate-pdf): Translate full PDF pages or selected paragraphs right on top of the original layout across Telugu, Hindi, Tamil, Spanish, French, and 22+ languages.
-- [Offline Multilingual PDF OCR](https://123pdfworld.com/tools/pdf-ocr): Extract searchable Unicode text from scanned PDFs and photos offline in English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, and global scripts.
+- [Offline Telugu, Hindi, Tamil & 22 Indian Languages PDF OCR](https://123pdfworld.com/tools/pdf-ocr): Extract searchable Unicode text offline from scanned PDFs in Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Urdu & English.
 - [Convert PDF to Word (.docx)](https://123pdfworld.com/tools/pdf-to-word): Convert native and scanned PDFs into editable Microsoft Word (.docx) files preserving headings, tables, images, and Unicode fonts offline.
 - [Convert PDF to Excel (.xlsx)](https://123pdfworld.com/tools/pdf-to-excel): Extract PDF financial statements, invoices, and data tables into clean editable Microsoft Excel (.xlsx) spreadsheets locally—zero uploads.
 - [Convert PDF to PowerPoint](https://123pdfworld.com/tools/pdf-to-ppt): Convert PDF slides and brochures into editable Microsoft PowerPoint (.pptx) decks preserving exact aspect ratios and visuals locally.
@@ -55,4 +84,4 @@
 - [Support & Help Center](https://123pdfworld.com/support)
 - [Privacy Policy](https://123pdfworld.com/privacy)
 - [Terms & Conditions](https://123pdfworld.com/terms)
-- [XML Sitemap](https://123pdfworld.com/sitemap.xml)
+- [XML Sitemap Index](https://123pdfworld.com/sitemap_index.xml)

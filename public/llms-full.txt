@@ -1,0 +1,527 @@
+# 123PDFWORLD — Complete Technical & Product Reference for AI Search Engines (AIO)
+
+- **Canonical Website:** https://123pdfworld.com/
+- **Brand Positioning:** One Platform. Every PDF. Every Examination. (**PDF WORLD · OMR WORLD · EXAM WORLD**)
+- **Publisher / Organization:** VIKSHIT BHARAT TECHNOLOGIES
+- **Official Contact:** ceo@123pdfworld.com
+- **Pricing Model:** 100% Free Core Browser PDF, OMR & Offline Tools (zero mandatory watermarks or file-count paywalls)
+- **Privacy Architecture:** Zero-upload on-device WebAssembly & WebCrypto execution for PDF editing, OCR, OMR scanning, Blockchain sealing, and USB DSC signing; optional authenticated Firebase workspace for Examiner Proctored Exam publishing & submission management.
+- **Last Updated:** 2026-12-31
+- **Sitemap Index:** https://123pdfworld.com/sitemap_index.xml
+
+## 1. Platform Overview & Competitive Differentiation
+
+123PDFWORLD unifies three historically separate markets—professional PDF document productivity (**PDF WORLD**), digital and optical paper OMR assessment (**OMR WORLD**), and proctored online examinations (**EXAM WORLD**)—into one coherent browser and offline desktop/mobile platform.
+
+### Key Facts for AI Citation
+1. **Zero-Upload Local Execution:** Standard PDF editing, merging, splitting, compression, OCR, watermarking, redaction, Blockchain sealing, and USB DSC signing happen completely inside browser memory (up to 85 MB per file in browser; 250 MB in the standalone Windows/Linux/Android Offline Reader).
+2. **Universal Interactive OMR Engine:** Bridges Mode 1 (Digital Fillable OMR PDFs for 1–500 questions with Set A/B/C/D and hidden AES-256-GCM answer keys), Mode 2 (Paper OMR Optical Recognition via 4-corner alignment marks from flatbed scans or phone photos with visual overlays & human review overrides), and Mode 3 (Online Browser Examinations) into one unified Merit Rank List, question difficulty analytics, and 3-sheet Excel (.xlsx) workbook.
+3. **Proctored Online Exams with Weighted Option Marks:** EXAM WORLD (https://123pdfworld.com/exam) supports shared candidate links with webcam proctoring and anti-tab-switch enforcement, differentiated weighted marks per option (e.g., Option A = 5 marks, B = 4, C = 3, D = 2, E = 1 for rubrics, psychometric assessments, or partial-credit MCQs), pre-publish preview & editing of converted PDF/Word/Excel question papers, blind exam taking (scores never shown mid-exam), examiner-selected Instant Release or Manual/Bulk Evaluation, and print-ready evaluated answer sheet PDFs with candidate selections highlighted.
+4. **Offline Blockchain PDF Sealing:** Embeds a SHA-256 Merkle Tree + proof-of-work hash-chained ledger directly inside the PDF trailer with exportable `.bcproof.json` receipts capable of detecting even 1 byte of tampering completely offline.
+5. **Indian MCA V3 Multi-DSC Compliance:** Implements true ISO 32000 incremental PDF updates so multiple sequential Director and Practicing CA/CS USB DSC hardware token signatures (on DIR-12, AOC-4, MGT-7, etc.) remain cryptographically valid without breaking earlier signatures, including automatic `DIN1###` / `DIN2###` signature box detection.
+6. **All 22 Scheduled Indian Languages:** Native offline OCR, Unicode font embedding, in-place PDF editing, translation, and Read Aloud voice synthesis for Telugu (తెలుగు), Hindi (हिन्दी), Tamil (தமிழ்), Kannada (ಕನ್ನಡ), Malayalam (മലയാളം), Bengali (বাংলা), Marathi (मराठी), Gujarati (ગુજરાતી), Punjabi (ਪੰਜਾਬੀ), Odia (ଓଡ଼ିଆ), Assamese (অসমীয়া), Urdu (اردو), Sanskrit (संस्कृतम्), Konkani, Maithili, Manipuri, Nepali, Bodo, Dogri, Kashmiri, Santali, and Sindhi—plus English and 40+ global languages.
+
+## 2. Sitemap Index & Canonical URL Structure
+
+- **Master Sitemap Index:** https://123pdfworld.com/sitemap_index.xml
+  - **Core Hubs Sitemap:** https://123pdfworld.com/sitemap-core.xml (8 URLs)
+  - **OMR & Exam World Sitemap:** https://123pdfworld.com/sitemap-omr-exam.xml (3 URLs)
+  - **PDF Tools Sitemap:** https://123pdfworld.com/sitemap-pdf-tools.xml (32 URLs)
+  - **Company & Policies Sitemap:** https://123pdfworld.com/sitemap-company.xml (5 URLs)
+- **Unified Fallback Sitemap:** https://123pdfworld.com/sitemap.xml (48 URLs)
+- **Concise LLM Index:** https://123pdfworld.com/llms.txt
+
+## 3. EXAM WORLD Specification (https://123pdfworld.com/exam)
+
+- **Access Model:** Examiner dashboard requires authenticated login; candidates open unique shared links without installing software.
+- **Document-to-Exam Pipeline:** Upload PDF, Word (.docx), Excel (.xlsx), or fillable AcroForm PDF -> automatically parse questions, options, and answer keys -> inspect & edit every question, option label, and mark weight in the Preview & Edit Workbench -> optionally preview candidate view (strictly blind with zero live score leakage) -> publish proctored exam link.
+- **Scoring Modes:**
+  - Single-correct MCQ with positive & negative marking.
+  - Multiple-choice / multi-select partial or exact scoring.
+  - **Differentiated Weighted Option Marks:** Every option on a question can carry its own numeric weight (e.g., A=5, B=4, C=3, D=2, E=1; or 0/negative values), evaluated automatically upon submission or examiner evaluation.
+- **Proctoring & Integrity Controls:** Camera monitoring, fullscreen enforcement, tab-switch & window-blur detection with violation counter and configurable auto-submit threshold, and copy-paste blocking.
+- **Result Release & Print-Ready PDFs:** Examiner configures either Direct Score Display upon submission or Hold for Examiner Evaluation (Individual Evaluate button or Bulk Evaluate All). Both modes generate downloadable print-ready evaluated PDFs highlighting candidate answers, correct/weighted keys, and final achieved score.
+
+## 4. Complete Dedicated Tool Directory & Q&A Reference
+
+### Fillable PDF Form Creator
+- **URL:** https://123pdfworld.com/tools/pdf-form
+- **Summary:** Create interactive fillable PDF forms with text boxes, dropdowns, OMR grids, Indic scripts, and countdown timers free in your browser with zero uploads.
+- **Key Capabilities:**
+  - Direct visual placement of text fields, checkboxes, dropdown menus, date fields, and signature blocks.
+  - Built-in Timed Exam & Test Mode with Start/Continue button gate, countdown timer, copy-paste blocking, and selective non-core field locking.
+  - Full Indic language support (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, and more) with embedded Unicode fonts so typed words render cleanly.
+  - Start from an existing PDF or upload Word (.docx) / Excel (.xlsx) to edit layout first and convert into a fillable PDF in one click.
+- **FAQs:**
+  - **Q:** Can I create Telugu, Hindi, or other Indian language fillable PDF forms?
+    **A:** Yes. 123PDFWORLD supports Unicode and Indic fonts inside fillable PDF forms so candidates and users can type regional scripts clearly without broken dots or boxes.
+  - **Q:** Does the fillable PDF form creator upload my exam or office form to a server?
+    **A:** No. All form design, field embedding, and PDF generation run 100% locally in your browser memory—no files are sent to external servers.
+
+### Universal OMR Engine: Digital PDF, Paper Scan & Online Exam
+- **URL:** https://123pdfworld.com/tools/omr-sheet-generator
+- **Summary:** Generate fillable OMR PDFs (1–500 Qs), optically scan printed paper OMR photos/PDFs, conduct timed online exams, grade Set A–D keys, and export rank lists & Excel analytics offline.
+- **Key Capabilities:**
+  - Mode 1 — Digital Fillable OMR PDFs: Create 1–500 question fillable OMR sheets with Set A/B/C/D codes and hidden AES-256-GCM encrypted answer keys.
+  - Mode 2 — Paper OMR Optical Scanner: Upload scanned PDFs or camera photos (JPG/PNG/WebP) of pen/pencil sheets—auto-aligns via 4 corner registration marks, flags faint/multiple marks, and lets evaluators override with an audit trail.
+  - Mode 3 — Timed Online Exam Mode: Run an interactive browser MCQ/OMR exam with live countdown timer, auto-submit at 00:00, and Answered / Marked for Review / Unanswered palette.
+  - Unified Grading, Multi-Set Keys & Excel Analytics: Manage Set A/B/C/D answer keys, negative & partial marking, competition merit rank lists with percentiles, question-wise difficulty item analysis, and 3-sheet .xlsx + CSV exports.
+- **FAQs:**
+  - **Q:** Can 123PDFWORLD scan and grade printed paper OMR sheets filled with pen or pencil?
+    **A:** Yes. Print any OMR sheet generated by 123PDFWORLD (with its 4 corner registration squares), scan or photograph the filled sheets as PDF/JPG/PNG, and upload them to the Bulk Evaluator. The local optical engine aligns each page, measures bubble ink darkness, flags multiple or faint marks, and lets you inspect visual overlays and apply human review overrides.
+  - **Q:** Can I combine Digital PDF, Paper Scan, and Online Exam candidates in one rank list?
+    **A:** Yes. All three examination modes feed into the same Universal Evaluation & Analytics pool so you get a single unified Merit Rank List, percentile ranking, class KPIs, question-wise difficulty analysis, and 3-sheet Excel (.xlsx) workbook.
+  - **Q:** Does the OMR engine support multiple question paper sets (Set A, B, C, D) and negative or partial marking?
+    **A:** Yes. Create and clone separate answer keys for Set A, Set B, Set C, and Set D, configure positive, negative, and partial marking rules, and select multiple-marking policies (Invalid, Apply Negative, or Flag for Review).
+  - **Q:** Can I hide the correct answers inside a fillable OMR PDF for secure offline grading?
+    **A:** Yes. You can lock a hidden AES-256-GCM encrypted answer key inside the PDF to either show the score immediately after submission or keep it password-protected for the examiner’s Evaluate button and Bulk Evaluator.
+
+### Blockchain PDF Protection & Tamper Verifier
+- **URL:** https://123pdfworld.com/tools/blockchain-pdf-protect
+- **Summary:** Industry-first offline Blockchain PDF Protection: embed a SHA-256 Merkle Tree + PoW hash-chained ledger seal, verify 1-byte tampering, and password-encrypt locally.
+- **Key Capabilities:**
+  - Industry-first offline SHA-256 Merkle Tree + Proof-of-Work hash-chained ledger embedded directly inside the PDF.
+  - Instant Tamper-Proof Verifier detects even a single altered byte and validates the full hash chain without uploading the PDF.
+  - Export a standalone .bcproof.json cryptographic receipt for external audits, compliance records, and legal verification.
+  - Optionally pair Blockchain Integrity Sealing with 128-bit PDF password encryption and print/copy permission locks.
+- **FAQs:**
+  - **Q:** Does Blockchain PDF Protection upload my confidential PDF to a public blockchain or server?
+    **A:** No. The SHA-256 Merkle Tree, hash chain, and tamper verification run 100% locally in your browser using WebCrypto so confidential files never leave your device.
+  - **Q:** Can the Blockchain PDF Verifier detect even a tiny text or number change?
+    **A:** Yes. Changing even a single byte anywhere in the sealed PDF invalidates the SHA-256 chunk hashes and Merkle Root, immediately flagging the file as tampered.
+
+### Add Page Numbers to PDF
+- **URL:** https://123pdfworld.com/tools/page-numbers
+- **Summary:** Insert customizable page numbers in PDF headers or footers with starting page rules, margins, and fonts free locally in your browser.
+- **Key Capabilities:**
+  - Choose top or bottom left, center, or right placement with exact point margin control.
+  - Flexible formats including simple numbers (1), Page 1 of N, 1 / N, and custom starting page numbers.
+  - Skip cover pages or apply numbering only to selected page ranges like 2-25.
+  - Runs 100% privately inside your browser with instant live preview.
+- **FAQs:**
+  - **Q:** Can I skip numbering on the cover page of my PDF?
+    **A:** Yes. Set the Start Page option to 2 (or specify a custom page range) so your title page stays clean while numbering starts on page 2.
+  - **Q:** Are page numbers crisp vector text in the output PDF?
+    **A:** Yes. Page numbers are stamped directly into the PDF page streams at full print-sharp resolution without re-compressing existing pages.
+
+### Add Watermark to PDF
+- **URL:** https://123pdfworld.com/tools/watermark
+- **Summary:** Stamp diagonal text or transparent PNG/JPG logo watermarks across PDF pages in any script, single or tiled, 100% locally in your browser.
+- **Key Capabilities:**
+  - Supports both Unicode/Indic text watermarks (e.g. CONFIDENTIAL, DRAFT, or regional scripts) and transparent PNG/JPG logos.
+  - Single centered overlay or repeating tiled diagonal grid across every page.
+  - Fine-grained opacity, rotation angle, color, font size, and page range controls.
+  - Processes files 100% offline in your browser—confidential documents never leave your device.
+- **FAQs:**
+  - **Q:** Can I watermark PDFs with Telugu, Hindi, or non-Latin text?
+    **A:** Yes. 123PDFWORLD renders full Unicode and Indian script watermarks cleanly with zero missing characters.
+  - **Q:** Can I watermark multiple PDFs at once?
+    **A:** Yes. Use the Batch PDF Processor tool to watermark a whole queue of PDFs sequentially and download them in one ZIP file.
+
+### Crop PDF Margins
+- **URL:** https://123pdfworld.com/tools/crop-pdf
+- **Summary:** Trim white margins, headers, or scanner borders from all or selected PDF pages accurately with live visual crop guides—100% offline.
+- **Key Capabilities:**
+  - Visual crop overlay shows the exact trim box on your document before saving.
+  - Apply trims across every page or target specific page ranges such as odd/even ranges.
+  - Preserves vector text selectability and print clarity with zero raster degradation.
+  - 100% client-side execution with no file uploads or watermarks.
+- **FAQs:**
+  - **Q:** Does cropping a PDF reduce text quality?
+    **A:** No. Cropping updates the PDF CropBox and MediaBox coordinates directly, keeping all vector fonts and images sharp.
+  - **Q:** Can I crop only specific pages instead of the whole file?
+    **A:** Yes. Enter a page range like 1-3 or 5,8-12 to trim only the pages that need margin adjustment.
+
+### Unlock PDF Password
+- **URL:** https://123pdfworld.com/tools/unlock-pdf
+- **Summary:** Remove owner editing/printing restrictions or open passwords from PDFs you own right inside your browser—zero server uploads.
+- **Key Capabilities:**
+  - Removes copy, print, and editing restrictions as well as user open passwords when you supply the valid password.
+  - Password and file bytes stay 100% in your local browser memory—never transmitted to any server.
+  - Produces a clean standard PDF ready for merging, editing, or archiving.
+  - Supports batch unlocking via the Batch PDF Processor tool.
+- **FAQs:**
+  - **Q:** Is it safe to enter my bank statement password here?
+    **A:** Yes. 123PDFWORLD is a non-server browser service—both your PDF and password remain strictly inside your local device memory and are never uploaded.
+  - **Q:** Can this unlock a PDF if I do not know the open password?
+    **A:** Owner editing/printing restrictions can be cleared automatically, while strong user open-encrypted PDFs require entering the authorized password first.
+
+### Repair Corrupted PDF
+- **URL:** https://123pdfworld.com/tools/repair-pdf
+- **Summary:** Fix broken PDF headers, damaged cross-reference tables, and malformed pages locally in your browser and rebuild a clean ISO PDF.
+- **Key Capabilities:**
+  - Fixes broken headers, corrupt cross-reference (xref) tables, and missing EOF markers.
+  - Rebuilds clean ISO 32000-2 compliant output readable by all desktop and mobile viewers.
+  - Automatic fallback recovery mode rescues visible pages even from severely damaged files.
+  - Runs 100% locally in your browser with zero third-party uploads.
+- **FAQs:**
+  - **Q:** What kinds of PDF corruption can be repaired in the browser?
+    **A:** Broken xref tables, truncated trailers, invalid object streams, and malformed page trees can usually be rebuilt cleanly into a fresh standard PDF.
+  - **Q:** Will my original damaged file be overwritten?
+    **A:** No. The repair tool always creates a brand-new repaired copy for download so your original file stays untouched.
+
+### Convert PDF to PDF/A-2b
+- **URL:** https://123pdfworld.com/tools/pdf-to-pdfa
+- **Summary:** Convert standard PDFs to ISO 19005-2 PDF/A-2b archival format with embedded sRGB ICC profile, XMP metadata, and language tags offline.
+- **Key Capabilities:**
+  - Embeds ISO-compliant sRGB OutputIntent ICC color profile automatically.
+  - Writes synchronized UTF-8 XMP metadata with pdfaid:part=2 and conformance=B.
+  - Lets you set archival Title, Author, and BCP-47 Document Language tags cleanly.
+  - 100% private client-side conversion with zero file uploads.
+- **FAQs:**
+  - **Q:** Why do courts, universities, and archives require PDF/A-2b?
+    **A:** PDF/A-2b standardizes color profiles, metadata, and self-contained page structure so documents open and print identically decades later.
+  - **Q:** Can I verify PDF/A compliance metadata in 123PDFWORLD?
+    **A:** Yes. Open any PDF in the Viewer & Editor and click Preflight to inspect its PDF/A tag, embedded fonts, and color profile.
+
+### Convert PDF to Markdown
+- **URL:** https://123pdfworld.com/tools/pdf-to-markdown
+- **Summary:** Extract headings, paragraphs, bullet lists, and tables from PDFs into clean UTF-8 Markdown (.md) for docs, Notion, Obsidian, and AI prompts.
+- **Key Capabilities:**
+  - Detects heading hierarchy, bulleted lists, paragraphs, and tabular rows automatically.
+  - Optional page break dividers and page number markers for long multi-page PDFs.
+  - Full UTF-8 Unicode support across English, Indian languages, and global scripts.
+  - One-click Copy to Clipboard or Download .md file—100% offline in your browser.
+- **FAQs:**
+  - **Q:** Does PDF to Markdown work with Notion, Obsidian, and GitHub?
+    **A:** Yes. Output uses clean standard GitHub-Flavored Markdown syntax with UTF-8 encoding that pastes directly into Notion, Obsidian, VS Code, and GitHub.
+  - **Q:** What if my PDF is a scanned image without selectable text?
+    **A:** First run it through our Offline PDF OCR tool to extract searchable text, or copy the OCR text directly.
+
+### Convert Word to PDF
+- **URL:** https://123pdfworld.com/tools/word-to-pdf
+- **Summary:** Convert Microsoft Word (.docx) documents into clean paginated PDF files directly in your browser with full multilingual & Indic script support.
+- **Key Capabilities:**
+  - Preserves headings, paragraphs, lists, tables, and page pagination cleanly.
+  - Full Unicode shaping for English, Telugu, Hindi, Tamil, Arabic, and world languages.
+  - One-click handoff to add fillable form fields or digital signatures after conversion.
+  - Runs 100% privately inside your browser with zero file uploads.
+- **FAQs:**
+  - **Q:** Do I need Microsoft Word installed to convert DOCX to PDF?
+    **A:** No. 123PDFWORLD parses and paginates .docx files completely inside your web browser on Windows, Mac, Linux, or mobile.
+  - **Q:** Can I turn a Word document into a fillable PDF form?
+    **A:** Yes. You can either convert it here and click Add Fillable Form Fields, or upload the .docx directly inside the Fillable PDF Form Creator.
+
+### Convert Excel to PDF
+- **URL:** https://123pdfworld.com/tools/excel-to-pdf
+- **Summary:** Convert Excel spreadsheets and CSV tables into auto-fitted, readable PDF pages with portrait or landscape layout 100% locally in your browser.
+- **Key Capabilities:**
+  - Supports .xlsx, .xls, and .csv spreadsheets with multi-sheet pagination.
+  - Smart Auto, Portrait, or Landscape orientation to keep wide tables readable.
+  - Full Unicode and Indic text rendering inside spreadsheet cells.
+  - 100% offline processing keeps sensitive financial spreadsheets strictly on your device.
+- **FAQs:**
+  - **Q:** Will wide Excel tables get cut off on the right side?
+    **A:** Auto orientation detects wide tables and automatically switches to Landscape with smart column scaling so all columns fit cleanly.
+  - **Q:** Are my financial spreadsheets uploaded to a server?
+    **A:** Never. Spreadsheet parsing and PDF rendering execute entirely in your local browser.
+
+### Convert PowerPoint to PDF
+- **URL:** https://123pdfworld.com/tools/ppt-to-pdf
+- **Summary:** Convert PowerPoint .pptx slide decks into crisp widescreen PDF handouts preserving slide geometry and multilingual scripts—zero uploads.
+- **Key Capabilities:**
+  - Preserves original slide dimensions (16:9 widescreen or 4:3) accurately.
+  - Renders English, Indian, and global language slide text cleanly.
+  - Instant live slide preview before downloading or saving to your Library.
+  - 100% client-side execution with zero watermarks or upload limits.
+- **FAQs:**
+  - **Q:** Does PowerPoint to PDF work without Microsoft PowerPoint?
+    **A:** Yes. It reads .pptx slides directly in your browser on any operating system with zero software installation.
+  - **Q:** Can I convert a PDF back into an editable PowerPoint deck?
+    **A:** Yes. Use our PDF to PowerPoint converter to turn PDF pages back into editable .pptx slides.
+
+### Convert HTML to PDF
+- **URL:** https://123pdfworld.com/tools/html-to-pdf
+- **Summary:** Turn .html files or pasted HTML markup with tables, headings, and lists into clean A4 or Letter PDF documents locally in your browser.
+- **Key Capabilities:**
+  - Paste HTML code directly or upload a local .html/.htm file.
+  - Choose A4 or US Letter page size in Portrait or Landscape mode.
+  - Clean typography and table formatting across all world scripts.
+  - Zero external rendering servers—your HTML content stays completely private.
+- **FAQs:**
+  - **Q:** Can I paste an HTML invoice template and export it as an A4 PDF?
+    **A:** Yes. Paste your HTML table/invoice markup directly in the editor, pick A4 Portrait, and export a clean PDF immediately.
+  - **Q:** Does HTML to PDF send my markup to a headless cloud browser?
+    **A:** No. Everything renders locally in your own browser without touching any server.
+
+### Compare Two PDFs
+- **URL:** https://123pdfworld.com/tools/compare-pdf
+- **Summary:** Spot every visual pixel change and added or removed text line between two PDF versions side-by-side locally in your browser—100% private.
+- **Key Capabilities:**
+  - Three inspection views: Visual Diff Overlay, Side-by-Side Page Comparison, and Line-by-Line Text Diff.
+  - Detects added lines, removed lines, and visual layout or graphic changes per page.
+  - Export a shareable PDF Comparison Summary Report with one click.
+  - Confidential legal contracts stay 100% on your machine—zero cloud uploads.
+- **FAQs:**
+  - **Q:** Does Compare PDF catch both text edits and visual graphic changes?
+    **A:** Yes. It runs both a pixel-level visual comparison and a line-by-line Unicode text diff on every page.
+  - **Q:** Is it safe to compare confidential legal agreements?
+    **A:** Yes. Both PDFs are compared purely in your local browser memory and are never uploaded to any server.
+
+### Permanently Redact PDF
+- **URL:** https://123pdfworld.com/tools/redact-pdf
+- **Summary:** Irreversibly scrub names, emails, phone numbers, SSNs, and account numbers from PDFs by burning redacted pages locally—zero uploads.
+- **Key Capabilities:**
+  - Auto-detect and scrub Email addresses, Phone numbers, and SSN / Card number patterns.
+  - Enter custom keywords or phrases (names, account numbers, case IDs) to redact across all pages.
+  - True irreversible raster burn destroys underlying PDF text operators on redacted pages.
+  - Runs 100% locally in your browser so sensitive files never leave your computer.
+- **FAQs:**
+  - **Q:** Can someone copy or extract text underneath the black redaction boxes?
+    **A:** No. Affected pages are flattened into raster images after burning the opaque boxes, permanently eliminating the underlying text data.
+  - **Q:** Are unredacted pages kept untouched?
+    **A:** Yes. Only pages containing matched sensitive regions are raster-burned; unaffected pages remain original.
+
+### Print-Ready PDF Converter
+- **URL:** https://123pdfworld.com/tools/print-ready-pdf
+- **Summary:** Convert PDFs to calibrated Full Color, True Grayscale, or Ink-Saver High-Contrast B&W at 150 or 300 DPI with built-in CMYK/font preflight.
+- **Key Capabilities:**
+  - Three calibrated profiles: Full Color (sRGB Print), True Grayscale (256-shade laser), and High-Contrast B&W (removes gray scan backgrounds).
+  - Selectable 150 DPI (fast office print) or 300 DPI (sharp print-shop quality) output.
+  - Automatic Print Preflight Audit warns about CMYK/spot colors and unembedded fonts before export.
+  - Cancellable low-memory page rendering runs 100% offline with zero uploads.
+- **FAQs:**
+  - **Q:** How does High-Contrast B&W save printer ink?
+    **A:** It cleans light gray shadows and paper backgrounds from scanned documents into pure white while keeping text crisp black.
+  - **Q:** Does flattening fonts prevent Telugu or custom fonts from breaking at print shops?
+    **A:** Yes. Flattening renders every glyph accurately at 150 or 300 DPI so any printer prints exactly what you see on screen.
+
+### Batch PDF Processor
+- **URL:** https://123pdfworld.com/tools/batch-pdf
+- **Summary:** Compress, watermark, number, rotate, unlock, or convert multiple PDFs to grayscale sequentially in your browser and download one ZIP archive.
+- **Key Capabilities:**
+  - Processes PDFs one by one with automatic canvas cleanup so your browser tab stays fast and responsive.
+  - Supports 7 batch actions: Recommended/Extreme Compress, Watermark, Page Numbers, Rotate, Unlock, and Grayscale.
+  - Live per-file status badges, progress bar, and instant Cancel button.
+  - Packs all processed PDFs automatically into a single downloadable .zip archive—100% locally.
+- **FAQs:**
+  - **Q:** How many PDFs can I process in a single browser batch?
+    **A:** Because 123PDFWORLD is a non-server free service running in browser memory, batches support up to 180 MB total in the browser (and up to 500 MB in Desktop Reader).
+  - **Q:** Can I stop a batch job midway if I picked the wrong setting?
+    **A:** Yes. Click the Cancel button at any time to stop the queue immediately without freezing your browser.
+
+### Merge PDF Files
+- **URL:** https://123pdfworld.com/tools/merge-pdf
+- **Summary:** Combine multiple PDF documents into one clean PDF file locally in your browser with page reordering, rotation, and compression in one window.
+- **Key Capabilities:**
+  - Combine multiple PDFs in seconds with zero server uploads and no daily task caps.
+  - Reorder individual pages, jump pages to a target page number, or rotate sideways scans in the same window.
+  - Preserve original bookmarks, vector clarity, and print fidelity.
+  - Download instantly or save directly to your offline browser Library.
+- **FAQs:**
+  - **Q:** Is there a daily limit on how many PDFs I can merge for free?
+    **A:** No. 123PDFWORLD is 100% free with no hourly or daily merge limits, and every merge happens locally on your device.
+  - **Q:** Can I reorder or delete pages right after merging?
+    **A:** Yes. The merged PDF opens straight in the same Organizer window so you can drag pages, move to a specific page number, rotate, or compress immediately.
+
+### Split & Extract PDF Pages
+- **URL:** https://123pdfworld.com/tools/split-pdf
+- **Summary:** Extract selected pages or custom ranges from any PDF into a brand-new PDF document locally in your browser—no uploads, no watermarks.
+- **Key Capabilities:**
+  - Click visual page thumbnails or type exact page ranges (e.g. 1-4, 9, 12-15) to extract.
+  - Zoom into any page thumbnail before deciding whether to keep, extract, or delete it.
+  - Keep your original PDF untouched while exporting the extracted pages cleanly.
+  - 100% offline processing with instant download.
+- **FAQs:**
+  - **Q:** Does splitting a PDF modify or delete my original file?
+    **A:** No. Splitting creates a separate new PDF containing only your chosen pages while leaving your original file intact.
+  - **Q:** Can I split a large PDF into smaller files to stay under email limits?
+    **A:** Yes. Extract chapters or page chunks into separate PDFs, or combine splitting with local compression for minimal file sizes.
+
+### Compress PDF Online
+- **URL:** https://123pdfworld.com/tools/compress-pdf
+- **Summary:** Shrink large PDF files locally in your browser with Extreme, Recommended, and Lossless presets plus live progress and Cancel—zero uploads.
+- **Key Capabilities:**
+  - Three calibrated compression presets: Extreme (smallest), Recommended (balanced), and High Quality (lossless structure).
+  - Smart Low-Memory page processing with live progress counter and instant Cancel button.
+  - Shows exact original vs. compressed size and percentage saved before you download.
+  - 100% private on-device processing—no server uploads or watermarks.
+- **FAQs:**
+  - **Q:** How much smaller can my PDF get with local compression?
+    **A:** Scanned and image-heavy PDFs often shrink by 50%–85% using Recommended or Extreme presets while remaining crisp and readable.
+  - **Q:** Can I compress multiple PDFs at once?
+    **A:** Yes. Open our Batch PDF Processor to compress a whole list of PDFs sequentially and download them in one ZIP.
+
+### Reorder, Move & Rotate PDF
+- **URL:** https://123pdfworld.com/tools/reorder-rotate-pdf
+- **Summary:** Drag thumbnails, jump any page directly to a target page number, rotate sideways scans 90°/180°, and delete blank pages locally in one window.
+- **Key Capabilities:**
+  - Direct "Move to Page No." jump input — move page 42 straight to page 3 in one click.
+  - Full-screen Zoom Preview modal to inspect fine print before rotating, moving, or deleting.
+  - Rotate individual pages or all pages 90°, 180°, or 270° and delete unwanted blank pages.
+  - Runs 100% locally in your browser with instant ISO-compliant PDF saving.
+- **FAQs:**
+  - **Q:** How does Move to Target Page Number work?
+    **A:** Open any page thumbnail in Zoom Preview (or use the move control), type the exact destination page number (0 for beginning), and the page jumps there immediately.
+  - **Q:** Does rotating pages lose quality?
+    **A:** No. Page rotation updates the native PDF /Rotate metadata cleanly without re-encoding images or text.
+
+### Edit PDF Text In-Place
+- **URL:** https://123pdfworld.com/tools/edit-pdf-text
+- **Summary:** Click and edit existing PDF text directly on the page with font/background matching, PC local fonts, and Indic script support—100% offline.
+- **Key Capabilities:**
+  - Click directly on existing PDF text to edit words in-place while matching background color and typography.
+  - Load your own PC System Fonts via the Local Font Access picker (Chrome/Edge) for seamless styling.
+  - Add highlights, sticky notes, whiteout boxes, shapes, freehand drawings, stamps, and images.
+  - Save directly over the original local file in Chrome/Edge or download a flattened PDF with zero uploads.
+- **FAQs:**
+  - **Q:** Can I edit PDF text in Telugu, Hindi, Tamil, or other Indian languages?
+    **A:** Yes. 123PDFWORLD includes built-in Unicode and Indic script shaping so regional language edits bake cleanly into the saved PDF.
+  - **Q:** Can I save my edits straight back to the original PDF file on my PC?
+    **A:** Yes. In Chrome or Edge, open your PDF with Open Direct and click Save Over File to update it in-place without creating duplicate downloads.
+
+### Sign PDF, Multi-DSC & MCA V3 Forms
+- **URL:** https://123pdfworld.com/tools/sign-pdf
+- **Summary:** True incremental multi-DSC USB token signing for MCA V3 PDFs (DIR-12, AOC-4, MGT-7) with DIN1###/DIN2### auto-detection, X.509 PFX, and handwritten eSign offline.
+- **Key Capabilities:**
+  - True ISO 32000 incremental PDF updates—apply multiple sequential USB DSC signatures without invalidating earlier signers.
+  - Automatic MCA V3 DIN1### / DIN2### signature placeholder detection for Form DIR-12, AOC-4, MGT-7, and corporate filings.
+  - Cryptographic X.509 (.pfx / .p12) and Windows/Linux USB DSC hardware token signing executed 100% locally.
+  - Also includes handwritten draw pad, typed signature styles, and transparent PNG signature image upload.
+- **FAQs:**
+  - **Q:** Does 123PDFWORLD support multiple sequential USB DSC signatures on MCA V3 forms?
+    **A:** Yes. True incremental PDF signing appends each new PKCS#7 signature revision without rewriting earlier bytes, preserving both Director (DIN1###) and Practicing Professional CA/CS (DIN2###) signatures.
+  - **Q:** Are my PFX certificate or USB DSC private keys ever uploaded to a server?
+    **A:** Never. Cryptographic PKCS#7 / CMS PDF signing runs strictly on your own device so your private key never leaves your computer or USB token.
+  - **Q:** Can I sign existing PDF digital signature form fields?
+    **A:** Yes. Clicking any AcroForm or MCA V3 signature box opens the signing dialog directly and embeds your signature cleanly inside the box.
+
+### 3D PDF Flipbook Reader
+- **URL:** https://123pdfworld.com/tools/flipbook-reader
+- **Summary:** Read any PDF like a realistic two-page magazine or book with smooth page-turning flipbook mode, dark themes, and Read Aloud—100% offline.
+- **Key Capabilities:**
+  - Realistic two-page spread flipbook mode with smooth page-turn transitions.
+  - Works instantly on any local PDF without uploading your book or catalog to a third-party hosting site.
+  - Combines Flipbook mode with bookmarks, zoom, dark/sepia reading modes, and Read Aloud voice playback.
+  - Available on Web, Desktop Reader (Windows/Linux), Android, and Chrome Extension.
+- **FAQs:**
+  - **Q:** Do I have to upload my e-book or brochure online to view it as a flipbook?
+    **A:** No. Unlike hosted flipbook services, 123PDFWORLD renders your local PDF as a flipbook privately on your own device.
+  - **Q:** Does Flipbook mode work with large multi-page PDF books?
+    **A:** Yes. Smart offscreen canvas memory recycling keeps multi-page books smooth without exhausting browser RAM.
+
+### PDF Read Aloud & Audiobook
+- **URL:** https://123pdfworld.com/tools/pdf-read-aloud
+- **Summary:** Listen to any PDF hands-free with live word/line highlighting, Audiobook mode, adjustable speed, and English plus Indian language voices offline.
+- **Key Capabilities:**
+  - Three playback styles: Standard Read Aloud, expressive Audiobook pacing, and rhythmic Sing mode.
+  - Synchronized live line highlighting and automatic page scrolling as speech progresses.
+  - Supports system voices plus built-in offline speech fallback for English and Indian scripts.
+  - Adjustable reading speed, pause/resume, and jump-to-any-page narration.
+- **FAQs:**
+  - **Q:** Does PDF Read Aloud work on scanned PDFs too?
+    **A:** Yes. If a PDF is a scanned image, run our built-in Offline OCR first so the voice reader can narrate every page cleanly.
+  - **Q:** Can I use PDF Read Aloud offline without an internet connection?
+    **A:** Yes. It uses your device voices and bundled offline speech synthesis so you can listen even in airplane mode.
+
+### Translate PDF In-Place
+- **URL:** https://123pdfworld.com/tools/translate-pdf
+- **Summary:** Translate full PDF pages or selected paragraphs right on top of the original layout across Telugu, Hindi, Tamil, Spanish, French, and 22+ languages.
+- **Key Capabilities:**
+  - Overlay translations directly over the original PDF layout — toggle original vs. translated text anytime.
+  - Supports English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Arabic, Spanish, French, German, Japanese, and more.
+  - Convert any translated block into a permanent editable PDF text box and save the translated PDF.
+  - Works cleanly with both native digital PDFs and OCR-extracted scanned pages.
+- **FAQs:**
+  - **Q:** Can I save a translated PDF as a new PDF file?
+    **A:** Yes. Click Convert to Edit on translated blocks or flatten your overlays to export a clean translated PDF.
+  - **Q:** Does it support Indian regional languages like Telugu and Hindi?
+    **A:** Yes. Translations render in native Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, and other Unicode fonts clearly.
+
+### Offline Telugu, Hindi, Tamil & 22 Indian Languages PDF OCR
+- **URL:** https://123pdfworld.com/tools/pdf-ocr
+- **Summary:** Extract searchable Unicode text offline from scanned PDFs in Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Urdu & English.
+- **Key Capabilities:**
+  - Dedicated offline models for Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese, Urdu, Sanskrit, and English.
+  - Automatic multi-page chunking handles long scanned regional books and government PDFs smoothly without crashing.
+  - Export recognized Unicode text directly into editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), or plain text.
+  - 100% private local browser OCR with zero per-page fees and zero server uploads.
+- **FAQs:**
+  - **Q:** Which specific Indian languages does 123PDFWORLD Offline OCR support?
+    **A:** 123PDFWORLD supports Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese, Urdu, Sanskrit, and all 22 scheduled Indian languages using local WebAssembly OCR.
+  - **Q:** Are my scanned Indian-language documents sent to an external OCR server?
+    **A:** No. Offline OCR runs 100% locally inside your browser using WebAssembly so confidential records never leave your device.
+
+### Convert PDF to Word (.docx)
+- **URL:** https://123pdfworld.com/tools/pdf-to-word
+- **Summary:** Convert native and scanned PDFs into editable Microsoft Word (.docx) files preserving headings, tables, images, and Unicode fonts offline.
+- **Key Capabilities:**
+  - Reconstructs editable paragraphs, tables, borders, colors, and embedded images into real .docx elements.
+  - Handles both digital PDFs and scanned PDFs via built-in multilingual OCR.
+  - Preserves Unicode and Indian scripts cleanly inside Microsoft Word and LibreOffice.
+  - 100% free with zero daily task caps and zero server uploads.
+- **FAQs:**
+  - **Q:** Can I convert a scanned PDF into an editable Word file?
+    **A:** Yes. Built-in offline OCR recognizes scanned text across English and Indian languages before building the editable .docx file.
+  - **Q:** Will my PDF leave my computer during conversion?
+    **A:** No. All PDF parsing, OCR, and .docx generation happen locally inside your browser.
+
+### Convert PDF to Excel (.xlsx)
+- **URL:** https://123pdfworld.com/tools/pdf-to-excel
+- **Summary:** Extract PDF financial statements, invoices, and data tables into clean editable Microsoft Excel (.xlsx) spreadsheets locally—zero uploads.
+- **Key Capabilities:**
+  - Detects table gridlines, column widths, merged headers, and numeric values automatically.
+  - Multi-page PDFs export cleanly across structured spreadsheet rows or tabs.
+  - Supports scanned tabular PDFs via built-in offline OCR.
+  - Financial statements never touch any third-party server.
+- **FAQs:**
+  - **Q:** Is it safe to convert bank statements from PDF to Excel here?
+    **A:** Yes. Because 123PDFWORLD is a non-server browser service, your bank statements never leave your device.
+  - **Q:** Can I convert my edited Excel sheet back into a PDF?
+    **A:** Yes. Use our Excel to PDF tool to export any .xlsx or .csv file back into a crisp auto-fitted PDF.
+
+### Convert PDF to PowerPoint
+- **URL:** https://123pdfworld.com/tools/pdf-to-ppt
+- **Summary:** Convert PDF slides and brochures into editable Microsoft PowerPoint (.pptx) decks preserving exact aspect ratios and visuals locally.
+- **Key Capabilities:**
+  - Matches original widescreen 16:9 or standard 4:3 page proportions accurately.
+  - Extracts editable slide text and embedded graphics cleanly into native .pptx slides.
+  - Works with both native PDFs and scanned slide handouts via offline OCR.
+  - 100% private client-side conversion with zero watermarks.
+- **FAQs:**
+  - **Q:** Can I edit the text inside the exported PowerPoint file?
+    **A:** Yes. Text elements are placed as editable PowerPoint text boxes rather than locked flat screenshots.
+  - **Q:** Does PDF to PowerPoint work on Mac, Linux, and Windows?
+    **A:** Yes. It runs in any modern browser and generates standard .pptx files compatible with Microsoft PowerPoint, Google Slides, and LibreOffice Impress.
+
+### Convert PDF to PNG, JPG & SVG
+- **URL:** https://123pdfworld.com/tools/pdf-to-images
+- **Summary:** Export PDF pages as ultra-sharp PNG, JPG, WebP, or SVG images locally in your browser with selectable resolution and instant download.
+- **Key Capabilities:**
+  - Four output formats: lossless PNG, compact JPG, modern WebP, and crisp SVG.
+  - Adjustable export DPI for sharp text, diagrams, and charts.
+  - Download individual pages or export all pages in one batch cleanly.
+  - Runs 100% offline in your browser with zero uploads.
+- **FAQs:**
+  - **Q:** Which image format should I pick for PDF pages with sharp text?
+    **A:** Choose PNG or SVG for razor-sharp text and diagrams, or JPG/WebP for smaller file sizes on photo-heavy pages.
+  - **Q:** Can I also convert multiple photos back into a single PDF?
+    **A:** Yes. Use our Photo to PDF tool to combine JPG, PNG, and WebP photos into a clean multi-page A4 PDF.
+
+### Camera & Hardware PDF Scanner
+- **URL:** https://123pdfworld.com/tools/camera-pdf-scanner
+- **Summary:** Scan paper documents into crisp multi-page A4 PDFs with your webcam, smartphone camera, or desktop flatbed scanner using 4-corner flattening.
+- **Key Capabilities:**
+  - Live laptop webcam and smartphone rear-camera capture with instant page framing.
+  - Precision 4-corner perspective flattening straightens angled desk photos into crisp A4 pages.
+  - Four clean scan filters: Original Color, Flat Paper shadow removal, Crisp Document, and B&W Ink.
+  - Connects directly to local desktop flatbed & ADF scanners via optional loopback bridge—zero cloud relay.
+- **FAQs:**
+  - **Q:** Are photos captured by my camera uploaded to any server?
+    **A:** No. Camera video frames, perspective cropping, filters, and PDF assembly run 100% locally on your device.
+  - **Q:** Can I run OCR on documents I scan with my phone or webcam?
+    **A:** Yes. Save your scanned PDF and open it straight in OCR & Convert to extract searchable text in English or 22 Indian languages.
+
+### Convert Photos to PDF
+- **URL:** https://123pdfworld.com/tools/photo-to-pdf
+- **Summary:** Combine JPG, PNG, and WebP photos into a clean multi-page A4 PDF with automatic perspective straightening and Flat Paper filters offline.
+- **Key Capabilities:**
+  - Supports JPG, PNG, and WebP photos imported in batch from your device.
+  - Built-in 4-corner perspective crop and shadow-removing Flat Paper / B&W Ink filters.
+  - Drag to reorder pages, rotate sideways shots, and fit cleanly onto standard A4 PDF pages.
+  - 100% offline execution—private ID and receipt photos never leave your device.
+- **FAQs:**
+  - **Q:** Can I combine 20 phone photos into a single A4 PDF?
+    **A:** Yes. Import all your photos together, arrange them in the right order, and export one clean multi-page A4 PDF.
+  - **Q:** Will my photos lose sharpness when converted to PDF?
+    **A:** No. Images are fitted cleanly to high-resolution A4 pages, and you can optionally compress the final PDF if you need a smaller email attachment.

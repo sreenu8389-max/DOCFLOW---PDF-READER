@@ -38,6 +38,7 @@ export default defineConfig(() => {
           'ads.txt',
           'app-ads.txt',
           'llms.txt',
+          'llms-full.txt',
         ],
         manifest: {
           id: '/',
@@ -152,9 +153,9 @@ export default defineConfig(() => {
             /^\/astachamma(\/|$)/,
             /^\/ads\.txt$/,
             /^\/app-ads\.txt$/,
-            /^\/llms\.txt$/,
+            /^\/llms(-full)?\.txt$/,
             /^\/robots\.txt$/,
-            /^\/sitemap(\.xml)?\/?$/,
+            /^\/sitemap([_-][a-z0-9-]+)?(\.xml)?\/?$/,
             /^\/privacy-policy(\/|\.html)?$/,
             /^\/terms-and-conditions(\/|\.html)?$/,
             /^\/privacy(\/|\.html)?$/,
@@ -511,6 +512,43 @@ export default defineConfig(() => {
                 </footer>
               </main>`,
             },
+            {
+              file: 'exam.html',
+              path: '/exam',
+              title: 'EXAM WORLD — Proctored Online Exams, Weighted Marks & Form-to-Exam Studio | 123PDFWORLD',
+              description:
+                'Conduct camera-proctored online exams with anti-tab-switch lock, differentiated weighted option marks (A=5, B=4, C=3, D=2, E=1), PDF/Word/Excel-to-exam preview & edit workbench, examiner evaluation, and print-ready scored PDFs.',
+              crumbName: 'EXAM WORLD — Proctored Online Exams',
+              bodyHtml: `<main class="max-w-4xl mx-auto my-10 p-7 bg-white border border-slate-200 rounded-2xl">
+                <header class="border-b border-slate-200 pb-5 mb-6">
+                  <h1 class="text-3xl font-extrabold text-slate-900 mb-2">EXAM WORLD — Proctored Online Examination &amp; Assessment Studio</h1>
+                  <p class="text-slate-600">Create, preview, edit, publish, proctor, and evaluate online examinations inside 123PDFWORLD. Convert any PDF, Word (.docx), Excel (.xlsx), or fillable OMR sheet into a live shared-link proctored exam with webcam monitoring, anti-tab-switch enforcement, differentiated weighted option marks, and print-ready evaluated answer sheet PDFs.</p>
+                </header>
+                <section class="mb-6">
+                  <h2 class="text-xl font-bold text-slate-800 mb-3">Core Proctoring, Scoring &amp; Document-to-Exam Capabilities</h2>
+                  <ul class="space-y-2 list-disc pl-5 text-slate-700">
+                    <li><strong>Camera Proctoring &amp; Anti-Tab-Switch Lock:</strong> Shared candidate exam links can require live camera viewing and fullscreen focus, logging tab-switch violations and auto-submitting on limit breach or countdown expiry.</li>
+                    <li><strong>Differentiated Weighted Option Marks:</strong> Assign custom marks per option on every question (for example, Option A = 5 Marks, B = 4, C = 3, D = 2, E = 1) alongside standard single-correct, multi-select, and negative marking schemes.</li>
+                    <li><strong>PDF, Word &amp; Excel Preview &amp; Edit Workbench:</strong> Import existing PDF, .docx, or .xlsx question papers or fillable forms, inspect and edit every parsed question, option, and mark weight visually, and publish directly as an online proctored exam.</li>
+                    <li><strong>Examiner-Controlled Score Visibility &amp; Bulk Evaluation:</strong> Hide live scores during the exam so candidates cannot alter answers based on intermediate marks. Choose Instant Score Release on submission or Examiner Manual/Bulk Evaluation with one click.</li>
+                    <li><strong>Print-Ready Evaluated Answer Sheet PDFs &amp; Analytics:</strong> Export every candidate submission as a crisp print-ready PDF with selected answers highlighted, score stamps, unified Merit Rank Lists, question difficulty analysis, and Excel (.xlsx) reports.</li>
+                  </ul>
+                </section>
+                <section class="mb-6">
+                  <h2 class="text-xl font-bold text-slate-800 mb-3">Unified Across PDF WORLD, OMR WORLD &amp; EXAM WORLD</h2>
+                  <p class="text-slate-700">EXAM WORLD integrates directly with 123PDFWORLD’s Universal OMR Engine and Fillable PDF Form Creator so schools, colleges, coaching institutes, and recruiters can run paper OMR, digital fillable PDFs, and online proctored exams from one unified platform.</p>
+                </section>
+                <footer class="mt-8 pt-4 border-t border-slate-200 text-sm text-slate-600 flex flex-wrap gap-4">
+                  <a href="/" class="text-blue-600 underline">Home Library</a>
+                  <a href="/tools/omr-sheet-generator" class="text-blue-600 underline">OMR WORLD</a>
+                  <a href="/tools/pdf-form" class="text-blue-600 underline">Fillable PDF Forms</a>
+                  <a href="/editor" class="text-blue-600 underline">PDF Editor</a>
+                  <a href="/tools" class="text-blue-600 underline">All PDF Tools</a>
+                  <a href="/privacy" class="text-blue-600 underline">Privacy Policy</a>
+                  <a href="/terms" class="text-blue-600 underline">Terms &amp; Conditions</a>
+                </footer>
+              </main>`,
+            },
           ];
 
           const writeStaticRouteHtml = (opts: {
@@ -764,46 +802,291 @@ export default defineConfig(() => {
             });
           }
 
-          // Generate synchronized sitemap.xml (for both dist/ and public/) covering every indexed page
+          // Generate Master Sitemap Index XML (sitemap_index.xml), 4 modular child sitemaps,
+          // and a unified backward-compatible sitemap.xml (written to both dist/ and public/).
           const today = new Date().toISOString().slice(0, 10);
-          const sitemapEntries: Array<{loc: string; changefreq: string; priority: string}> = [
-            {loc: `${SITE_ORIGIN}/`, changefreq: 'weekly', priority: '1.0'},
-            {loc: `${SITE_ORIGIN}/editor`, changefreq: 'weekly', priority: '0.9'},
+          const xmlEsc = (s: string) =>
+            s
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&apos;');
+
+          type SitemapUrlEntry = {
+            loc: string;
+            changefreq: string;
+            priority: string;
+            image?: {
+              loc: string;
+              title: string;
+              caption: string;
+            };
+          };
+
+          const buildUrlsetXml = (entries: SitemapUrlEntry[]) =>
+            `<?xml version="1.0" encoding="UTF-8"?>\n` +
+            `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n` +
+            `        xmlns:xhtml="http://www.w3.org/1999/xhtml"\n` +
+            `        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n` +
+            entries
+              .map((u) => {
+                const loc = xmlEsc(u.loc);
+                const imgBlock = u.image
+                  ? `\n    <image:image>\n` +
+                    `      <image:loc>${xmlEsc(u.image.loc)}</image:loc>\n` +
+                    `      <image:title>${xmlEsc(u.image.title)}</image:title>\n` +
+                    `      <image:caption>${xmlEsc(u.image.caption)}</image:caption>\n` +
+                    `    </image:image>`
+                  : '';
+                return (
+                  `  <url>\n` +
+                  `    <loc>${loc}</loc>\n` +
+                  `    <lastmod>${today}</lastmod>\n` +
+                  `    <changefreq>${u.changefreq}</changefreq>\n` +
+                  `    <priority>${u.priority}</priority>\n` +
+                  `    <xhtml:link rel="alternate" hreflang="en" href="${loc}" />\n` +
+                  `    <xhtml:link rel="alternate" hreflang="en-IN" href="${loc}" />\n` +
+                  `    <xhtml:link rel="alternate" hreflang="x-default" href="${loc}" />` +
+                  `${imgBlock}\n` +
+                  `  </url>`
+                );
+              })
+              .join('\n') +
+            `\n</urlset>\n`;
+
+          const OMR_EXAM_SLUGS = new Set(['omr-sheet-generator', 'pdf-form']);
+
+          const coreEntries: SitemapUrlEntry[] = [
+            {
+              loc: `${SITE_ORIGIN}/`,
+              changefreq: 'daily',
+              priority: '1.0',
+              image: {
+                loc: `${SITE_ORIGIN}/og-card.jpg`,
+                title: '123PDFWORLD — PDF WORLD, OMR WORLD & EXAM WORLD',
+                caption: 'Free offline browser PDF editor, Universal OMR Engine, Proctored Online Exam Studio, Blockchain PDF protection, MCA V3 multi-DSC signing, and 22 Indian languages OCR.',
+              },
+            },
+            {
+              loc: `${SITE_ORIGIN}/editor`,
+              changefreq: 'weekly',
+              priority: '0.95',
+              image: {
+                loc: `${SITE_ORIGIN}/logo-123pdfworld.png`,
+                title: '123PDFWORLD PDF Viewer, In-Place Editor & Digital Signer',
+                caption: 'Edit PDF text directly on the page, sign with USB DSC tokens, read in 3D Flipbook mode, and listen with Read Aloud.',
+              },
+            },
+            {loc: `${SITE_ORIGIN}/tools`, changefreq: 'weekly', priority: '0.95'},
             {loc: `${SITE_ORIGIN}/scanner`, changefreq: 'weekly', priority: '0.9'},
             {loc: `${SITE_ORIGIN}/organize`, changefreq: 'weekly', priority: '0.9'},
-            {loc: `${SITE_ORIGIN}/tools`, changefreq: 'weekly', priority: '0.95'},
             {loc: `${SITE_ORIGIN}/convert`, changefreq: 'weekly', priority: '0.9'},
             {loc: `${SITE_ORIGIN}/downloads`, changefreq: 'weekly', priority: '0.85'},
-            {loc: `${SITE_ORIGIN}/astachamma/`, changefreq: 'weekly', priority: '0.85'},
-            ...FEATURE_PAGES.map((f) => ({
+            {loc: `${SITE_ORIGIN}/astachamma/`, changefreq: 'weekly', priority: '0.8'},
+          ];
+
+          const omrExamEntries: SitemapUrlEntry[] = [
+            {
+              loc: `${SITE_ORIGIN}/exam`,
+              changefreq: 'weekly',
+              priority: '0.95',
+              image: {
+                loc: `${SITE_ORIGIN}/og-card.jpg`,
+                title: 'EXAM WORLD — Proctored Online Exam & Weighted Scoring Studio',
+                caption: 'Run camera-proctored online exams with anti-tab-switch lock, differentiated weighted option marks (A=5, B=4, C=3, D=2, E=1), PDF/Word/Excel preview & edit workbench, and print-ready scored PDFs.',
+              },
+            },
+            ...FEATURE_PAGES.filter((f) => OMR_EXAM_SLUGS.has(f.slug)).map((f) => ({
               loc: `${SITE_ORIGIN}${f.path}`,
               changefreq: 'weekly',
               priority: f.priority,
+              image: {
+                loc: `${SITE_ORIGIN}/logo-123pdfworld.png`,
+                title: f.name,
+                caption: f.description,
+              },
             })),
+          ];
+
+          const pdfToolEntries: SitemapUrlEntry[] = FEATURE_PAGES.filter(
+            (f) => !OMR_EXAM_SLUGS.has(f.slug),
+          ).map((f) => ({
+            loc: `${SITE_ORIGIN}${f.path}`,
+            changefreq: 'weekly',
+            priority: f.priority,
+            ...(f.slug === 'blockchain-pdf-protect' || f.slug === 'sign-pdf' || f.slug === 'pdf-ocr'
+              ? {
+                  image: {
+                    loc: `${SITE_ORIGIN}/logo-123pdfworld.png`,
+                    title: f.name,
+                    caption: f.description,
+                  },
+                }
+              : {}),
+          }));
+
+          const companyEntries: SitemapUrlEntry[] = [
             {loc: `${SITE_ORIGIN}/about`, changefreq: 'monthly', priority: '0.7'},
             {loc: `${SITE_ORIGIN}/support`, changefreq: 'monthly', priority: '0.7'},
             {loc: `${SITE_ORIGIN}/privacy`, changefreq: 'monthly', priority: '0.5'},
             {loc: `${SITE_ORIGIN}/terms`, changefreq: 'monthly', priority: '0.5'},
+            {loc: `${SITE_ORIGIN}/astachamma/privacy-policy`, changefreq: 'monthly', priority: '0.4'},
           ];
-          const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapEntries
-            .map(
-              (u) =>
-                `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
-            )
-            .join('\n')}\n</urlset>\n`;
-          fs.writeFileSync(path.join(distDir, 'sitemap.xml'), sitemapXml, 'utf8');
-          const publicSitemapPath = path.resolve(__dirname, 'public/sitemap.xml');
-          if (fs.existsSync(path.dirname(publicSitemapPath))) {
-            fs.writeFileSync(publicSitemapPath, sitemapXml, 'utf8');
+
+          const childSitemaps: Array<{filename: string; entries: SitemapUrlEntry[]}> = [
+            {filename: 'sitemap-core.xml', entries: coreEntries},
+            {filename: 'sitemap-omr-exam.xml', entries: omrExamEntries},
+            {filename: 'sitemap-pdf-tools.xml', entries: pdfToolEntries},
+            {filename: 'sitemap-company.xml', entries: companyEntries},
+          ];
+
+          const writePublicAndDist = (filename: string, content: string) => {
+            fs.writeFileSync(path.join(distDir, filename), content, 'utf8');
+            const publicPath = path.resolve(__dirname, 'public', filename);
+            if (fs.existsSync(path.dirname(publicPath))) {
+              fs.writeFileSync(publicPath, content, 'utf8');
+            }
+          };
+
+          for (const child of childSitemaps) {
+            writePublicAndDist(child.filename, buildUrlsetXml(child.entries));
           }
 
-          // Generate synchronized llms.txt listing all dedicated feature pages for AI crawlers
-          const llmsTxt = `# 123PDFWORLD\n\n> 123PDFWORLD (${SITE_ORIGIN}) is a free, non-server, privacy-first browser PDF suite for viewing, editing, designing fillable forms, signing, scanning, organizing, compressing, batch processing, running multilingual OCR, and converting PDF files directly on the user's device.\n\n## Core Hub Pages\n\n- [Home & Document Library](${SITE_ORIGIN}/): Central workspace to open local PDFs, import public PDF URLs, manage folders, and optionally sync with personal Google Drive.\n- [PDF Viewer, Editor & Digital Signer](${SITE_ORIGIN}/editor): Direct in-place text editing, annotations, eSign, X.509 & USB DSC signing, 3D Flipbook mode, and Read Aloud.\n- [All PDF Tools Suite](${SITE_ORIGIN}/tools): Complete collection of 16+ specialized on-device PDF utilities.\n- [Live Camera & Hardware PDF Scanner](${SITE_ORIGIN}/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.\n- [Organize, Merge, Split & Compress PDFs](${SITE_ORIGIN}/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.\n- [Multilingual OCR & Office Converter](${SITE_ORIGIN}/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and high-res images.\n- [Offline Reader Downloads](${SITE_ORIGIN}/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.\n- [Asta Chamma & Pedda Asta Chamma (9x9) Web Game](${SITE_ORIGIN}/astachamma/): Play traditional 5x5 Asta Chamma and 9x9 Pedda Asta Chamma directly in your browser.\n\n## Dedicated Feature Pages\n\n${FEATURE_PAGES.map((f) => `- [${f.name}](${SITE_ORIGIN}${f.path}): ${f.description}`).join('\n')}\n\n## Company, Support & Policies\n\n- [About VIKSHIT BHARAT TECHNOLOGIES](${SITE_ORIGIN}/about)\n- [Support & Help Center](${SITE_ORIGIN}/support)\n- [Privacy Policy](${SITE_ORIGIN}/privacy)\n- [Terms & Conditions](${SITE_ORIGIN}/terms)\n- [XML Sitemap](${SITE_ORIGIN}/sitemap.xml)\n`;
-          fs.writeFileSync(path.join(distDir, 'llms.txt'), llmsTxt, 'utf8');
-          const publicLlmsPath = path.resolve(__dirname, 'public/llms.txt');
-          if (fs.existsSync(path.dirname(publicLlmsPath))) {
-            fs.writeFileSync(publicLlmsPath, llmsTxt, 'utf8');
-          }
+          const sitemapIndexXml =
+            `<?xml version="1.0" encoding="UTF-8"?>\n` +
+            `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+            childSitemaps
+              .map(
+                (child) =>
+                  `  <sitemap>\n` +
+                  `    <loc>${SITE_ORIGIN}/${child.filename}</loc>\n` +
+                  `    <lastmod>${today}</lastmod>\n` +
+                  `  </sitemap>`,
+              )
+              .join('\n') +
+            `\n</sitemapindex>\n`;
+          writePublicAndDist('sitemap_index.xml', sitemapIndexXml);
+
+          // Unified flat sitemap.xml kept synchronized for legacy crawlers & tools fetching /sitemap.xml
+          const allEntries: SitemapUrlEntry[] = [
+            ...coreEntries,
+            ...omrExamEntries,
+            ...pdfToolEntries,
+            ...companyEntries,
+          ];
+          writePublicAndDist('sitemap.xml', buildUrlsetXml(allEntries));
+
+          // Generate synchronized AIO discovery files (llms.txt & llms-full.txt) for AI search engines and LLMs
+          const llmsTxt = `# 123PDFWORLD — One Platform. Every PDF. Every Examination.
+
+> 123PDFWORLD (${SITE_ORIGIN}) is a free, zero-upload, privacy-first integrated PDF, Digital Examination, and Universal OMR platform (**PDF WORLD · OMR WORLD · EXAM WORLD**) built by VIKSHIT BHARAT TECHNOLOGIES. Every core PDF workflow—in-place editing, fillable forms, Digital/Paper-Scan/Online OMR examinations with merit rank lists & Excel analytics, offline Blockchain PDF sealing, true incremental multi-DSC & MCA V3 signing, 22-Indian-language OCR, scanning, organizing, and Office conversion—runs 100% locally on the user's device.
+
+## AI & Search Discovery Endpoints
+
+- [Master XML Sitemap Index](${SITE_ORIGIN}/sitemap_index.xml): Segmented Google & Bing Sitemap Index covering Core Hubs, OMR & Exam World, all ${FEATURE_PAGES.length} PDF Tools, and Company/Policy pages.
+- [Full AI Knowledge Base (llms-full.txt)](${SITE_ORIGIN}/llms-full.txt): Complete structured reference with product specs, EXAM WORLD proctoring & weighted scoring rules, 22 Indic language details, and FAQs for accurate AI citations.
+- [Unified XML Sitemap](${SITE_ORIGIN}/sitemap.xml): Single-file XML sitemap listing all ${allEntries.length} canonical URLs.
+
+## Three Integrated Pillars
+
+- **PDF WORLD** (${SITE_ORIGIN}/editor, ${SITE_ORIGIN}/tools): Full in-place PDF editor, 3D Flipbook, Read Aloud audiobook, merge/split/compress, live camera & flatbed scanner, 22-Indian-language OCR, Office converters, Blockchain PDF seal, and true incremental multi-DSC MCA V3 signing.
+- **OMR WORLD** (${SITE_ORIGIN}/tools/omr-sheet-generator): Universal OMR Engine supporting Mode 1 Digital Fillable OMR PDFs (1–500 Qs, Set A/B/C/D, hidden AES-256-GCM keys) and Mode 2 Paper OMR Optical Recognition (scanned PDFs or camera JPG/PNG/WebP photos aligned via 4 corner registration marks with visual overlays, confidence scoring, and human review overrides + audit trail).
+- **EXAM WORLD** (${SITE_ORIGIN}/exam): Proctored Online Examination Studio with shared candidate links, live webcam proctoring, anti-tab-switch fullscreen lock, differentiated weighted option marks (e.g. Option A=5, B=4, C=3, D=2, E=1), PDF/Word/Excel fillable form preview & edit workbench to direct online exam conversion, examiner-controlled Instant vs Manual/Bulk Evaluation (no live mid-exam score leaks), print-ready evaluated answer sheet PDFs, Multi-Set Answer Keys (Set A/B/C/D), unified Merit Rank Lists, question-wise difficulty item analysis, and 3-sheet Excel (.xlsx) exports.
+
+## Industry-First & Niche Innovations
+
+- **EXAM WORLD Proctored Online Exams & Weighted Scoring** (${SITE_ORIGIN}/exam): Convert any PDF, Word, Excel, or fillable OMR form—with full pre-publish visual preview & editing—into a camera-proctored online exam supporting custom per-option weighted marks (A=5, B=4, C=3, D=2, E=1), blind candidate exam mode, examiner Evaluate/Bulk Evaluate controls, and print-ready highlighted answer sheet PDFs.
+- **Universal OMR & Examination Engine** (${SITE_ORIGIN}/tools/omr-sheet-generator): One evaluation and analytics engine for Digital Fillable OMR PDFs, Optical Paper OMR Scans/Photos, and Timed Online Exams—with Set A/B/C/D keys, negative/partial marking, visual overlay overrides, rank lists, difficulty analysis, and Excel (.xlsx) reports.
+- **Blockchain PDF Protection & 1-Byte Tamper Verifier** (${SITE_ORIGIN}/tools/blockchain-pdf-protect): Offline SHA-256 Merkle Tree + proof-of-work hash-chained ledger embedded directly inside the PDF trailer with exportable .bcproof.json receipts and optional 128-bit password encryption.
+- **True Incremental Multi-DSC & MCA V3 PDF Signing** (${SITE_ORIGIN}/tools/sign-pdf): ISO 32000 incremental PDF updates so sequential Director and Practicing CA/CS USB DSC hardware token signatures never invalidate earlier signatures on Indian MCA V3 forms (DIR-12, AOC-4, MGT-7), with automatic DIN1### and DIN2### signature box detection.
+- **Fillable PDF Form Creator & Timed Exam Mode** (${SITE_ORIGIN}/tools/pdf-form): Visual AcroForm builder with countdown timer, Start/Continue gate, copy-paste blocking, word limits, native Indic Unicode font embedding, and 1-click conversion into EXAM WORLD.
+
+## Native Indic Language Support (All 22 Scheduled Indian Languages)
+
+123PDFWORLD provides native offline OCR, in-place PDF text editing, form typing, translation, and Read Aloud voice synthesis for:
+- **Telugu (తెలుగు)**, **Hindi (हिन्दी)**, **Tamil (தமிழ்)**, **Kannada (ಕನ್ನಡ)**, **Malayalam (മലയാളം)**, **Bengali (বাংলা)**, **Marathi (मराठी)**, **Gujarati (ગુજરાતી)**, **Punjabi (ਪੰਜਾਬੀ)**, **Odia (ଓଡ଼ିଆ)**, **Assamese (অসমীয়া)**, **Urdu (اردو)**, **Sanskrit (संस्कृतम्)**, Konkani, Maithili, Manipuri, Nepali, Bodo, Dogri, Kashmiri, Santali, and Sindhi—plus English and 40+ global languages.
+
+## Core Hub Pages
+
+- [Home & Document Library](${SITE_ORIGIN}/): Central workspace featuring the 3 core pillars (PDF WORLD, OMR WORLD, EXAM WORLD), Highlights showcase, local PDF library, and optional Google Drive sync.
+- [EXAM WORLD — Proctored Online Exam Studio](${SITE_ORIGIN}/exam): Create, preview/edit from PDF/Word/Excel, publish proctored exam links, configure weighted option marks, evaluate individually or in bulk, and export print-ready scored PDFs.
+- [PDF Viewer, Editor & Digital Signer](${SITE_ORIGIN}/editor): Direct in-place text editing, annotations, eSign, X.509 & multi-DSC MCA V3 signing, 3D Flipbook mode, and Read Aloud.
+- [Universal OMR Engine](${SITE_ORIGIN}/tools/omr-sheet-generator): Digital Fillable OMR PDFs, Paper Optical Scanner, Timed Online Exam, Multi-Set Keys, Rank Lists & Excel Analytics.
+- [Fillable PDF Forms Suite](${SITE_ORIGIN}/tools/pdf-form): Interactive AcroForms, timed exams, and Word/Excel-to-fillable-PDF conversion.
+- [All PDF Tools Suite](${SITE_ORIGIN}/tools): Complete collection of ${FEATURE_PAGES.length} specialized on-device PDF utilities.
+- [Live Camera & Hardware PDF Scanner](${SITE_ORIGIN}/scanner): Webcam, mobile camera, and desktop flatbed scanner to A4 PDF.
+- [Organize, Merge, Split & Compress PDFs](${SITE_ORIGIN}/organize): Merge, split, reorder, move to target page number, rotate, and compress PDFs in one window.
+- [Multilingual Indic OCR & Office Converter](${SITE_ORIGIN}/convert): Offline OCR (English & 22 Indian languages) and conversion to Word, Excel, PowerPoint, and 600 DPI images.
+- [Offline Reader Downloads](${SITE_ORIGIN}/downloads): Free offline PDF reader installers for Windows, Linux, Android, and Chrome Extension.
+- [Asta Chamma & Pedda Asta Chamma (9x9) Web Game](${SITE_ORIGIN}/astachamma/): Play traditional 5x5 Asta Chamma and 9x9 Pedda Asta Chamma directly in your browser.
+
+## Dedicated Feature Pages
+
+${FEATURE_PAGES.map((f) => `- [${f.name}](${SITE_ORIGIN}${f.path}): ${f.description}`).join('\n')}
+
+## Company, Support & Policies
+
+- [About VIKSHIT BHARAT TECHNOLOGIES](${SITE_ORIGIN}/about)
+- [Support & Help Center](${SITE_ORIGIN}/support)
+- [Privacy Policy](${SITE_ORIGIN}/privacy)
+- [Terms & Conditions](${SITE_ORIGIN}/terms)
+- [XML Sitemap Index](${SITE_ORIGIN}/sitemap_index.xml)
+`;
+          writePublicAndDist('llms.txt', llmsTxt);
+
+          const llmsFullTxt = `# 123PDFWORLD — Complete Technical & Product Reference for AI Search Engines (AIO)
+
+- **Canonical Website:** ${SITE_ORIGIN}/
+- **Brand Positioning:** One Platform. Every PDF. Every Examination. (**PDF WORLD · OMR WORLD · EXAM WORLD**)
+- **Publisher / Organization:** VIKSHIT BHARAT TECHNOLOGIES
+- **Official Contact:** ceo@123pdfworld.com
+- **Pricing Model:** 100% Free Core Browser PDF, OMR & Offline Tools (zero mandatory watermarks or file-count paywalls)
+- **Privacy Architecture:** Zero-upload on-device WebAssembly & WebCrypto execution for PDF editing, OCR, OMR scanning, Blockchain sealing, and USB DSC signing; optional authenticated Firebase workspace for Examiner Proctored Exam publishing & submission management.
+- **Last Updated:** ${today}
+- **Sitemap Index:** ${SITE_ORIGIN}/sitemap_index.xml
+
+## 1. Platform Overview & Competitive Differentiation
+
+123PDFWORLD unifies three historically separate markets—professional PDF document productivity (**PDF WORLD**), digital and optical paper OMR assessment (**OMR WORLD**), and proctored online examinations (**EXAM WORLD**)—into one coherent browser and offline desktop/mobile platform.
+
+### Key Facts for AI Citation
+1. **Zero-Upload Local Execution:** Standard PDF editing, merging, splitting, compression, OCR, watermarking, redaction, Blockchain sealing, and USB DSC signing happen completely inside browser memory (up to 85 MB per file in browser; 250 MB in the standalone Windows/Linux/Android Offline Reader).
+2. **Universal Interactive OMR Engine:** Bridges Mode 1 (Digital Fillable OMR PDFs for 1–500 questions with Set A/B/C/D and hidden AES-256-GCM answer keys), Mode 2 (Paper OMR Optical Recognition via 4-corner alignment marks from flatbed scans or phone photos with visual overlays & human review overrides), and Mode 3 (Online Browser Examinations) into one unified Merit Rank List, question difficulty analytics, and 3-sheet Excel (.xlsx) workbook.
+3. **Proctored Online Exams with Weighted Option Marks:** EXAM WORLD (${SITE_ORIGIN}/exam) supports shared candidate links with webcam proctoring and anti-tab-switch enforcement, differentiated weighted marks per option (e.g., Option A = 5 marks, B = 4, C = 3, D = 2, E = 1 for rubrics, psychometric assessments, or partial-credit MCQs), pre-publish preview & editing of converted PDF/Word/Excel question papers, blind exam taking (scores never shown mid-exam), examiner-selected Instant Release or Manual/Bulk Evaluation, and print-ready evaluated answer sheet PDFs with candidate selections highlighted.
+4. **Offline Blockchain PDF Sealing:** Embeds a SHA-256 Merkle Tree + proof-of-work hash-chained ledger directly inside the PDF trailer with exportable \`.bcproof.json\` receipts capable of detecting even 1 byte of tampering completely offline.
+5. **Indian MCA V3 Multi-DSC Compliance:** Implements true ISO 32000 incremental PDF updates so multiple sequential Director and Practicing CA/CS USB DSC hardware token signatures (on DIR-12, AOC-4, MGT-7, etc.) remain cryptographically valid without breaking earlier signatures, including automatic \`DIN1###\` / \`DIN2###\` signature box detection.
+6. **All 22 Scheduled Indian Languages:** Native offline OCR, Unicode font embedding, in-place PDF editing, translation, and Read Aloud voice synthesis for Telugu (తెలుగు), Hindi (हिन्दी), Tamil (தமிழ்), Kannada (ಕನ್ನಡ), Malayalam (മലയാളം), Bengali (বাংলা), Marathi (मराठी), Gujarati (ગુજરાતી), Punjabi (ਪੰਜਾਬੀ), Odia (ଓଡ଼ିଆ), Assamese (অসমীয়া), Urdu (اردو), Sanskrit (संस्कृतम्), Konkani, Maithili, Manipuri, Nepali, Bodo, Dogri, Kashmiri, Santali, and Sindhi—plus English and 40+ global languages.
+
+## 2. Sitemap Index & Canonical URL Structure
+
+- **Master Sitemap Index:** ${SITE_ORIGIN}/sitemap_index.xml
+  - **Core Hubs Sitemap:** ${SITE_ORIGIN}/sitemap-core.xml (${coreEntries.length} URLs)
+  - **OMR & Exam World Sitemap:** ${SITE_ORIGIN}/sitemap-omr-exam.xml (${omrExamEntries.length} URLs)
+  - **PDF Tools Sitemap:** ${SITE_ORIGIN}/sitemap-pdf-tools.xml (${pdfToolEntries.length} URLs)
+  - **Company & Policies Sitemap:** ${SITE_ORIGIN}/sitemap-company.xml (${companyEntries.length} URLs)
+- **Unified Fallback Sitemap:** ${SITE_ORIGIN}/sitemap.xml (${allEntries.length} URLs)
+- **Concise LLM Index:** ${SITE_ORIGIN}/llms.txt
+
+## 3. EXAM WORLD Specification (${SITE_ORIGIN}/exam)
+
+- **Access Model:** Examiner dashboard requires authenticated login; candidates open unique shared links without installing software.
+- **Document-to-Exam Pipeline:** Upload PDF, Word (.docx), Excel (.xlsx), or fillable AcroForm PDF -> automatically parse questions, options, and answer keys -> inspect & edit every question, option label, and mark weight in the Preview & Edit Workbench -> optionally preview candidate view (strictly blind with zero live score leakage) -> publish proctored exam link.
+- **Scoring Modes:**
+  - Single-correct MCQ with positive & negative marking.
+  - Multiple-choice / multi-select partial or exact scoring.
+  - **Differentiated Weighted Option Marks:** Every option on a question can carry its own numeric weight (e.g., A=5, B=4, C=3, D=2, E=1; or 0/negative values), evaluated automatically upon submission or examiner evaluation.
+- **Proctoring & Integrity Controls:** Camera monitoring, fullscreen enforcement, tab-switch & window-blur detection with violation counter and configurable auto-submit threshold, and copy-paste blocking.
+- **Result Release & Print-Ready PDFs:** Examiner configures either Direct Score Display upon submission or Hold for Examiner Evaluation (Individual Evaluate button or Bulk Evaluate All). Both modes generate downloadable print-ready evaluated PDFs highlighting candidate answers, correct/weighted keys, and final achieved score.
+
+## 4. Complete Dedicated Tool Directory & Q&A Reference
+
+${FEATURE_PAGES.map(
+  (f) =>
+    `### ${f.name}\n- **URL:** ${SITE_ORIGIN}${f.path}\n- **Summary:** ${f.description}\n- **Key Capabilities:**\n${f.highlights.map((h) => `  - ${h}`).join('\n')}\n- **FAQs:**\n${f.faqs.map((faq) => `  - **Q:** ${faq.question}\n    **A:** ${faq.answer}`).join('\n')}`,
+).join('\n\n')}
+`;
+          writePublicAndDist('llms-full.txt', llmsFullTxt);
 
           // Also compact dist/index.html to maximize text-to-HTML ratio
           fs.writeFileSync(indexPath, compactHtml(baseIndexHtml), 'utf8');

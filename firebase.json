@@ -64,6 +64,20 @@
         ]
       },
       {
+        "source": "/sitemap_index.xml",
+        "headers": [
+          { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=3600" }
+        ]
+      },
+      {
+        "source": "/sitemap-*.xml",
+        "headers": [
+          { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=3600" }
+        ]
+      },
+      {
         "source": "/sitemap.xml",
         "headers": [
           { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
@@ -92,6 +106,13 @@
         ]
       },
       {
+        "source": "/llms-full.txt",
+        "headers": [
+          { "key": "Content-Type", "value": "text/markdown; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=3600" }
+        ]
+      },
+      {
         "source": "/.well-known/assetlinks.json",
         "headers": [
           { "key": "Content-Type", "value": "application/json; charset=utf-8" },
@@ -109,9 +130,28 @@
         "source": "/sitemap.xml/",
         "destination": "/sitemap.xml",
         "type": 301
+      },
+      {
+        "source": "/sitemap-index",
+        "destination": "/sitemap_index.xml",
+        "type": 301
+      },
+      {
+        "source": "/sitemap-index.xml",
+        "destination": "/sitemap_index.xml",
+        "type": 301
+      },
+      {
+        "source": "/sitemap_index.xml/",
+        "destination": "/sitemap_index.xml",
+        "type": 301
       }
     ],
     "rewrites": [
+      {
+        "source": "/exam",
+        "destination": "/exam.html"
+      },
       {
         "source": "/editor",
         "destination": "/editor.html"

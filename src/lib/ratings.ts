@@ -148,60 +148,109 @@ function generateRatingId(): string {
   return `rate_${Date.now()}_${rand}`;
 }
 
-export async function fetchSiteRatingSummary(): Promise<SiteRatingSummary> {
+const RATINGS_CACHE_TTL_MS = 60_000;
+let memorySummaryCache: { data: SiteRatingSummary; fetchedAt: number } | null = null;
+let inFlightSummaryPromise: Promise<SiteRatingSummary> | null = null;
+let memoryRecentCache: { data: SiteRatingRecord[]; fetchedAt: number; maxCount: number } | null = null;
+let inFlightRecentPromise: Promise<SiteRatingRecord[]> | null = null;
+
+export async function fetchSiteRatingSummary(forceRefresh = false): Promise<SiteRatingSummary> {
   if (!isOnlineBrowser()) {
     return getCachedRatingSummary();
   }
-  const path = `${SUMMARY_COLLECTION}/${SUMMARY_DOC_ID}`;
-  try {
-    const snap = await getDoc(doc(db, SUMMARY_COLLECTION, SUMMARY_DOC_ID));
-    const summary = snap.exists()
-      ? normalizeSummary(snap.data() as Record<string, unknown>)
-      : { ...EMPTY_SUMMARY };
-    saveCachedRatingSummary(summary);
-    return summary;
-  } catch (error) {
-    const cached = getCachedRatingSummary();
-    if (cached.totalRatings > 0) return cached;
-    console.warn(`Could not fetch ${path}:`, error instanceof Error ? error.message : error);
-    return { ...EMPTY_SUMMARY };
+  if (
+    !forceRefresh &&
+    memorySummaryCache &&
+    Date.now() - memorySummaryCache.fetchedAt < RATINGS_CACHE_TTL_MS
+  ) {
+    return memorySummaryCache.data;
   }
+  if (!forceRefresh && inFlightSummaryPromise) {
+    return inFlightSummaryPromise;
+  }
+
+  const request = (async (): Promise<SiteRatingSummary> => {
+    try {
+      const snap = await getDoc(doc(db, SUMMARY_COLLECTION, SUMMARY_DOC_ID));
+      const summary = snap.exists()
+        ? normalizeSummary(snap.data() as Record<string, unknown>)
+        : { ...EMPTY_SUMMARY };
+      saveCachedRatingSummary(summary);
+      memorySummaryCache = { data: summary, fetchedAt: Date.now() };
+      return summary;
+    } catch {
+      const cached = getCachedRatingSummary();
+      memorySummaryCache = { data: cached, fetchedAt: Date.now() };
+      return cached;
+    }
+  })();
+
+  inFlightSummaryPromise = request;
+  void request.finally(() => {
+    if (inFlightSummaryPromise === request) {
+      inFlightSummaryPromise = null;
+    }
+  });
+  return request;
 }
 
-export async function fetchRecentSiteRatings(maxCount = 6): Promise<SiteRatingRecord[]> {
+export async function fetchRecentSiteRatings(maxCount = 6, forceRefresh = false): Promise<SiteRatingRecord[]> {
   if (!isOnlineBrowser()) return [];
   const bounded = Math.max(1, Math.min(12, Math.floor(maxCount)));
-  try {
-    const q = query(
-      collection(db, RATINGS_COLLECTION),
-      orderBy('createdAt', 'desc'),
-      limit(bounded),
-    );
-    const snap = await getDocs(q);
-    const list: SiteRatingRecord[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as Record<string, unknown>;
-      const stars = safeInt(data.stars);
-      if (stars < 1 || stars > 5) return;
-      const ts = data.createdAt as Timestamp | undefined;
-      const featureRaw = typeof data.featureUsed === 'string' ? data.featureUsed : 'Overall';
-      const featureUsed = RATING_FEATURES.includes(featureRaw as RatingFeature)
-        ? (featureRaw as RatingFeature)
-        : 'Overall';
-      list.push({
-        id: typeof data.id === 'string' ? data.id : docSnap.id,
-        stars,
-        name: typeof data.name === 'string' ? data.name.slice(0, 80) : '',
-        comment: typeof data.comment === 'string' ? data.comment.slice(0, 500) : '',
-        featureUsed,
-        createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
-      });
-    });
-    return list;
-  } catch (error) {
-    console.warn('Could not load recent ratings:', error instanceof Error ? error.message : error);
-    return [];
+  if (
+    !forceRefresh &&
+    memoryRecentCache &&
+    memoryRecentCache.maxCount >= bounded &&
+    Date.now() - memoryRecentCache.fetchedAt < RATINGS_CACHE_TTL_MS
+  ) {
+    return memoryRecentCache.data.slice(0, bounded);
   }
+  if (!forceRefresh && inFlightRecentPromise) {
+    return inFlightRecentPromise.then((list) => list.slice(0, bounded));
+  }
+
+  const request = (async (): Promise<SiteRatingRecord[]> => {
+    try {
+      const q = query(
+        collection(db, RATINGS_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(bounded),
+      );
+      const snap = await getDocs(q);
+      const list: SiteRatingRecord[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as Record<string, unknown>;
+        const stars = safeInt(data.stars);
+        if (stars < 1 || stars > 5) return;
+        const ts = data.createdAt as Timestamp | undefined;
+        const featureRaw = typeof data.featureUsed === 'string' ? data.featureUsed : 'Overall';
+        const featureUsed = RATING_FEATURES.includes(featureRaw as RatingFeature)
+          ? (featureRaw as RatingFeature)
+          : 'Overall';
+        list.push({
+          id: typeof data.id === 'string' ? data.id : docSnap.id,
+          stars,
+          name: typeof data.name === 'string' ? data.name.slice(0, 80) : '',
+          comment: typeof data.comment === 'string' ? data.comment.slice(0, 500) : '',
+          featureUsed,
+          createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+        });
+      });
+      memoryRecentCache = { data: list, fetchedAt: Date.now(), maxCount: bounded };
+      return list;
+    } catch {
+      memoryRecentCache = { data: [], fetchedAt: Date.now(), maxCount: bounded };
+      return [];
+    }
+  })();
+
+  inFlightRecentPromise = request;
+  void request.finally(() => {
+    if (inFlightRecentPromise === request) {
+      inFlightRecentPromise = null;
+    }
+  });
+  return request;
 }
 
 export interface SubmitSiteRatingInput {
@@ -296,7 +345,8 @@ export async function submitSiteRating(
     await batch.commit();
 
     // Notify other listeners (e.g. compact hero badge) immediately
-    const freshSummary = await fetchSiteRatingSummary();
+    memoryRecentCache = null;
+    const freshSummary = await fetchSiteRatingSummary(true);
     saveUserLocalRating({
       stars,
       name: cleanName,

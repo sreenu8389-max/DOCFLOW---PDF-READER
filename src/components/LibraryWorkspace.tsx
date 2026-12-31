@@ -5,12 +5,14 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ClipboardCheck,
   Cloud,
   CloudOff,
   Copy,
   Download,
   ExternalLink,
   FilePlus2,
+  FileSignature,
   FileSpreadsheet,
   FileText,
   Folder,
@@ -21,20 +23,24 @@ import {
   Heart,
   HelpCircle,
   Image as ImageIcon,
+  Languages,
   Laptop,
   Layers,
   LayoutGrid,
   Link2,
   List,
   Minimize2,
+  MonitorPlay,
   MoreVertical,
   Pencil,
   Presentation,
   RefreshCw,
   RotateCw,
+  ScanLine,
   Scissors,
   Search,
   Share2,
+  ShieldCheck,
   Sparkles,
   Star,
   Trash2,
@@ -46,11 +52,12 @@ import type { DocFlowDocument, DocFlowFolder, WorkspaceSection } from '../types/
 import type { LegalPageKind } from './LegalPages';
 import { GoogleAdSlot } from './GoogleAdSlot';
 import { Cartoon3DIcon } from './Cartoon3DIcon';
-import {
-  EditorialWireframeCanvas,
-  type EditorialWireframeVariant,
-} from './EditorialWireframeCanvas';
 import { SiteRatingCompactBadge, SiteRatingWidget } from './SiteRatingWidget';
+import iconViewerEditor from '../assets/images/icon_3d_viewer_editor_1798047757484.jpg';
+import iconPdfForms from '../assets/images/icon_3d_pdf_forms_1798687701329.jpg';
+import iconCameraScanner from '../assets/images/icon_3d_camera_scanner_1798047759017.jpg';
+import iconOrganizeCompress from '../assets/images/icon_3d_organize_compress_1798047757601.jpg';
+import iconOcrConvert from '../assets/images/icon_3d_ocr_convert_1798047760446.jpg';
 import {
   getUploadSizePolicy,
   openPdfWithBrowserHandle,
@@ -132,102 +139,232 @@ const FOLDER_VIEW_OPTIONS: Array<{
 interface SubToolAction {
   label: string;
   onAction?: 'pdf-to-image';
+  featureSlug?: string;
 }
 
+export type HomeWorldCategory = 'all' | 'pdf' | 'omr' | 'exam';
+
 interface ToolGroupDef {
+  id: string;
+  world: 'pdf' | 'omr' | 'exam';
   section: WorkspaceSection;
+  featureSlug?: string;
   href: string;
   indexTag: string;
-  wireframeVariant: EditorialWireframeVariant;
+  iconImg: string;
+  iconAlt: string;
   title: string;
   subtitle: string;
   actions: SubToolAction[];
 }
 
+interface NicheHighlightItem {
+  id: string;
+  title: string;
+  detail: string;
+  href: string;
+  featureSlug?: string;
+  section?: WorkspaceSection;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const INDUSTRY_FIRST_HIGHLIGHTS: NicheHighlightItem[] = [
+  {
+    id: 'exam-world-proctored',
+    title: 'EXAM WORLD: Proctored Exams',
+    detail: 'Shared-link webcam lock, anti-screen-switch, bulk grading & PDF scorecards',
+    href: '/exam',
+    section: 'exam',
+    icon: MonitorPlay,
+  },
+  {
+    id: 'omr-auto-grade',
+    title: 'OMR WORLD: Universal OMR Engine',
+    detail: 'Digital Fillable OMR PDFs + Optical Paper Scan, Set A–D keys & Excel ranks',
+    href: '/tools/omr-sheet-generator',
+    featureSlug: 'omr-sheet-generator',
+    icon: ClipboardCheck,
+  },
+  {
+    id: 'blockchain-pdf',
+    title: 'Blockchain PDF Protection',
+    detail: 'Offline SHA-256 Merkle Seal & 1-byte Tamper Verifier',
+    href: '/tools/blockchain-pdf-protect',
+    featureSlug: 'blockchain-pdf-protect',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'multi-dsc-mca',
+    title: 'Multi-DSC & MCA V3 Signing',
+    detail: 'Incremental USB DSC + DIN1### / DIN2### auto-box detection',
+    href: '/tools/sign-pdf',
+    featureSlug: 'sign-pdf',
+    icon: FileSignature,
+  },
+  {
+    id: 'indic-22-suite',
+    title: '22 Indian Languages Suite',
+    detail: 'Telugu, Hindi, Tamil, Kannada, Malayalam & Bengali OCR, Edit & Voice',
+    href: '/tools/pdf-ocr',
+    featureSlug: 'pdf-ocr',
+    icon: Languages,
+  },
+];
+
 const PDF_TOOL_GROUPS: ToolGroupDef[] = [
   {
+    id: 'viewer-editor',
+    world: 'pdf',
     section: 'viewer',
     href: '/editor',
-    indexTag: '[01] Interactive',
-    wireframeVariant: 'cube',
+    indexTag: 'PDF WORLD · 01',
+    iconImg: iconViewerEditor,
+    iconAlt: '3D colourful PDF Viewer, Editor and Voice Reader icon',
     title: 'Viewer, Editor & Voice Reader',
-    subtitle: 'Edit text in-place, e-sign, highlight, or listen & sing aloud in 40+ languages.',
+    subtitle: 'Edit text in-place, apply multi-DSC & MCA V3 signatures, highlight, or listen in 40+ languages.',
     actions: [
-      { label: 'Edit Text' },
-      { label: 'Sign PDF' },
+      { label: 'Edit Text', featureSlug: 'edit-pdf-text' },
+      { label: 'Sign & DSC', featureSlug: 'sign-pdf' },
       { label: 'Highlight' },
-      { label: 'Read Aloud' },
+      { label: 'Read Aloud', featureSlug: 'pdf-read-aloud' },
     ],
   },
   {
+    id: 'fillable-forms',
+    world: 'pdf',
+    section: 'tools',
+    featureSlug: 'pdf-form',
+    href: '/tools/pdf-form',
+    indexTag: 'PDF WORLD · 02',
+    iconImg: iconPdfForms,
+    iconAlt: '3D colourful Fillable PDF Forms and Office Form Designer icon',
+    title: 'Fillable Forms (PDF / Word / Excel)',
+    subtitle: 'Turn any PDF, Word (.docx), or Excel sheet into an interactive fillable PDF—or convert directly to an online proctored exam.',
+    actions: [
+      { label: 'Create Form', featureSlug: 'pdf-form' },
+      { label: 'Word → Form', featureSlug: 'word-to-pdf' },
+      { label: 'Excel → Form', featureSlug: 'excel-to-pdf' },
+      { label: 'Blockchain Seal', featureSlug: 'blockchain-pdf-protect' },
+    ],
+  },
+  {
+    id: 'camera-scanner',
+    world: 'pdf',
     section: 'scanner',
     href: '/scanner',
-    indexTag: '[02] Optics',
-    wireframeVariant: 'cone',
+    indexTag: 'PDF WORLD · 03',
+    iconImg: iconCameraScanner,
+    iconAlt: '3D colourful Live Camera and Hardware Document Scanner icon',
     title: 'Live Camera & Hardware Scanner',
     subtitle: 'Scan paper with webcam, phone, or USB/Wi-Fi flatbed into editable, searchable PDFs.',
     actions: [
-      { label: 'Live Camera' },
+      { label: 'Live Camera', featureSlug: 'camera-pdf-scanner' },
       { label: 'Auto-Crop' },
       { label: 'B&W Filter' },
       { label: 'Flatbed Scan' },
     ],
   },
   {
+    id: 'organize-compress',
+    world: 'pdf',
     section: 'organizer',
     href: '/organize',
-    indexTag: '[03] Structure',
-    wireframeVariant: 'dodecahedron',
-    title: 'Organize & Compress',
-    subtitle: 'Merge multiple files, split pages, re-order, rotate, or shrink file size locally.',
+    indexTag: 'PDF WORLD · 04',
+    iconImg: iconOrganizeCompress,
+    iconAlt: '3D colourful PDF Merge, Split, Organize and Compress icon',
+    title: 'Organize, Merge & Compress',
+    subtitle: 'Merge multiple files, split pages, re-order, rotate, protect, or shrink PDF size locally.',
     actions: [
-      { label: 'Merge' },
-      { label: 'Split' },
-      { label: 'Rotate' },
-      { label: 'Compress' },
+      { label: 'Merge', featureSlug: 'merge-pdf' },
+      { label: 'Split', featureSlug: 'split-pdf' },
+      { label: 'Compress', featureSlug: 'compress-pdf' },
+      { label: 'OCR & Convert', featureSlug: 'pdf-ocr' },
     ],
   },
   {
+    id: 'ocr-convert',
+    world: 'pdf',
     section: 'ai-studio',
     href: '/convert',
-    indexTag: '[04] Intelligence',
-    wireframeVariant: 'sphere',
+    indexTag: 'PDF WORLD · 05',
+    iconImg: iconOcrConvert,
+    iconAlt: '3D colourful Smart Indic OCR and Office PDF Converter icon',
     title: 'Smart OCR & Office Converter',
-    subtitle: 'Turn scanned tables & PDFs into editable Word, Excel, PowerPoint, or 600 DPI images.',
+    subtitle: 'Run offline 22-Indian-language OCR and turn PDFs into editable Word, Excel, PPT, or 600 DPI images.',
     actions: [
-      { label: 'Word (DOCX)' },
-      { label: 'Excel (XLSX)' },
-      { label: 'PPT' },
+      { label: 'Indic OCR', featureSlug: 'pdf-ocr' },
+      { label: 'Word (DOCX)', featureSlug: 'pdf-to-word' },
+      { label: 'Excel (XLSX)', featureSlug: 'pdf-to-excel' },
       { label: '600 DPI Image', onAction: 'pdf-to-image' },
+    ],
+  },
+  {
+    id: 'omr-world-suite',
+    world: 'omr',
+    section: 'tools',
+    featureSlug: 'omr-sheet-generator',
+    href: '/tools/omr-sheet-generator',
+    indexTag: 'OMR WORLD · CORE',
+    iconImg: iconPdfForms,
+    iconAlt: '3D colourful Universal OMR Sheet Generator and Optical Paper Grader icon',
+    title: 'OMR Sheet Creator & Optical Scanner',
+    subtitle: 'Generate 1–500 question fillable & printable OMR PDFs, scan paper OMR photos optically, manage Set A–D keys & export Excel ranks.',
+    actions: [
+      { label: 'Create OMR PDF', featureSlug: 'omr-sheet-generator' },
+      { label: 'Paper Optical Scan', featureSlug: 'omr-sheet-generator' },
+      { label: 'Multi-Set Keys', featureSlug: 'omr-sheet-generator' },
+      { label: 'Rank & Analytics', featureSlug: 'omr-sheet-generator' },
+    ],
+  },
+  {
+    id: 'exam-world-proctored',
+    world: 'exam',
+    section: 'exam',
+    href: '/exam',
+    indexTag: 'EXAM WORLD · CORE',
+    iconImg: iconCameraScanner,
+    iconAlt: '3D colourful Online Proctored Examination Studio icon',
+    title: 'Proctored Online Exam Studio',
+    subtitle: 'Publish shared-link exams with webcam viewing, anti-screen-switch lockdown, direct or individual/bulk grading, and print-ready highlighted score PDFs.',
+    actions: [
+      { label: 'Create Shared Exam' },
+      { label: 'PDF/Word/Excel → Exam' },
+      { label: 'Bulk Evaluate' },
+      { label: 'Print Score PDFs' },
     ],
   },
 ];
 
 const DOCFLOW_FAQS: Array<{ question: string; answer: string }> = [
   {
-    question: 'Is 123PDFWORLD free to use?',
+    question: 'Is 123PDFWORLD free to use and do my files stay private?',
     answer:
-      'Yes. 123PDFWORLD is free to use in your browser with no account required for viewing, editing, signing, scanning, organizing, OCR, and converting PDF files.',
+      'Yes. 123PDFWORLD is 100% free with zero uploads to third-party servers. Viewing, editing, fillable PDF forms, OMR generation, blockchain sealing, USB DSC signing, camera scanning, compression, offline Indic OCR, and Office conversions run locally on your device.',
   },
   {
-    question: 'Are my PDF files uploaded to a third-party server?',
+    question: 'How does industry-first Blockchain PDF Protection work offline?',
     answer:
-      'No. PDF viewing, editing, signing, camera scanning, compression, offline OCR, and Office conversions run locally inside your browser and cache on your device. If you choose to sign in with Google, files sync directly to your own Google Drive folder.',
+      'Our Protect PDF tool embeds an offline SHA-256 Merkle Tree + proof-of-work hash-chained ledger directly inside the PDF trailer and exports an optional .bcproof.json receipt. Anyone can verify authenticity later and detect even a single altered byte without uploading the PDF.',
+  },
+  {
+    question: 'Can I apply multiple USB DSC signatures on MCA V3 forms (DIR-12, AOC-4, MGT-7)?',
+    answer:
+      'Yes. 123PDFWORLD uses true incremental PDF updates so sequential Director, Manager, and CA/CS USB DSC signatures never invalidate earlier signatures, and automatically detects MCA V3 DIN1### and DIN2### signature boxes.',
+  },
+  {
+    question: 'How do Fillable PDF Forms and Auto-Graded OMR Answer Sheets work?',
+    answer:
+      'Generate fillable AcroForm PDFs or direct OMR Answer Sheets with custom question counts and option labels (A–Z, 1–99, etc.) without uploading any file. You can optionally lock a hidden AES-256-GCM answer key for instant candidate scoring or password-protected 1-click evaluator grading.',
+  },
+  {
+    question: 'Which Indian languages are supported for offline OCR, PDF editing, and Read Aloud?',
+    answer:
+      '123PDFWORLD natively supports all 22 scheduled Indian languages—including Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese, Urdu, and Sanskrit—plus 40+ global languages for offline OCR, text editing, translation, and voice reading.',
   },
   {
     question: 'Can I use 123PDFWORLD offline on Windows, Linux, or Android?',
     answer:
-      'Yes. 123PDFWORLD is available as an installable Progressive Web App (PWA) and standalone offline Reader apps for Windows, Linux, and Android so your PDF viewer, voice reader, highlighter, offline OCR, and signing tools work without internet.',
-  },
-  {
-    question: 'How does the live camera PDF scanner work on laptops and phones?',
-    answer:
-      'Open the Scanner tab and click Open Live Camera to stream directly from your laptop webcam or mobile camera in vertical portrait mode. Capture one or more pages, adjust the 4 document corners, rotate 90°, apply Flat Paper or B&W Ink filters, and save a multi-page A4 PDF.',
-  },
-  {
-    question: 'Which formats can 123PDFWORLD convert PDFs into?',
-    answer:
-      "123PDFWORLD's OCR & Convert tool extracts searchable text locally and exports PDFs to editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and high-resolution images (JPG, PNG, WebP, and SVG up to 600 DPI) directly in your browser.",
+      'Yes. Install 123PDFWORLD as a Progressive Web App (PWA) or download standalone offline Reader apps for Windows, Linux, Android, and Chrome so your PDF viewer, voice reader, forms, OMR evaluator, offline OCR, and DSC signing tools work without internet.',
   },
 ];
 
@@ -276,6 +413,7 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
   onOpenDemo,
   userDisplayName,
 }) => {
+  const [activeWorldCategory, setActiveWorldCategory] = useState<HomeWorldCategory>('all');
   const [filterMode, setFilterMode] = useState<'all' | 'starred' | 'offline' | string>('all');
   const [dragActive, setDragActive] = useState(false);
   const [sampleBusy, setSampleBusy] = useState<'read-aloud' | 'edit' | 'convert' | null>(null);
@@ -581,23 +719,93 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Variation 12 Hero Split: Editorial Masthead Copy + 3D Local Vector Engine Showcase */}
+        {/* Hero Split: Masthead Copy + Industry-First Highlights Box */}
         <section
           aria-label="123PDFWORLD Overview"
-          className="grid grid-cols-1 lg:grid-cols-[1fr_285px] gap-6 lg:gap-8 items-start pb-5 border-b border-[var(--line)]"
+          className="grid grid-cols-1 lg:grid-cols-[1fr_365px] gap-6 lg:gap-7 items-start pb-5 border-b border-[var(--line)]"
         >
           <div className="min-w-0 flex flex-col gap-3.5">
             <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.14em] uppercase text-[#1D4ED8] dark:text-[#60A5FA]">
-              Local Browser Suite &middot; 100% Free &amp; Private &middot; No Installation
+              PDF WORLD &middot; OMR WORLD &middot; EXAM WORLD &middot; 100% Free &amp; Offline &middot; 22 Indian Languages
             </span>
 
             <div className="space-y-2">
-              <h1 className="font-display text-[2rem] sm:text-[2.55rem] lg:text-[2.85rem] font-normal tracking-[-0.025em] leading-[1.06] text-[#0F172A] dark:text-[#EDF2F7]">
-                Edit, Listen, Scan &amp; Convert Any PDF
+              <h1 className="font-display text-[2rem] sm:text-[2.55rem] lg:text-[2.85rem] font-normal tracking-[-0.025em] leading-[1.06] text-[#0F172A] dark:text-[#EDF2F7] text-balance">
+                One Platform. Every PDF. Every Examination.
               </h1>
               <p className="text-[14.5px] sm:text-[15.5px] text-[#0F172A]/85 dark:text-[#EDF2F7]/80 max-w-2xl leading-[1.5]">
-                Turn PDFs into audiobooks or songs, convert scanned tables to Word &amp; Excel, edit text &amp; e-sign directly on your device with zero uploads.
+                Explore our three core worlds—complete PDF editing &amp; fillable forms, universal digital &amp; optical paper OMR grading, and webcam-proctored online examinations with print-ready score PDFs.
               </p>
+            </div>
+
+            {/* 3 Highlighted Core World Pillar Buttons: PDF WORLD · OMR WORLD · EXAM WORLD */}
+            <div
+              role="group"
+              aria-label="Three Core Worlds"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1"
+            >
+              {/* 1. PDF WORLD */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveWorldCategory('pdf');
+                  document
+                    .getElementById('core-worlds-deck')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="group text-left p-3.5 rounded-xl bg-[#0F172A] hover:bg-[#1D4ED8] dark:bg-[#1E293B] dark:hover:bg-[#1D4ED8] text-white border border-[#0F172A] dark:border-slate-700 shadow-sm transition-all flex flex-col justify-between gap-2 min-h-[104px]"
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="inline-flex items-center gap-1.5 font-display text-[15px] font-bold tracking-tight whitespace-nowrap">
+                    <FileText className="w-4 h-4 text-sky-300 shrink-0" />
+                    PDF WORLD
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-sky-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
+                </div>
+                <p className="text-[11.5px] text-slate-200 leading-snug">
+                  Edit, Multi-DSC Sign, Fillable Forms, Scanner, Blockchain Protect &amp; 22-Indic OCR
+                </p>
+              </button>
+
+              {/* 2. OMR WORLD */}
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateFeature
+                    ? onNavigateFeature('omr-sheet-generator')
+                    : onNavigateSection('tools')
+                }
+                className="group text-left p-3.5 rounded-xl bg-[#065F46] hover:bg-[#047857] dark:bg-[#064E3B] dark:hover:bg-[#059669] text-white border border-[#065F46] dark:border-emerald-700 shadow-sm transition-all flex flex-col justify-between gap-2 min-h-[104px]"
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="inline-flex items-center gap-1.5 font-display text-[15px] font-bold tracking-tight whitespace-nowrap">
+                    <ScanLine className="w-4 h-4 text-emerald-200 shrink-0" />
+                    OMR WORLD
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-emerald-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
+                </div>
+                <p className="text-[11.5px] text-emerald-100 leading-snug">
+                  Fillable OMR PDFs (1–500 Qs), Paper Optical Scan, Multi-Set Keys &amp; Rank Lists
+                </p>
+              </button>
+
+              {/* 3. EXAM WORLD */}
+              <button
+                type="button"
+                onClick={() => onNavigateSection('exam')}
+                className="group text-left p-3.5 rounded-xl bg-[#312E81] hover:bg-[#4338CA] dark:bg-[#312E81] dark:hover:bg-[#4F46E5] text-white border border-[#312E81] dark:border-indigo-700 shadow-sm transition-all flex flex-col justify-between gap-2 min-h-[104px]"
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="inline-flex items-center gap-1.5 font-display text-[15px] font-bold tracking-tight whitespace-nowrap">
+                    <MonitorPlay className="w-4 h-4 text-indigo-200 shrink-0" />
+                    EXAM WORLD
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-indigo-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
+                </div>
+                <p className="text-[11.5px] text-indigo-100 leading-snug">
+                  Proctored Shared-Link Exams, Webcam &amp; Screen Lock, Bulk Grade &amp; Score PDFs
+                </p>
+              </button>
             </div>
 
             {/* Crisp Rectangular Editorial Action Strip */}
@@ -626,6 +834,16 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
                   Open Direct (Save In-Place)
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateFeature ? onNavigateFeature('pdf-form') : onNavigateSection('tools')
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-medium bg-[#FFFFFF] text-[#1D4ED8] border border-[#1D4ED8]/55 hover:bg-[#1D4ED8] hover:text-white dark:bg-[#111827] dark:text-[#60A5FA] dark:border-[#60A5FA]/50 dark:hover:bg-[#60A5FA] dark:hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                Fillable PDF Forms
+              </button>
               <button
                 type="button"
                 onClick={onOpenScanner}
@@ -824,87 +1042,227 @@ export const LibraryWorkspace: React.FC<LibraryWorkspaceProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Framed 3D Local Vector Engine Showcase + Compact Rating */}
-          <div className="w-full lg:w-[285px] shrink-0 flex flex-col gap-2.5">
-            <div className="w-full h-[185px] lg:h-[215px] relative border border-[var(--line)] bg-[#FFFFFF] dark:bg-[#111827] overflow-hidden">
-              <EditorialWireframeCanvas variant="hero" />
-              <span className="pointer-events-none absolute top-2 right-2.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[#1D4ED8] dark:text-[#60A5FA]">
-                [Local · 0 Uploads]
-              </span>
-              <span className="pointer-events-none absolute bottom-2 left-2.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#64748B] dark:text-[#94A3B8]">
-                3D Local Vector Engine
-              </span>
+          {/* Right Column: Industry-First Highlights Box + Compact Rating */}
+          <aside
+            aria-label="Industry-First Niche Highlights"
+            className="w-full lg:w-[365px] shrink-0 flex flex-col gap-2.5"
+          >
+            <div className="w-full border border-[var(--line)] bg-[#FFFFFF] dark:bg-[#111827] shadow-xs">
+              <div className="px-3.5 py-2.5 border-b border-[var(--line-subtle)] flex items-center justify-between gap-2 bg-[#F8FAFC] dark:bg-[#0F172A]/70">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA] shrink-0" />
+                  <h2 className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.11em] text-[#0F172A] dark:text-[#EDF2F7] truncate">
+                    Industry-First Highlights
+                  </h2>
+                </div>
+                <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#1D4ED8] dark:text-[#60A5FA] shrink-0">
+                  Niche Exclusives
+                </span>
+              </div>
+
+              <ul className="divide-y divide-[var(--line-subtle)]">
+                {INDUSTRY_FIRST_HIGHLIGHTS.map((item) => {
+                  const IconComponent = item.icon;
+                  return (
+                    <li key={item.id}>
+                      <a
+                        href={item.href}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          e.preventDefault();
+                          if (item.featureSlug && onNavigateFeature) {
+                            onNavigateFeature(item.featureSlug);
+                          } else if (item.section) {
+                            onNavigateSection(item.section);
+                          } else {
+                            onNavigateSection('tools');
+                          }
+                        }}
+                        className="group flex items-start gap-2.5 px-3.5 py-2.5 hover:bg-[#EDF2F7]/75 dark:hover:bg-[#1E293B]/65 transition-colors"
+                      >
+                        <span className="mt-0.5 w-6 h-6 rounded-md bg-[#EFF6FF] dark:bg-[#1E3A8A]/45 border border-[#1D4ED8]/20 dark:border-[#60A5FA]/30 flex items-center justify-center shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]">
+                          <IconComponent className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-1.5">
+                            <span className="text-[12.5px] font-semibold text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] leading-snug">
+                              {item.title}
+                            </span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-[#94A3B8] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] shrink-0 transition-colors" />
+                          </span>
+                          <span className="block text-[11px] text-[#475569] dark:text-[#CBD5E1] leading-snug mt-0.5">
+                            {item.detail}
+                          </span>
+                        </span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
             <SiteRatingCompactBadge />
-          </div>
+          </aside>
         </section>
 
-        {/* 4-Column Editorial Feature Cards Row (Variation 12: [01]..[04] with 3D Wireframes) */}
-        <section aria-labelledby="docflow-tools-heading" className="space-y-3">
-          <h2 id="docflow-tools-heading" className="sr-only">
-            PDF Tools
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            {PDF_TOOL_GROUPS.map((group) => (
-              <div
-                key={group.section}
-                className="card-3d bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] hover:border-[#0F172A] dark:hover:border-[#EDF2F7]/65 p-4 flex flex-col justify-between gap-3"
+        {/* 3 Core Categories Workspace Deck (PDF WORLD · OMR WORLD · EXAM WORLD) */}
+        <section id="core-worlds-deck" aria-labelledby="docflow-tools-heading" className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2
+                id="docflow-tools-heading"
+                className="font-display text-base sm:text-lg font-medium text-[#0F172A] dark:text-[#EDF2F7]"
               >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2 pb-2 border-b border-[var(--line-subtle)]">
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8] dark:text-[#60A5FA]">
-                      {group.indexTag}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div className="w-[46px] h-[46px]">
-                        <EditorialWireframeCanvas variant={group.wireframeVariant} />
+                Explore by Core World
+              </h2>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                Filter tools across PDF WORLD, OMR WORLD, and EXAM WORLD or launch any workspace directly.
+              </p>
+            </div>
+            <div
+              role="tablist"
+              aria-label="Core World Categories"
+              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#E2E8F0]/75 dark:bg-[#1E293B] border border-[var(--line-subtle)]"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All Worlds (7)' },
+                  { id: 'pdf', label: 'PDF WORLD (5)' },
+                  { id: 'omr', label: 'OMR WORLD (1)' },
+                  { id: 'exam', label: 'EXAM WORLD (1)' },
+                ] as const
+              ).map((tab) => {
+                const active = activeWorldCategory === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveWorldCategory(tab.id)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? tab.id === 'omr'
+                          ? 'bg-[#065F46] text-white shadow-xs'
+                          : tab.id === 'exam'
+                            ? 'bg-[#312E81] text-white shadow-xs'
+                            : 'bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A] shadow-xs'
+                        : 'text-[#334155] dark:text-[#CBD5E1] hover:text-[#0F172A] dark:hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              activeWorldCategory === 'all'
+                ? 'lg:grid-cols-3 xl:grid-cols-4'
+                : activeWorldCategory === 'pdf'
+                  ? 'lg:grid-cols-3 xl:grid-cols-5'
+                  : 'lg:grid-cols-2'
+            } gap-3.5`}
+          >
+            {PDF_TOOL_GROUPS.filter(
+              (g) => activeWorldCategory === 'all' || g.world === activeWorldCategory,
+            ).map((group) => {
+              const handleOpenGroup = () => {
+                if (group.featureSlug && onNavigateFeature) {
+                  onNavigateFeature(group.featureSlug);
+                } else {
+                  onNavigateSection(group.section);
+                }
+              };
+              const worldTagColor =
+                group.world === 'omr'
+                  ? 'text-[#065F46] dark:text-emerald-400'
+                  : group.world === 'exam'
+                    ? 'text-[#312E81] dark:text-indigo-400'
+                    : 'text-[#1D4ED8] dark:text-[#60A5FA]';
+              return (
+                <div
+                  key={group.id}
+                  className="card-3d bg-[#FFFFFF] dark:bg-[#111827] border border-[var(--line)] hover:border-[#0F172A] dark:hover:border-[#EDF2F7]/65 p-4 flex flex-col justify-between gap-3 group/card"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--line-subtle)]">
+                      <span className={`font-mono text-[10px] font-semibold uppercase tracking-[0.1em] ${worldTagColor}`}>
+                        {group.indexTag}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleOpenGroup}
+                          aria-label={`Open ${group.title}`}
+                          className="w-12 h-12 rounded-xl bg-[#FFFFFF] border border-[var(--line)] p-1 shadow-xs overflow-hidden flex items-center justify-center shrink-0 hover:border-[#1D4ED8] dark:hover:border-[#60A5FA] transition-all"
+                        >
+                          <img
+                            src={group.iconImg}
+                            alt={group.iconAlt}
+                            referrerPolicy="no-referrer"
+                            loading="eager"
+                            className="w-full h-full object-contain group-hover/card:scale-105 transition-transform duration-200"
+                            draggable={false}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenGroup}
+                          aria-label={`Go to ${group.title}`}
+                          className="p-1 text-[#64748B] hover:text-[#1D4ED8] dark:text-[#94A3B8] dark:hover:text-[#60A5FA] transition-colors"
+                        >
+                          <ArrowUpRight className="w-4 h-4" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onNavigateSection(group.section)}
-                        aria-label={`Open ${group.title}`}
-                        className="p-1 text-[#64748B] hover:text-[#1D4ED8] dark:text-[#94A3B8] dark:hover:text-[#60A5FA] transition-colors"
-                      >
-                        <ArrowUpRight className="w-4 h-4" />
-                      </button>
                     </div>
+
+                    <a
+                      href={group.href}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                          return;
+                        }
+                        e.preventDefault();
+                        handleOpenGroup();
+                      }}
+                      className="block group"
+                    >
+                      <h3 className="font-display text-[16.5px] font-medium text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] transition-colors leading-[1.2]">
+                        {group.title}
+                      </h3>
+                      <p className="text-[12px] text-[#334155] dark:text-[#CBD5E1] mt-1 leading-[1.42]">
+                        {group.subtitle}
+                      </p>
+                    </a>
                   </div>
 
-                  <a
-                    href={group.href}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onNavigateSection(group.section);
-                    }}
-                    className="block group"
-                  >
-                    <h3 className="font-display text-[17px] font-medium text-[#0F172A] dark:text-[#EDF2F7] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] transition-colors leading-[1.2]">
-                      {group.title}
-                    </h3>
-                    <p className="text-[12.5px] text-[#334155] dark:text-[#CBD5E1] mt-1 leading-[1.4]">
-                      {group.subtitle}
-                    </p>
-                  </a>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {group.actions.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        onClick={() => {
+                          if (action.onAction === 'pdf-to-image') {
+                            onOpenPdfToImage();
+                          } else if (action.featureSlug && onNavigateFeature) {
+                            onNavigateFeature(action.featureSlug);
+                          } else {
+                            handleOpenGroup();
+                          }
+                        }}
+                        className="font-mono text-[10px] px-2 py-0.5 border border-[var(--line)] bg-[#EDF2F7] text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap"
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {group.actions.map((action) => (
-                    <button
-                      key={action.label}
-                      type="button"
-                      onClick={() =>
-                        action.onAction === 'pdf-to-image'
-                          ? onOpenPdfToImage()
-                          : onNavigateSection(group.section)
-                      }
-                      className="font-mono text-[10px] px-2 py-0.5 border border-[var(--line)] bg-[#EDF2F7] text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:bg-[#0F172A] dark:text-[#EDF2F7] dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap"
-                    >
-                      {action.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 

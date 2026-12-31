@@ -38,6 +38,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
@@ -106,7 +107,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
+        // Android 15/16 (API 35-36) enforces edge-to-edge; apply explicit system-bar, cutout, and IME insets below.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
 
         cleanupStaleCacheFiles()
         registerLaunchers()
@@ -307,9 +313,9 @@ class MainActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
             }
-            info.versionName ?: "1.2.6"
+            info.versionName ?: "1.2.7"
         } catch (_: Exception) {
-            "1.2.6"
+            "1.2.7"
         }
     }
 
@@ -602,10 +608,12 @@ class MainActivity : AppCompatActivity() {
         setContentView(container)
         webView.requestFocus()
 
-        // Respect system status/navigation bars AND soft keyboard (IME) insets on Android 11-15
-        // so tapping fillable PDF text boxes cleanly resizes the WebView above the keyboard.
+        // Respect system status/navigation bars, display cutouts, AND soft keyboard (IME) insets
+        // on Android 11-16 (API 30-36) so toolbars and fillable PDF text boxes never clip.
         ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
-            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(sysBars.bottom, ime.bottom)
             v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)

@@ -44,9 +44,15 @@ const SECTION_SEO: Record<WorkspaceSection, RouteSeoMeta> = {
   },
   tools: {
     path: '/tools',
-    title: 'All-in-One PDF Tools: Forms, Watermark, Crop, PDF/A, Batch & Office to PDF | 123PDFWORLD',
+    title: 'All-in-One PDF Tools: Forms, OMR, Watermark, Crop, PDF/A & Office to PDF | 123PDFWORLD',
     description:
-      'Create fillable PDF forms, add page numbers, watermarks, crop, unlock, repair, archive to PDF/A-2b, convert Office to PDF, compare, print-ready, batch process, and redact — 100% offline.',
+      'Create fillable PDF forms, generate & optically grade OMR answer sheets, add page numbers, watermarks, blockchain protection, convert Office to PDF, and redact — 100% offline.',
+  },
+  exam: {
+    path: '/exam',
+    title: 'EXAM WORLD — Online Proctored Exams, Webcam Lockdown & Print-Ready Score PDFs | 123PDFWORLD',
+    description:
+      'Create login-gated online proctored exams from Fillable PDFs, Word, Excel, or OMR sheets with shared candidate links, live camera monitoring, anti-screen-switch lockdown, direct or individual/bulk examiner evaluation, and print-ready highlighted answer PDFs.',
   },
   'ai-studio': {
     path: '/convert',
@@ -103,6 +109,9 @@ export function parseSectionRoute(pathname: string): WorkspaceSection {
   if (normalized === '/organize' || normalized === '/organizer') return 'organizer';
   if (normalized === '/tools' || normalized === '/pdf-tools' || normalized.startsWith('/tools/')) {
     return 'tools';
+  }
+  if (normalized === '/exam' || normalized === '/proctored-exam' || normalized === '/exam-world') {
+    return 'exam';
   }
   if (normalized === '/convert' || normalized === '/ocr') return 'ai-studio';
   if (normalized === '/downloads' || normalized === '/download') return 'downloads';

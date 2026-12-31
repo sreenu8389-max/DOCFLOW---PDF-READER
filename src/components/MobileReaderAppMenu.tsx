@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   Bluetooth,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { getDocFlowNative } from '../types/docflowNative';
+import { PortalPopover } from './PortalPopover';
 import logo123PdfWorld from '../assets/logo-123pdfworld.png';
 
 const GITHUB_RELEASES_API =
@@ -94,7 +96,7 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
     fileName?: string;
   } | null>(null);
   const [localNotice, setLocalNotice] = useState<string>('');
-  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const native = getDocFlowNative();
   const installedVersion = native?.appVersion || FALLBACK_VERSION;
@@ -116,28 +118,6 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
     },
     [onShowToast],
   );
-
-  // Close dropdown when clicking/tapping outside
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onOutside = (e: MouseEvent | TouchEvent) => {
-      const target = e.target as Node | null;
-      if (menuContainerRef.current && target && !menuContainerRef.current.contains(target)) {
-        setMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    document.addEventListener('touchstart', onOutside, { passive: true });
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      document.removeEventListener('touchstart', onOutside);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
 
   const openExternalLink = useCallback(
     (url: string) => {
@@ -320,8 +300,9 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
       : 'p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors';
 
   return (
-    <div ref={menuContainerRef} className="relative inline-flex items-center">
+    <div className="relative inline-flex items-center">
       <button
+        ref={triggerBtnRef}
         type="button"
         onClick={() => setMenuOpen((v) => !v)}
         disabled={shareBusy}
@@ -337,12 +318,17 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
         )}
       </button>
 
-      {/* Dropdown App Menu — Feature-Sorted & Viewport-Safe */}
-      {menuOpen && (
-        <div
-          role="menu"
-          className="absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-16px)] max-h-[76dvh] overflow-y-auto rounded-xl bg-white text-slate-900 shadow-2xl border border-slate-200 py-1.5 z-50 origin-top-right"
-        >
+      {/* Dropdown App Menu — Portaled into document.body (z-index 9999) so it never hides behind main page */}
+      <PortalPopover
+        open={menuOpen}
+        anchorRef={triggerBtnRef}
+        onClose={() => setMenuOpen(false)}
+        role="menu"
+        ariaLabel="Reader app menu"
+        align="end"
+        offsetY={6}
+        className="w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl bg-white text-slate-900 shadow-2xl border border-slate-200 py-1.5"
+      >
           <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-2">
             <img
               src={logo123PdfWorld}
@@ -484,20 +470,24 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
             <Info className="w-4 h-4 text-slate-600 shrink-0" />
             <span className="truncate">About</span>
           </button>
-        </div>
-      )}
+      </PortalPopover>
 
       {/* Lightweight inline toast if parent didn't pass onShowToast */}
-      {localNotice && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium shadow-lg">
-          {localNotice}
-        </div>
-      )}
+      {localNotice &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[10000] px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium shadow-lg">
+            {localNotice}
+          </div>,
+          document.body,
+        )}
 
       {/* About Modal */}
-      {showAbout && (
+      {showAbout &&
+        typeof document !== 'undefined' &&
+        createPortal(
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10000] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
           onClick={() => setShowAbout(false)}
         >
           <div
@@ -602,13 +592,16 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Check for Update Modal */}
-      {showUpdateModal && (
+      {showUpdateModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10000] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
           onClick={() => setShowUpdateModal(false)}
         >
           <div
@@ -723,12 +716,15 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       {/* Desktop Share Apps Modal (Fallback when OS Share Sheet is unavailable) */}
-      {shareModal && (
+      {shareModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10000] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
           onClick={() => setShareModal(null)}
         >
           <div
@@ -852,7 +848,8 @@ export const MobileReaderAppMenu: React.FC<MobileReaderAppMenuProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

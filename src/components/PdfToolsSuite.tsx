@@ -125,16 +125,23 @@ import {
   type PdfBlockchainBlock,
 } from '../lib/pdfBlockchain';
 import {
-  evaluateSubmittedOmrPdfBytes,
-  exportOmrReportsToCsv,
   parseQuickAnswerKeyText,
   type OmrAnswerKeyConfig,
   type OmrEvaluationMode,
-  type OmrEvaluationReport,
 } from '../lib/omrAnswerKey';
-import { OmrScorecardModal } from './OmrScorecardModal';
+import {
+  formatAnswerMapToQuickText,
+  type SavedOmrAnswerKey,
+} from '../lib/omrUniversalEngine';
+import { UniversalOmrStudio, type UniversalOmrTab } from './UniversalOmrStudio';
 import PdfToolLivePreview, { type FormDesignerToolMode } from './PdfToolLivePreview';
 import { OfficeFormDraftEditor, type OfficeFormDraftState } from './OfficeFormDraftEditor';
+import {
+  importExamFromExcelOrCsv,
+  importExamFromPdfBytes,
+  importExamFromWordDocx,
+} from '../lib/examDocumentImporter';
+import type { ProctoredExamStudioPrefill } from './ProctoredExamStudio';
 
 export type PdfToolId =
   | 'page-numbers'
@@ -297,7 +304,7 @@ const TOOL_ITEMS: ToolMeta[] = [
     label: 'OMR Answer Sheet',
     labelKey: 'tools.omrGenerator',
     shortDesc:
-      'Generate a ready-to-fill interactive OMR Answer Sheet PDF directly—no document upload needed. Customize questions (1–500) and options (A–Z, 1–99, 0–99, True/False, or Custom).',
+      'Universal OMR & Exam Studio: generate fillable OMR PDFs (1–500 Qs), optically scan printed paper OMR photos/PDFs, conduct timed online exams, manage multi-set keys (A/B/C/D), and export rank lists & Excel analytics.',
     needsPdfInput: false,
     icon: Grid2x2,
   },
@@ -548,6 +555,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
 
   // Standalone OMR Answer Sheet Generator state (no document upload required)
   const [omrTitle, setOmrTitle] = useState('OMR Answer Sheet');
+  const [omrSetCode, setOmrSetCode] = useState('A');
   const [omrSubtitle, setOmrSubtitle] = useState('');
   const [omrQuestionCount, setOmrQuestionCount] = useState(50);
   const [omrStartNumber, setOmrStartNumber] = useState(1);
@@ -562,8 +570,8 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   const [omrIncludeStudentHeader, setOmrIncludeStudentHeader] = useState(true);
   const [omrShowRegMarks, setOmrShowRegMarks] = useState(true);
 
-  // Hidden Prefilled OMR Answer Key state (Standalone OMR Generator + 1-Click Evaluator)
-  const [omrSubTab, setOmrSubTab] = useState<'create' | 'evaluate'>('create');
+  // Universal OMR Studio tabs & Hidden Prefilled OMR Answer Key state
+  const [omrSubTab, setOmrSubTab] = useState<UniversalOmrTab>('create');
   const [omrEnableKey, setOmrEnableKey] = useState(false);
   const [omrKeyText, setOmrKeyText] = useState('');
   const [omrKeyMode, setOmrKeyMode] = useState<OmrEvaluationMode>('evaluator-password');
@@ -578,16 +586,6 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
   const [formOmrKeyPassword, setFormOmrKeyPassword] = useState('');
   const [formOmrMarksCorrect, setFormOmrMarksCorrect] = useState(1);
   const [formOmrNegativeMarks, setFormOmrNegativeMarks] = useState(0);
-
-  // 1-Click OMR Evaluator state
-  const [evalFiles, setEvalFiles] = useState<Array<{ name: string; bytes: Uint8Array }>>([]);
-  const [evalPassword, setEvalPassword] = useState('');
-  const [evalBusy, setEvalBusy] = useState(false);
-  const [evalError, setEvalError] = useState<string | null>(null);
-  const [evalReports, setEvalReports] = useState<
-    Array<{ fileName: string; report?: OmrEvaluationReport; error?: string }>
-  >([]);
-  const [activeEvalModalReport, setActiveEvalModalReport] = useState<OmrEvaluationReport | null>(null);
 
   // Protect & Blockchain Seal tool state
   const [protectTab, setProtectTab] = useState<'seal' | 'verify'>('seal');
@@ -996,6 +994,138 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
     setSelectedTool('forms');
     setPreviewPage(1);
     setPreviewSource('input');
+  };
+
+  const [convertingToExam, setConvertingToExam] = useState(false);
+
+  const handleConvertToOnlineProctoredExam = async () => {
+    setConvertingToExam(true);
+    setErrorMsg(null);
+    try {
+      const targetPdfBytes = resultInfo?.pdfBytes || (selectedTool === 'forms' ? effectivePdfBytes : null);
+      const targetFileName =
+        resultInfo?.suggestedFilename ||
+        (localPdfName ? `${localPdfName}.pdf` : `${effectivePdfTitle || 'Fillable_Exam'}.pdf`);
+
+      let prefill: ProctoredExamStudioPrefill | null = null;
+
+      if (selectedTool === 'omr-generator' && !resultInfo?.pdfBytes) {
+        const opts = buildOmrOptionLabels(omrOptionMode, omrOptionCount, omrCustomOptions);
+        prefill = {
+          title: omrTitle.trim() || 'OMR Proctored Examination',
+          setCode: omrSetCode.trim() || 'A',
+          questionCount: Math.min(200, omrQuestionCount),
+          startQuestionNumber: omrStartNumber,
+          options: opts,
+          multiSelect: omrMultiSelect,
+          keyText: omrEnableKey ? omrKeyText : '',
+          marksPerCorrect: omrMarksCorrect,
+          negativeMarks: omrNegativeMarks,
+          openPreviewOnImport: true,
+          sourceLabel: 'OMR Sheet Blueprint — Preview & Edit Before Creating Exam',
+          sourceSummary: `Loaded ${Math.min(200, omrQuestionCount)}-question OMR Sheet blueprint into EXAM WORLD Preview Workbench.`,
+        };
+      } else if (targetPdfBytes) {
+        const bp = await importExamFromPdfBytes(targetPdfBytes, targetFileName, {
+          keyText:
+            selectedTool === 'forms' && formOmrEnableKey
+              ? formOmrKeyText
+              : selectedTool === 'omr-generator' && omrEnableKey
+                ? omrKeyText
+                : undefined,
+          marksPerCorrect:
+            selectedTool === 'forms' && formOmrEnableKey
+              ? formOmrMarksCorrect
+              : selectedTool === 'omr-generator'
+                ? omrMarksCorrect
+                : undefined,
+          negativeMarks:
+            selectedTool === 'forms' && formOmrEnableKey
+              ? formOmrNegativeMarks
+              : selectedTool === 'omr-generator'
+                ? omrNegativeMarks
+                : undefined,
+          durationMinutes:
+            selectedTool === 'forms' && formEnableTimer && formUseFixedTime && formDurationMinutes > 0
+              ? formDurationMinutes
+              : undefined,
+          setCode: selectedTool === 'omr-generator' ? omrSetCode.trim() || 'A' : 'A',
+          titleOverride:
+            selectedTool === 'omr-generator' && omrTitle.trim()
+              ? omrTitle.trim()
+              : undefined,
+        });
+        prefill = {
+          title: bp.title,
+          setCode: bp.setCode,
+          durationMinutes: bp.durationMinutes,
+          questionCount: bp.questionCount,
+          startQuestionNumber: bp.startQuestionNumber,
+          options: bp.options,
+          multiSelect: bp.multiSelect,
+          keyText: bp.keyText,
+          marksPerCorrect: bp.marksPerCorrect,
+          negativeMarks: bp.negativeMarks,
+          weightedScoring: bp.weightedScoring,
+          optionMarks: bp.optionMarks,
+          questionPromptsText: bp.questionPromptsText,
+          importedQuestions: bp.questions,
+          openPreviewOnImport: true,
+          sourceLabel: `Converted from ${bp.sourceType === 'fillable-pdf' ? 'Fillable PDF' : 'PDF'}: ${targetFileName}`,
+          sourceSummary: bp.sourceSummary,
+        };
+      } else if (selectedTool === 'word-to-pdf' && officeFile) {
+        const bp = await importExamFromWordDocx(officeFile.bytes, officeFile.name);
+        prefill = {
+          title: bp.title,
+          setCode: bp.setCode,
+          questionCount: bp.questionCount,
+          startQuestionNumber: bp.startQuestionNumber,
+          options: bp.options,
+          multiSelect: bp.multiSelect,
+          keyText: bp.keyText,
+          weightedScoring: bp.weightedScoring,
+          optionMarks: bp.optionMarks,
+          questionPromptsText: bp.questionPromptsText,
+          importedQuestions: bp.questions,
+          openPreviewOnImport: true,
+          sourceLabel: `Converted from Word (.docx): ${officeFile.name}`,
+          sourceSummary: bp.sourceSummary,
+        };
+      } else if (selectedTool === 'excel-to-pdf' && officeFile) {
+        const bp = await importExamFromExcelOrCsv(officeFile.bytes, officeFile.name);
+        prefill = {
+          title: bp.title,
+          setCode: bp.setCode,
+          questionCount: bp.questionCount,
+          startQuestionNumber: bp.startQuestionNumber,
+          options: bp.options,
+          multiSelect: bp.multiSelect,
+          keyText: bp.keyText,
+          weightedScoring: bp.weightedScoring,
+          optionMarks: bp.optionMarks,
+          questionPromptsText: bp.questionPromptsText,
+          importedQuestions: bp.questions,
+          openPreviewOnImport: true,
+          sourceLabel: `Converted from Excel/CSV: ${officeFile.name}`,
+          sourceSummary: bp.sourceSummary,
+        };
+      }
+
+      if (!prefill) {
+        throw new Error('Generate or upload a Fillable PDF, Word (.docx), or Excel (.xlsx/.csv) file first.');
+      }
+
+      window.dispatchEvent(new CustomEvent('docflow:convert-to-exam', { detail: prefill }));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Failed to convert document into an Online Proctored Exam.',
+      );
+    } finally {
+      setConvertingToExam(false);
+    }
   };
 
   const handleOfficeFileSelect = async (file: File | undefined) => {
@@ -1458,6 +1588,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
         const res = await generateStandaloneOmrSheetPdf({
           title: omrTitle.trim() || 'OMR Answer Sheet',
           subtitle: omrSubtitle.trim() || undefined,
+          setCode: omrSetCode.trim() || undefined,
           questionCount: omrQuestionCount,
           startQuestionNumber: omrStartNumber,
           optionMode: omrOptionMode,
@@ -4832,258 +4963,95 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
 
             {selectedTool === 'omr-generator' && (
               <div className="space-y-4">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 sm:p-5 space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        <Grid2x2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        Fillable OMR Answer Sheet Generator &amp; 1-Click Evaluator
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Create fillable OMR sheets with optional hidden prefilled answer keys, or evaluate submitted sheets in 1 click.
-                      </p>
-                    </div>
-                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-900 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setOmrSubTab('create')}
-                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                          omrSubTab === 'create'
-                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        Create OMR Sheet
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOmrSubTab('evaluate')}
-                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
-                          omrSubTab === 'evaluate'
-                            ? 'bg-emerald-700 text-white shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        <Award className="w-3.5 h-3.5" />
-                        1-Click Evaluator
-                      </button>
-                    </div>
-                  </div>
-
-                  {omrSubTab === 'evaluate' ? (
-                    <div className="space-y-4">
-                      <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-3">
-                        <div className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
-                          Evaluate Candidate OMR Sheets Against Embedded Hidden Answer Keys
-                        </div>
-                        <p className="text-[11px] text-emerald-900/80 dark:text-emerald-300/80">
-                          Upload one or multiple submitted OMR PDFs (created with a hidden answer key). Enter the Evaluator Password if encrypted, then click Evaluate to generate instant scorecards and a consolidated CSV marklist.
-                        </p>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                              Submitted Candidate PDF(s)
-                            </label>
-                            <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border-2 border-dashed border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-xs font-semibold text-emerald-800 dark:text-emerald-300 cursor-pointer hover:bg-emerald-50/60">
-                              <Upload className="w-4 h-4" />
-                              {evalFiles.length > 0
-                                ? `${evalFiles.length} PDF(s) selected — click to add/replace`
-                                : 'Upload 1 or More Submitted OMR PDFs'}
-                              <input
-                                type="file"
-                                accept="application/pdf,.pdf"
-                                multiple
-                                className="hidden"
-                                onChange={async (e) => {
-                                  const files = Array.from(e.target.files || []);
-                                  if (files.length === 0) return;
-                                  const loaded = await Promise.all(
-                                    files.map(async (f) => ({
-                                      name: f.name,
-                                      bytes: new Uint8Array(await f.arrayBuffer()),
-                                    })),
-                                  );
-                                  setEvalFiles(loaded);
-                                  setEvalReports([]);
-                                  setEvalError(null);
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                              Evaluator Password (Required for Encrypted Keys)
-                            </label>
-                            <input
-                              type="password"
-                              value={evalPassword}
-                              onChange={(e) => setEvalPassword(e.target.value)}
-                              placeholder="Leave blank if sheet uses immediate/unencrypted key"
-                              className="w-full px-3 py-2.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            disabled={evalBusy || evalFiles.length === 0}
-                            onClick={async () => {
-                              setEvalBusy(true);
-                              setEvalError(null);
-                              try {
-                                const results: Array<{
-                                  fileName: string;
-                                  report?: OmrEvaluationReport;
-                                  error?: string;
-                                }> = [];
-                                for (const ef of evalFiles) {
-                                  try {
-                                    const rep = await evaluateSubmittedOmrPdfBytes(
-                                      ef.bytes,
-                                      evalPassword.trim() || undefined,
-                                      ef.name,
-                                    );
-                                    results.push({ fileName: ef.name, report: rep });
-                                  } catch (err) {
-                                    results.push({
-                                      fileName: ef.name,
-                                      error: err instanceof Error ? err.message : 'Unable to evaluate PDF.',
-                                    });
-                                  }
-                                }
-                                setEvalReports(results);
-                              } catch (err) {
-                                setEvalError(err instanceof Error ? err.message : 'Evaluation failed.');
-                              } finally {
-                                setEvalBusy(false);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold shadow-xs"
-                          >
-                            {evalBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
-                            Evaluate Selected Answers ({evalFiles.length})
-                          </button>
-                          {evalReports.some((r) => r.report) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const validReports = evalReports
-                                  .map((r) => r.report)
-                                  .filter((r): r is OmrEvaluationReport => Boolean(r));
-                                const csv = exportOmrReportsToCsv(validReports);
-                                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                                const url = URL.createObjectURL(blob);
-                                const a = document.createElement('a');
-                                a.href = url;
-                                a.download = 'omr_evaluation_scores.csv';
-                                a.click();
-                                URL.revokeObjectURL(url);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-semibold hover:bg-emerald-50"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              Export All Scores (CSV)
-                            </button>
-                          )}
-                        </div>
-                        {evalError && (
-                          <div className="text-xs text-rose-700 dark:text-rose-300 font-medium">{evalError}</div>
-                        )}
+                <UniversalOmrStudio
+                  activeTab={omrSubTab}
+                  onChangeTab={setOmrSubTab}
+                  currentSheet={{
+                    title: omrTitle,
+                    setCode: omrSetCode,
+                    questionCount: omrQuestionCount,
+                    startQuestionNumber: omrStartNumber,
+                    optionMode: omrOptionMode,
+                    optionCount: omrOptionCount,
+                    customOptions: omrCustomOptions,
+                    columns: omrColumns,
+                    bubbleSize: omrBubbleSize,
+                    pageSize: omrPageSize,
+                    includeStudentHeader: omrIncludeStudentHeader,
+                    multiSelect: omrMultiSelect,
+                    keyText: omrKeyText,
+                    marksPerCorrect: omrMarksCorrect,
+                    negativeMarks: omrNegativeMarks,
+                  }}
+                  onApplySavedKeyToCreator={(saved: SavedOmrAnswerKey) => {
+                    setOmrTitle(saved.name || 'OMR Answer Sheet');
+                    setOmrSetCode(saved.setCode || 'A');
+                    setOmrQuestionCount(saved.sheetConfig.questionCount);
+                    setOmrStartNumber(saved.sheetConfig.startQuestionNumber);
+                    setOmrOptionMode(saved.sheetConfig.optionMode);
+                    setOmrOptionCount(saved.sheetConfig.optionCount);
+                    if (saved.sheetConfig.customOptions) setOmrCustomOptions(saved.sheetConfig.customOptions);
+                    setOmrColumns(saved.sheetConfig.columns);
+                    setOmrBubbleSize(saved.sheetConfig.bubbleSize);
+                    setOmrPageSize(saved.sheetConfig.pageSize);
+                    setOmrIncludeStudentHeader(saved.sheetConfig.includeStudentHeader);
+                    setOmrMultiSelect(saved.sheetConfig.multiSelect);
+                    setOmrEnableKey(true);
+                    setOmrKeyText(formatAnswerMapToQuickText(saved.answers));
+                    setOmrMarksCorrect(saved.marksPerCorrect);
+                    setOmrNegativeMarks(saved.negativeMarks);
+                    setOmrSubTab('create');
+                  }}
+                  createSlot={
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                        <span className="text-slate-600 dark:text-slate-400 font-normal">
+                          Generates 4-corner optically scannable &amp; digitally fillable PDF OMR sheets (works in Mode 1 Digital &amp; Mode 2 Paper Scan).
+                        </span>
+                        <span>
+                          {omrQuestionCount} Qs × {omrPreviewOptions.length} options = {(omrQuestionCount * omrPreviewOptions.length).toLocaleString()} fillable bubbles
+                        </span>
                       </div>
 
-                      {evalReports.length > 0 && (
-                        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                          <table className="w-full text-xs text-left">
-                            <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
-                              <tr>
-                                <th className="px-3 py-2 font-semibold">Candidate / File</th>
-                                <th className="px-3 py-2 font-semibold">Score</th>
-                                <th className="px-3 py-2 font-semibold">Accuracy</th>
-                                <th className="px-3 py-2 font-semibold">Correct / Wrong / Blank</th>
-                                <th className="px-3 py-2 font-semibold text-right">Details</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                              {evalReports.map((item, idx) => (
-                                <tr key={`${item.fileName}_${idx}`} className="bg-white dark:bg-[#111827]">
-                                  <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
-                                    <div>{item.report?.candidateName || item.fileName}</div>
-                                    {item.report?.rollNumber && (
-                                      <div className="text-[10px] text-slate-500">Roll/ID: {item.report.rollNumber}</div>
-                                    )}
-                                  </td>
-                                  {item.report ? (
-                                    <>
-                                      <td className="px-3 py-2 font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                        {item.report.finalScore} / {item.report.maxScore}
-                                      </td>
-                                      <td className="px-3 py-2 font-semibold tabular-nums">
-                                        {item.report.percentage.toFixed(1)}%
-                                      </td>
-                                      <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">
-                                        <span className="text-emerald-700 font-semibold">{item.report.correct}</span>
-                                        {' / '}
-                                        <span className="text-rose-600 font-semibold">{item.report.wrong}</span>
-                                        {' / '}
-                                        <span>{item.report.unattempted}</span>
-                                      </td>
-                                      <td className="px-3 py-2 text-right">
-                                        <button
-                                          type="button"
-                                          onClick={() => setActiveEvalModalReport(item.report || null)}
-                                          className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
-                                        >
-                                          View Scorecard
-                                        </button>
-                                      </td>
-                                    </>
-                                  ) : (
-                                    <td colSpan={4} className="px-3 py-2 text-rose-600 dark:text-rose-400 font-medium">
-                                      {item.error}
-                                    </td>
-                                  )}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                      {/* Sheet Title, Set Code & Subtitle */}
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                        <div className="md:col-span-5">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Sheet / Exam Title
+                          </label>
+                          <input
+                            type="text"
+                            value={omrTitle}
+                            onChange={(e) => setOmrTitle(e.target.value)}
+                            placeholder="e.g. Semester Exam OMR Answer Sheet"
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          />
                         </div>
-                      )}
-                    </div>
-                  ) : (
-                  <>
-                  <div className="flex justify-end text-xs font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
-                    {omrQuestionCount} Qs × {omrPreviewOptions.length} options = {(omrQuestionCount * omrPreviewOptions.length).toLocaleString()} fillable bubbles
-                  </div>
-
-                  {/* Sheet Title & Subtitle */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        Sheet / Exam Title
-                      </label>
-                      <input
-                        type="text"
-                        value={omrTitle}
-                        onChange={(e) => setOmrTitle(e.target.value)}
-                        placeholder="e.g. Semester Exam OMR Answer Sheet"
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        Subtitle / Instructions (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={omrSubtitle}
-                        onChange={(e) => setOmrSubtitle(e.target.value)}
-                        placeholder="Auto-filled if left blank (e.g. Select one bubble per question)"
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                  </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Paper Set Code
+                          </label>
+                          <input
+                            type="text"
+                            value={omrSetCode}
+                            onChange={(e) => setOmrSetCode(e.target.value.toUpperCase().slice(0, 8))}
+                            placeholder="A / B / C / D"
+                            className="w-full px-3 py-2 text-xs font-bold uppercase rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <div className="md:col-span-5">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Subtitle / Instructions (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={omrSubtitle}
+                            onChange={(e) => setOmrSubtitle(e.target.value)}
+                            placeholder="Auto-filled if left blank (e.g. Select one bubble per question)"
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
 
                   {/* Question Count & Start Number */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -5458,9 +5426,9 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                       </div>
                     )}
                   </div>
-                  </>
-                  )}
-                </div>
+                    </>
+                  }
+                />
               </div>
             )}
 
@@ -6011,10 +5979,10 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
               </div>
             )}
 
-            {/* Primary Action Button (hidden in PDF Forms fixed-viewport mode, Protect Verify tab, or OMR Evaluate tab) */}
+            {/* Primary Action Button (hidden in PDF Forms fixed-viewport mode, Protect Verify tab, or non-Create OMR tabs) */}
             {!(selectedTool === 'forms' && (showOfficeDraftEditor || isFormsFixedViewport)) &&
               !(selectedTool === 'protect' && protectTab === 'verify') &&
-              !(selectedTool === 'omr-generator' && omrSubTab === 'evaluate') && (
+              !(selectedTool === 'omr-generator' && omrSubTab !== 'create') && (
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -6061,6 +6029,31 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                   Add Fillable Form Fields →
                 </button>
               )}
+
+              {(selectedTool === 'forms' ||
+                selectedTool === 'omr-generator' ||
+                selectedTool === 'word-to-pdf' ||
+                selectedTool === 'excel-to-pdf') &&
+                (resultInfo?.pdfBytes ||
+                  (selectedTool === 'forms' && effectivePdfBytes) ||
+                  selectedTool === 'omr-generator' ||
+                  ((selectedTool === 'word-to-pdf' || selectedTool === 'excel-to-pdf') &&
+                    officeFile)) && (
+                  <button
+                    type="button"
+                    disabled={convertingToExam || busy}
+                    onClick={() => void handleConvertToOnlineProctoredExam()}
+                    title="Convert this PDF / Word / Excel fillable form directly into a webcam-proctored online exam in EXAM WORLD"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-indigo-300 dark:border-indigo-700 bg-indigo-700 hover:bg-indigo-800 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    {convertingToExam ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    )}
+                    {convertingToExam ? 'Converting...' : 'Convert to Online Proctored Exam →'}
+                  </button>
+                )}
             </div>
             )}
 
@@ -6085,7 +6078,7 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                   <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                     {resultInfo.summary}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {resultInfo.pdfBytes && resultInfo.suggestedFilename && (
                       <button
                         type="button"
@@ -6096,6 +6089,25 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
                         Download PDF
                       </button>
                     )}
+                    {resultInfo.pdfBytes &&
+                      (selectedTool === 'forms' ||
+                        selectedTool === 'omr-generator' ||
+                        selectedTool === 'word-to-pdf' ||
+                        selectedTool === 'excel-to-pdf') && (
+                        <button
+                          type="button"
+                          disabled={convertingToExam}
+                          onClick={() => void handleConvertToOnlineProctoredExam()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-700 hover:bg-indigo-800 text-white disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {convertingToExam ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                          )}
+                          Convert to Online Proctored Exam →
+                        </button>
+                      )}
                     {isFormsFixedViewport && (
                       <button
                         type="button"
@@ -6186,13 +6198,6 @@ export const PdfToolsSuite: React.FC<PdfToolsSuiteProps> = ({
         </section>
       </div>
 
-      <OmrScorecardModal
-        open={Boolean(activeEvalModalReport)}
-        title={activeEvalModalReport?.fileName || 'OMR Scorecard'}
-        requiresPassword={false}
-        report={activeEvalModalReport}
-        onClose={() => setActiveEvalModalReport(null)}
-      />
     </div>
   );
 };

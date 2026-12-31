@@ -3524,6 +3524,8 @@ export interface StandaloneOmrSheetConfig {
   pageSize?: 'A4' | 'Letter';
   includeStudentHeader?: boolean;
   showRegistrationMarks?: boolean;
+  /** Optional Exam Paper Set Code (e.g. "A", "B", "C", "D") printed on header & prefilled in Set box */
+  setCode?: string;
   /** Optional hidden prefilled answer key for immediate or evaluator-password auto-evaluation */
   answerKey?: OmrAnswerKeyConfig;
 }
@@ -3808,6 +3810,10 @@ export async function generateStandaloneOmrSheetPdf(
             fontFamily: 'Helvetica',
             fontSize: 9.5,
             textColorHex: '#0f172a',
+            defaultValue:
+              hf.name === 'Paper_Set_Code' && config.setCode?.trim()
+                ? config.setCode.trim()
+                : undefined,
             isNonCore: true,
           });
         }
@@ -3831,8 +3837,9 @@ export async function generateStandaloneOmrSheetPdf(
       });
     }
 
-    // Page indicator top-right on every page
-    const pageTag = `Page ${pageNumber} / ${totalPages}`;
+    // Page indicator (+ optional Exam Set badge) top-right on every page
+    const setPrefix = config.setCode?.trim() ? `SET ${config.setCode.trim().toUpperCase()}  |  ` : '';
+    const pageTag = `${setPrefix}Page ${pageNumber} / ${totalPages}`;
     const tagW = fontRegular.widthOfTextAtSize(pageTag, 8);
     page.drawText(pageTag, {
       x: pageW - marginX - tagW,

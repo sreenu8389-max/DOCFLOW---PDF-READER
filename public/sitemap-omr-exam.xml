@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://123pdfworld.com/exam</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/exam" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/exam" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/exam" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/og-card.jpg</image:loc>
+      <image:title>EXAM WORLD — Proctored Online Exam &amp; Weighted Scoring Studio</image:title>
+      <image:caption>Run camera-proctored online exams with anti-tab-switch lock, differentiated weighted option marks (A=5, B=4, C=3, D=2, E=1), PDF/Word/Excel preview &amp; edit workbench, and print-ready scored PDFs.</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/tools/pdf-form</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/pdf-form" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/pdf-form" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/pdf-form" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Fillable PDF Form Creator</image:title>
+      <image:caption>Create interactive fillable PDF forms with text boxes, dropdowns, OMR grids, Indic scripts, and countdown timers free in your browser with zero uploads.</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://123pdfworld.com/tools/omr-sheet-generator</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://123pdfworld.com/tools/omr-sheet-generator" />
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://123pdfworld.com/tools/omr-sheet-generator" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://123pdfworld.com/tools/omr-sheet-generator" />
+    <image:image>
+      <image:loc>https://123pdfworld.com/logo-123pdfworld.png</image:loc>
+      <image:title>Universal OMR Engine: Digital PDF, Paper Scan &amp; Online Exam</image:title>
+      <image:caption>Generate fillable OMR PDFs (1–500 Qs), optically scan printed paper OMR photos/PDFs, conduct timed online exams, grade Set A–D keys, and export rank lists &amp; Excel analytics offline.</image:caption>
+    </image:image>
+  </url>
+</urlset>

@@ -11,7 +11,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore/lite';
+import { getFirestore, setLogLevel, type Firestore } from 'firebase/firestore/lite';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
@@ -36,6 +36,11 @@ interface PersistedDriveSessionPref {
 // intercepted by cached PWA service workers and cause a recursive home-page popup loop.
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+
+// Suppress raw SDK transport noise (e.g. `RPC_ERROR HTTP error has no status` when preview
+// sandboxes, privacy extensions, or offline networks abort outbound REST fetches). Real write
+// and admin permission errors continue to be surfaced via handleFirestoreError().
+setLogLevel('silent');
 
 // Use the stateless HTTPS REST Firestore Lite SDK (this app performs one-shot reads/writes
 // and has zero real-time onSnapshot listeners), completely eliminating persistent WebChannel
@@ -793,3 +798,65 @@ export async function signInAdminFirebaseAuth(loginHint?: string | null): Promis
     isSigningIn = prevSigningIn;
   }
 }
+
+/**
+ * Standard Google account sign-in via Firebase Auth popup (no Google Drive
+ * scopes requested). Used for login-gated features like Proctored Online Exams.
+ */
+export async function signInWithGoogleAccount(loginHint?: string | null): Promise<User> {
+  if (auth.currentUser && auth.currentUser.emailVerified) {
+    return auth.currentUser;
+  }
+  const syncedUser = await ensureFirebaseAuthFromDriveSession();
+  if (syncedUser && syncedUser.emailVerified) {
+    return syncedUser;
+  }
+
+  const provider = new GoogleAuthProvider();
+  const customParams: Record<string, string> = { prompt: 'select_account' };
+  const hint = loginHint || getSavedLoginHint();
+  if (hint) {
+    customParams.login_hint = hint;
+  }
+  provider.setCustomParameters(customParams);
+
+  const prevSigningIn = isSigningIn;
+  isSigningIn = true;
+  try {
+    await setPersistence(
+      auth,
+      getKeepLoggedInPreference() ? browserLocalPersistence : browserSessionPersistence,
+    ).catch(() => {});
+    const result = await signInWithPopup(auth, provider);
+    if (result.user) {
+      const pref = readPersistedSessionPref();
+      if (pref.keepLoggedIn) {
+        writePersistedSessionPref({
+          keepLoggedIn: true,
+          loginHint: result.user.email || undefined,
+          displayName: result.user.displayName || undefined,
+          photoURL: result.user.photoURL || undefined,
+          uid: result.user.uid,
+          authMode: 'firebase',
+        });
+      }
+    }
+    return result.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new UnauthorizedDomainError(host);
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google sign-in popup was closed before completing login. Please try again.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.');
+    }
+    throw err;
+  } finally {
+    isSigningIn = prevSigningIn;
+  }
+}
+

@@ -163,6 +163,7 @@ export type WorkspaceSection =
   | 'scanner'
   | 'organizer'
   | 'tools'
+  | 'exam'
   | 'ai-studio'
   | 'downloads';
 
